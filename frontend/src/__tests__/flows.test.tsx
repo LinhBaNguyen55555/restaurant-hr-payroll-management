@@ -3,18 +3,32 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { EditorModal } from "../components/editor";
+import { Accounts } from "../components/workspace";
+import { WorkforceView } from "../components/workforce";
 import { Login, MfaGate } from "../components/auth";
-import { api, type User, type Workspace } from "../lib/api";
+import { I18nContext, roleTranslations } from "../lib/i18n-data";
+import { api, deleteContract, type User, type Workspace } from "../lib/api";
 vi.mock("../lib/api", async (original) => ({
   ...(await original<typeof import("../lib/api")>()),
   api: vi.fn(),
+  deleteContract: vi.fn(),
 }));
-vi.mock("../components/experience", () => ({
-  Modal: ({ children, title }: { children: ReactNode; title: string }) => (
-    <section role="dialog" aria-label={title}>
-      {children}
-    </section>
-  ),
+vi.mock("../components/experience", async (original) => ({
+  ...(await original<typeof import("../components/experience")>()),
+  Modal: ({
+    open = true,
+    children,
+    title,
+  }: {
+    open?: boolean;
+    children: ReactNode;
+    title: string;
+  }) =>
+    open ? (
+      <section role="dialog" aria-label={title}>
+        {children}
+      </section>
+    ) : null,
   Press: (props: ButtonHTMLAttributes<HTMLButtonElement>) => (
     <button {...props} />
   ),
@@ -248,5 +262,121 @@ describe("F00 authentication", () => {
       code: "123456",
       enroll: true,
     });
+  });
+  it("shows an immediate warning and blocks submit when conflicting SoD roles are checked", async () => {
+    render(
+      <EditorModal
+        editor={{ kind: "user" }}
+        data={data}
+        onClose={vi.fn()}
+        onSaved={vi.fn()}
+      />,
+    );
+    const u = userEvent.setup();
+    await u.type(screen.getByLabelText("Vollständiger Name"), "Max Mustermann");
+    await u.type(screen.getByLabelText("E-Mail-Adresse"), "max@atelier.local");
+    await u.type(screen.getByLabelText("Initiales Passwort"), "ValidPass1234!");
+    await u.click(screen.getByRole("checkbox", { name: "Entgeltabrechnung" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    await u.click(screen.getByRole("checkbox", { name: "Finanzfreigabe" }));
+    expect(screen.getByRole("alert").textContent).toContain("Entgeltabrechnung");
+    await u.click(screen.getByRole("button", { name: /Konto anlegen/ }));
+    expect(api).not.toHaveBeenCalled();
+  });
+  it("renders 'Cấp lại mật khẩu mặc định' button instead of reset link in Accounts", async () => {
+    const onReset = vi.fn();
+    const account = {
+      id: "u-10",
+      name: "Daniel Krüger",
+      email: "daniel.krueger@restaurant.example",
+      roles: ["HR_OFFICER", "PAYROLL_OFFICER"] as User["roles"],
+      legalEntityIds: ["entity-1"],
+      branchIds: ["branch-1"],
+      mfaEnabled: true,
+      active: true,
+      version: 0,
+      createdAt: "2026-11-01T00:00:00Z",
+    };
+    render(
+      <I18nContext.Provider
+        value={{
+          lang: "vi",
+          setLang: vi.fn(),
+          toggleLang: vi.fn(),
+          t: (key, fallback) => fallback || key,
+          roleName: (r) => roleTranslations[r]?.vi || r,
+        }}
+      >
+        <Accounts
+          data={{ ...data, permissions: ["iam.write"], users: [account] } as unknown as Workspace}
+          onEdit={vi.fn()}
+          onReset={onReset}
+        />
+      </I18nContext.Provider>,
+    );
+    expect(screen.queryByText(/Liên kết đặt lại mật khẩu/i)).toBeNull();
+    const btn = screen.getByRole("button", { name: /Cấp lại mật khẩu mặc định cho Daniel Krüger/i });
+    expect(btn.textContent).toContain("Cấp lại mật khẩu mặc định");
+    await userEvent.setup().click(btn);
+    expect(onReset).toHaveBeenCalledWith(account);
+  });
+  it("allows deleting a contract with inline confirmation in WorkforceView", async () => {
+    const emp = {
+      employeeId: 21,
+      employeeCode: "NV-21",
+      firstName: "Linh",
+      lastName: "Nguyễn Bá",
+      displayName: "Linh Nguyễn Bá",
+      email: "linhgatannien@gmail.com",
+      hireDate: "2026-12-02",
+      employmentStatus: "ACTIVE",
+      branchId: "branch-1",
+      branchName: "Atelier Stuttgart",
+      contractType: "UNLIMITED",
+      activeRestrictions: [],
+    };
+    const contract = {
+      contractId: 77,
+      employeeId: 21,
+      contractNumber: "CTR-NV-21",
+      contractType: "UNLIMITED",
+      payType: "HOURLY",
+      startDate: "2026-12-02",
+      endDate: null,
+      standardWeeklyMinutes: 2400,
+      status: "ACTIVE",
+    };
+    vi.mocked(api).mockImplementation(async (path, method) => {
+      if (String(path).startsWith("/workforce/positions")) return [];
+      if (String(path).startsWith("/workforce/employees?")) return [emp];
+      if (path === "/workforce/employees/21") {
+        return { profile: emp, contracts: [contract], wageRates: [], restrictions: [] };
+      }
+      if (path === "/workforce/contracts/77" && method === "DELETE") return undefined;
+      return undefined;
+    });
+    render(
+      <I18nContext.Provider
+        value={{
+          lang: "vi",
+          setLang: vi.fn(),
+          toggleLang: vi.fn(),
+          t: (key, fallback) => fallback || key,
+          roleName: (r) => roleTranslations[r]?.vi || r,
+        }}
+      >
+        <WorkforceView branches={[branch as never]} canEdit />
+      </I18nContext.Provider>,
+    );
+    const u = userEvent.setup();
+    await waitFor(() => expect(screen.getByText("Linh Nguyễn Bá")).toBeTruthy());
+    await u.click(screen.getByText("Linh Nguyễn Bá"));
+    await waitFor(() => expect(screen.getByRole("tab", { name: /Vertragsverlauf/i })).toBeTruthy());
+    await u.click(screen.getByRole("tab", { name: /Vertragsverlauf/i }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Xóa hợp đồng CTR-NV-21" })).toBeTruthy());
+    await u.click(screen.getByRole("button", { name: "Xóa hợp đồng CTR-NV-21" }));
+    expect(screen.getByText(/Xác nhận xóa hợp đồng CTR-NV-21/)).toBeTruthy();
+    await u.click(screen.getByRole("button", { name: "Xác nhận xóa" }));
+    await waitFor(() => expect(deleteContract).toHaveBeenCalledWith(77));
   });
 });

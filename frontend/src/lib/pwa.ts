@@ -52,11 +52,41 @@ type BeforeInstallPromptEvent = Event & {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 };
 
+export function formatFaceProfileStatus(status: string | null | undefined, vi: boolean): string {
+  switch (status) {
+    case "ACTIVE":
+      return vi ? "Đã kích hoạt" : "Aktiv";
+    case "PENDING_APPROVAL":
+      return vi ? "Chờ duyệt" : "Ausstehend";
+    case "REJECTED":
+      return vi ? "Từ chối" : "Abgelehnt";
+    case "REVOKED":
+      return vi ? "Đã thu hồi" : "Widerrufen";
+    case "NOT_ENROLLED":
+    default:
+      return vi ? "Chưa đăng ký" : "Nicht registriert";
+  }
+}
+
+export function formatGeofenceMode(mode: string | null | undefined, vi: boolean): string {
+  if (mode === "STRICT") return vi ? "Bắt buộc" : "Strikt";
+  return vi ? "Cảnh báo" : "Hinweis";
+}
+
 let swRegistered = false;
 
 export async function initPwaRegistration() {
   if (swRegistered || typeof window === "undefined" || !("serviceWorker" in navigator)) return;
   swRegistered = true;
+  if (import.meta.env.DEV) {
+    try {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((r) => r.unregister()));
+    } catch {
+      // ignore in restricted environments
+    }
+    return;
+  }
   try {
     const hadController = Boolean(navigator.serviceWorker.controller);
     let reloading = false;
@@ -66,7 +96,16 @@ export async function initPwaRegistration() {
       window.location.reload();
     });
     const mod = await import("virtual:pwa-register");
-    mod.registerSW({ immediate: true });
+    mod.registerSW({
+      immediate: true,
+      onRegisteredSW(_url, registration) {
+        if (!registration) return;
+        void registration.update();
+        document.addEventListener("visibilitychange", () => {
+          if (document.visibilityState === "visible") void registration.update();
+        });
+      },
+    });
   } catch {
     // virtual:pwa-register is unavailable inside plain unit test environment
   }

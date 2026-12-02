@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useDraftChanged, useDraftClose } from "../lib/draft-close";
+import { findFormValidationError } from "../lib/form-validation";
 import {
   Calendar,
   ChevronLeft,
@@ -350,7 +351,7 @@ export function SchedulingView({
           <div className="flex items-center gap-2 text-xs">
             <StatusBadge tone="success">{vi ? "Đã công bố" : "Veröffentlicht"}</StatusBadge>
             <StatusBadge tone="warn">{vi ? "Bản nháp" : "Entwurf"}</StatusBadge>
-            <StatusBadge tone="info">{vi ? "Ca trống (OPEN)" : "Offene Schicht"}</StatusBadge>
+            <StatusBadge tone="info">{vi ? "Ca trống" : "Offene Schicht"}</StatusBadge>
           </div>
         }
       />
@@ -408,7 +409,7 @@ export function SchedulingView({
                               <div className="sched-shift-card-head">
                                 <div className="flex w-full items-center justify-center gap-1">
                                   <b className="ui-cell-prose text-xs leading-tight flex-1">
-                                    {s.employeeName || (vi ? "CA TRỐNG (OPEN)" : "OFFENE SCHICHT")}
+                                    {s.employeeName || (vi ? "CA TRỐNG" : "OFFENE SCHICHT")}
                                   </b>
                                   <button
                                     type="button"
@@ -790,9 +791,14 @@ function AddShiftModal({
     }
   };
 
-  const submit = async (e: FormEvent) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError("");
+    const validationErr = findFormValidationError(e.currentTarget, vi);
+    if (validationErr) {
+      setError(validationErr);
+      return;
+    }
     setBusy(true);
     try {
       const startIso = berlinInstant(shiftDate, startTime);
@@ -820,10 +826,10 @@ function AddShiftModal({
       wide
       busy={busy}
       title={vi ? "Thêm ca làm việc mới" : "Neue Schicht anlegen"}
-      description={vi ? "Phân công nhân sự theo mẫu ca hoặc giờ tùy chỉnh tuân thủ ArbZG." : "Einsatz nach Schichtvorlage oder individuellen Zeiten planen."}
+      description={vi ? "Phân công nhân sự theo mẫu ca hoặc giờ tùy chỉnh." : "Einsatz nach Schichtvorlage oder individuellen Zeiten planen."}
       onClose={requestClose}
     >
-      <form onSubmit={submit}>
+      <form onSubmit={submit} noValidate>
         <div className="modal-body space-y-4">
           <ModalAlert tone="danger" message={error} onDismiss={() => setError("")} />
 
@@ -850,9 +856,9 @@ function AddShiftModal({
           )}
 
           <div>
-            <label htmlFor="shift-employeeId" className="ui-field-label">{vi ? "Nhân viên / Ca trống (OPEN)" : "Mitarbeitende Person / Offene Schicht"}</label>
+            <label htmlFor="shift-employeeId" className="ui-field-label">{vi ? "Nhân viên / Ca trống" : "Mitarbeitende Person / Offene Schicht"}</label>
             <select id="shift-employeeId" value={employeeId} onChange={(e) => setEmployeeId(Number(e.target.value))} className="ui-select w-full">
-              <option value={0}>{vi ? "— Ca trống (OPEN Shift - chờ nhân viên đăng ký) —" : "— Offene Schicht (OPEN Shift) —"}</option>
+              <option value={0}>{vi ? "— Ca trống (chờ nhân viên đăng ký) —" : "— Offene Schicht (OPEN Shift) —"}</option>
               {employees.map((emp) => (
                 <option key={emp.employeeId} value={emp.employeeId}>
                   {emp.displayName} ({emp.employeeCode}) · {formatPosition(emp.positionNameDe, lang)}
@@ -893,7 +899,7 @@ function AddShiftModal({
             <label htmlFor="shift-breakMinutes" className="ui-field-label">{vi ? "Nghỉ giải lao (phút)" : "Pause (Minuten)"}</label>
             <input id="shift-breakMinutes" type="number" min="0" step="5" value={breakMinutes} onChange={(e) => setBreakMinutes(Number(e.target.value))} className="ui-input w-full" />
             <p className="ui-field-hint">
-              {vi ? "ArbZG §4: >6h nghỉ tối thiểu 30m; >9h nghỉ tối thiểu 45m." : "ArbZG §4: >6 Std. mind. 30 Min., >9 Std. mind. 45 Min. Pause."}
+              {vi ? "Ca >6h nghỉ tối thiểu 30m; >9h nghỉ tối thiểu 45m." : ">6 Std. mind. 30 Min., >9 Std. mind. 45 Min. Pause."}
             </p>
           </div>
         </div>
@@ -903,7 +909,7 @@ function AddShiftModal({
           </button>
           <button type="submit" disabled={busy} className="ui-btn ui-btn-primary">
             <Plus size={15} />
-            {busy ? t("ui.saving") : (employeeId === 0 ? (vi ? "Tạo Ca trống (OPEN)" : "Offene Schicht anlegen") : t("sched.add_shift"))}
+            {busy ? t("ui.saving") : (employeeId === 0 ? (vi ? "Tạo ca trống" : "Offene Schicht anlegen") : t("sched.add_shift"))}
           </button>
         </div>
       </form>
@@ -941,7 +947,7 @@ function PublishAuditModal({
       wide
       busy={busy}
       title={t("sched.check_title", "ArbZG-Prüfung & Veröffentlichung")}
-      description={vi ? "Kiểm tra tuân thủ ArbZG / JArbSchG / MuSchG trước khi phát hành." : "Prüfung auf gesetzliche Vorgaben vor der Veröffentlichung."}
+      description={vi ? "Kiểm tra điều kiện giờ làm & nghỉ ngơi trước khi phát hành." : "Prüfung vor der Veröffentlichung."}
       onClose={onClose}
     >
       <div className="modal-body space-y-4">
@@ -957,7 +963,7 @@ function PublishAuditModal({
               <div>
                 <div className="font-bold">
                   {hasBlockers
-                    ? (vi ? `Phát hiện ${summary.blockerCount} vi phạm bắt buộc (Blocker)` : `${summary.blockerCount} Blocker gefunden`)
+                    ? (vi ? `Phát hiện ${summary.blockerCount} vi phạm bắt buộc` : `${summary.blockerCount} Blocker gefunden`)
                     : (vi ? "Lịch đủ điều kiện công bố hợp lệ" : "Dienstplan ist zur Veröffentlichung freigegeben")}
                 </div>
                 <div className="text-xs mt-0.5">
@@ -1125,7 +1131,7 @@ function ShiftSwapCenterModal({
       open
       wide
       title={t("sched.swaps")}
-      description={vi ? "Nhân viên đề nghị đổi ca với đồng nghiệp; quản lý phê duyệt dựa trên luật ArbZG." : "Schichttausch beantragen und gemäß Arbeitsrecht prüfen."}
+      description={vi ? "Nhân viên đề nghị đổi ca với đồng nghiệp; quản lý phê duyệt theo quy định ca làm." : "Schichttausch beantragen und prüfen."}
       onClose={onClose}
     >
       <div className="modal-body space-y-5">
@@ -1202,7 +1208,7 @@ function ShiftSwapCenterModal({
             )}
 
             <div className="space-y-2">
-              <h4 className="text-sm font-bold">{vi ? "Danh sách yêu cầu nhận ca (D04 / AC06)" : "Übernahmeanfragen"}</h4>
+              <h4 className="text-sm font-bold">{vi ? "Danh sách yêu cầu nhận ca" : "Übernahmeanfragen"}</h4>
               {claimRequests.length === 0 ? (
                 <EmptyPanel icon={RefreshCw} title={vi ? "Chưa có yêu cầu nhận ca" : "Keine Übernahmeanfragen"} />
               ) : (
@@ -1228,7 +1234,7 @@ function ShiftSwapCenterModal({
                               setBusy(true);
                               setError("");
                               try {
-                                await approveClaimRequest(cr.claimId, vi ? "Đủ điều kiện ArbZG" : "ArbZG geprüft");
+                                await approveClaimRequest(cr.claimId, vi ? "Đủ điều kiện nhận ca" : "Geprüft");
                                 notify(vi ? "Đã duyệt nhận ca & tự động từ chối yêu cầu cạnh tranh." : "Übernahme genehmigt.");
                                 setReloadTick((n) => n + 1);
                                 onSuccess();
@@ -1433,7 +1439,7 @@ function RecurringShiftsModal({
 
   return (
     <Modal open wide busy={busy} title={vi ? "Tạo lịch ca lặp theo mẫu" : "Serienschichten erstellen"} onClose={onClose}>
-      <form onSubmit={submit}>
+      <form onSubmit={submit} noValidate>
         <div className="modal-body space-y-4">
           <ModalAlert tone="danger" message={error} onDismiss={() => setError("")} />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1450,7 +1456,7 @@ function RecurringShiftsModal({
             <div>
               <label className="ui-field-label">{vi ? "Nhân viên / Ca trống" : "Mitarbeitende Person"}</label>
               <select value={employeeId} onChange={(e) => setEmployeeId(Number(e.target.value))} className="ui-select w-full">
-                <option value={0}>{vi ? "— Ca trống (OPEN) —" : "— Offene Schicht —"}</option>
+                <option value={0}>{vi ? "— Ca trống —" : "— Offene Schicht —"}</option>
                 {employees.map((emp) => (
                   <option key={emp.employeeId} value={emp.employeeId}>{emp.displayName} ({emp.employeeCode})</option>
                 ))}
@@ -1535,8 +1541,13 @@ function EditShiftModal({
 
   const isPublished = shift.status === "PUBLISHED";
 
-  const handleSave = async (e: FormEvent) => {
+  const handleSave = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    const validationErr = findFormValidationError(e.currentTarget, vi);
+    if (validationErr) {
+      setError(validationErr);
+      return;
+    }
     if (isPublished && changeReason.trim().length < 5) {
       setError(vi ? "Sửa ca đã công bố bắt buộc nhập lý do >= 5 ký tự." : "Bei veröffentlichten Schichten ist eine Begründung (mind. 5 Zeichen) Pflicht.");
       return;
@@ -1580,14 +1591,14 @@ function EditShiftModal({
 
   return (
     <Modal open wide busy={busy} title={`${vi ? "Chỉnh sửa ca" : "Schicht bearbeiten"} #${shift.shiftId}`} onClose={onClose}>
-      <form onSubmit={handleSave}>
+      <form onSubmit={handleSave} noValidate>
         <div className="modal-body space-y-4">
           <ModalAlert tone="danger" message={error} onDismiss={() => setError("")} />
           {isPublished && (
             <div className="ui-alert ui-alert-warn text-xs">
               {vi
-                ? "Ca đã công bố: mọi thay đổi hoặc hủy ca phải ghi rõ lý do (>=5 ký tự), lưu vào bảng shift_revisions bất biến và gửi thông báo tới nhân viên."
-                : "Veröffentlichte Schicht: Änderung/Stornierung erfordert Begründung (>=5 Zeichen) und wird revisionssicher gespeichert."}
+                ? "Ca đã công bố: mọi thay đổi hoặc hủy ca phải ghi rõ lý do (>=5 ký tự), lưu vào lịch sử và gửi thông báo tới nhân viên."
+                : "Veröffentlichte Schicht: Änderung/Stornierung erfordert Begründung (>=5 Zeichen) und wird im Verlauf gespeichert."}
             </div>
           )}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

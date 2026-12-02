@@ -36,6 +36,7 @@ import tools.jackson.databind.ObjectMapper;
 )
 @AutoConfigureMockMvc
 @Transactional
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class PlatformIntegrationTests {
 
   @Autowired
@@ -59,6 +60,7 @@ class PlatformIntegrationTests {
   }
 
   @Test
+  @Order(1)
   void actualCsrfCookieWorksForLogin() throws Exception {
     var first = mvc
       .perform(get("/api/v1/auth/csrf"))
@@ -2051,5 +2053,102 @@ class PlatformIntegrationTests {
       .andExpect(status().isOk())
       .andExpect(jsonPath("$.status").value("REVOKED"))
       .andExpect(jsonPath("$.consentGranted").value(false));
+  }
+
+  @Test
+  void changePasswordValidationAndResetDefaultPasswordWork() throws Exception {
+    MockHttpSession adminSession = admin();
+    UserAccount kitchen = db.byEmail("kitchen@atelier.local");
+
+    // 1. Admin resets user's password directly to default Password123@
+    mvc.perform(
+      post("/api/v1/iam/users/" + kitchen.id + "/reset-default-password")
+        .session(adminSession)
+        .with(csrf())
+    )
+      .andExpect(status().isOk())
+      .andExpect(jsonPath("$.defaultPassword").value("Password123@"))
+      .andExpect(jsonPath("$.email").value("kitchen@atelier.local"));
+
+    // 2. User logs in with default Password123@
+    var loginRes = mvc.perform(
+      post("/api/v1/auth/login")
+        .with(csrf())
+        .contentType("application/json")
+        .content(body(Map.of("email", "kitchen@atelier.local", "password", "Password123@")))
+    ).andExpect(status().isOk()).andReturn();
+    MockHttpSession userSession = (MockHttpSession) loginRes.getRequest().getSession(false);
+    assertNotNull(userSession);
+
+    // 3. Wrong current password cleanly returns 400 (not 500 UnexpectedRollbackException)
+    mvc.perform(
+      submit("/api/v1/auth/change-password", userSession, Map.of(
+        "currentPassword", "WrongPass!2026",
+        "newPassword", "NewSecurePass!2026"
+      ))
+    )
+      .andExpect(status().isBadRequest())
+      .andExpect(jsonPath("$.message").value("Aktuelles Passwort ist nicht korrekt."));
+
+    // 4. Same new password cleanly returns 400
+    mvc.perform(
+      submit("/api/v1/auth/change-password", userSession, Map.of(
+        "currentPassword", "Password123@",
+        "newPassword", "Password123@"
+      ))
+    )
+      .andExpect(status().isBadRequest())
+      .andExpect(jsonPath("$.message").value("Das neue Passwort muss sich vom bisherigen Passwort unterscheiden."));
+
+    // 5. Valid password change succeeds and authenticates with new password
+    mvc.perform(
+      submit("/api/v1/auth/change-password", userSession, Map.of(
+        "currentPassword", "Password123@",
+        "newPassword", "UpdatedPass!2026"
+      ))
+    )
+      .andExpect(status().isOk())
+      .andExpect(jsonPath("$.ok").value(true));
+
+    mvc.perform(
+      post("/api/v1/auth/login")
+        .with(csrf())
+        .contentType("application/json")
+        .content(body(Map.of("email", "kitchen@atelier.local", "password", "UpdatedPass!2026")))
+    ).andExpect(status().isOk());
+  }
+
+  @Test
+  void deleteContractRemovesContractAndAssociatedWages() throws Exception {
+    MockHttpSession hrSession = hr();
+    MockHttpSession kitchenSession = login("kitchen@atelier.local");
+
+    var listRes = okJson(get("/api/v1/workforce/employees").session(hrSession));
+    assertTrue(listRes.isArray() && listRes.size() > 0);
+    long employeeId = listRes.get(0).get("employeeId").asLong();
+
+    var detailBefore = okJson(get("/api/v1/workforce/employees/" + employeeId).session(hrSession));
+    assertTrue(detailBefore.get("contracts").size() > 0);
+    long contractId = detailBefore.get("contracts").get(0).get("contractId").asLong();
+
+    // Non-HR employee cannot delete a contract
+    mvc.perform(delete("/api/v1/workforce/contracts/" + contractId).session(kitchenSession).with(csrf()))
+      .andExpect(status().isForbidden());
+
+    // HR deletes contract -> removes contract + its wage rates cleanly
+    mvc.perform(delete("/api/v1/workforce/contracts/" + contractId).session(hrSession).with(csrf()))
+      .andExpect(status().isOk());
+
+    var detailAfter = okJson(get("/api/v1/workforce/employees/" + employeeId).session(hrSession));
+    for (var c : detailAfter.get("contracts")) {
+      assertNotEquals(contractId, c.get("contractId").asLong());
+    }
+    for (var w : detailAfter.get("wageRates")) {
+      assertNotEquals(contractId, w.get("contractId").asLong());
+    }
+
+    // Missing contract returns 404
+    mvc.perform(delete("/api/v1/workforce/contracts/999999").session(hrSession).with(csrf()))
+      .andExpect(status().isNotFound());
   }
 }

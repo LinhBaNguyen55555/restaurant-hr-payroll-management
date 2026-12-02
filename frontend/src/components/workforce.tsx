@@ -1,5 +1,6 @@
 import { useState, useEffect, type FormEvent } from "react";
 import { useDraftChanged, useDraftClose } from "../lib/draft-close";
+import { findFormValidationError } from "../lib/form-validation";
 import {
   Users,
   UserPlus,
@@ -15,10 +16,12 @@ import {
   XCircle,
   AlertTriangle,
   Plus,
+  Trash2,
 } from "lucide-react";
 import {
   api,
   addContractRevision,
+  deleteContract,
   addWageRevision,
   addWorkRestriction,
   type Branch,
@@ -53,12 +56,12 @@ const CONTRACT_LABELS: Record<string, { vi: string; de: string }> = {
   UNLIMITED: { vi: "Không xác định thời hạn", de: "Unbefristet" },
   FIXED_TERM: { vi: "Có thời hạn", de: "Befristet" },
   PROBATION: { vi: "Thử việc", de: "Probezeit" },
-  MINIJOB: { vi: "Minijob (§ 8 SGB IV)", de: "Minijob (§ 8 SGB IV)" },
+  MINIJOB: { vi: "Minijob", de: "Minijob" },
 };
 
 const RESTRICTION_LABELS: Record<string, { vi: string; de: string }> = {
-  YOUTH_PROTECTION: { vi: "Bảo vệ vị thành niên (JArbSchG)", de: "Jugendarbeitsschutz (JArbSchG)" },
-  MATERNITY_PROTECTION: { vi: "Bảo vệ thai sản (MuSchG)", de: "Mutterschutz (MuSchG)" },
+  YOUTH_PROTECTION: { vi: "Bảo vệ vị thành niên", de: "Jugendarbeitsschutz" },
+  MATERNITY_PROTECTION: { vi: "Bảo vệ thai sản", de: "Mutterschutz" },
   MEDICAL_LIMIT: { vi: "Hạn chế y tế / Giờ làm", de: "Gesundheitliche Einschränkung" },
 };
 
@@ -134,13 +137,13 @@ export function WorkforceView({
     };
   }, [selectedBranch, selectedStatus, searchTerm, refreshTick, notify]);
 
-  const openDetail = async (id: number) => {
+  const openDetail = async (id: number, tab: "profile" | "contracts" | "wages" | "restrictions" = "profile") => {
     if (!canEdit) return;
     setLoadingDetail(true);
     try {
       const detail = await api<EmployeeDetailDto>(`/workforce/employees/${id}`);
       setSelectedEmployee(detail);
-      setActiveTab("profile");
+      setActiveTab(tab);
     } catch (e) {
       notify((e as Error).message);
     } finally {
@@ -353,20 +356,30 @@ export function WorkforceView({
                       </td>
                       <td>
                         {canEdit ? (
-                          emp.contractType ? (
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <StatusBadge tone={emp.contractType === "MINIJOB" ? "info" : "neutral"}>
-                                {CONTRACT_LABELS[emp.contractType]?.[lang] ?? emp.contractType}
-                              </StatusBadge>
-                              {emp.weeklyHours != null && (
-                                <span className="text-xs" style={{ color: "var(--muted)" }}>
-                                  {emp.weeklyHours}h/{vi ? "tuần" : "Wo."}
-                                </span>
-                              )}
-                            </div>
-                          ) : (
-                            <span style={{ color: "var(--muted)" }}>—</span>
-                          )
+                          <button
+                            type="button"
+                            className="text-left hover:underline"
+                            title={vi ? "Mở tab hợp đồng" : "Verträge verwalten"}
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              void openDetail(emp.employeeId, "contracts");
+                            }}
+                          >
+                            {emp.contractType ? (
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <StatusBadge tone={emp.contractType === "MINIJOB" ? "info" : "neutral"}>
+                                  {CONTRACT_LABELS[emp.contractType]?.[lang] ?? emp.contractType}
+                                </StatusBadge>
+                                {emp.weeklyHours != null && (
+                                  <span className="text-xs" style={{ color: "var(--muted)" }}>
+                                    {emp.weeklyHours}h/{vi ? "tuần" : "Wo."}
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <span style={{ color: "var(--muted)" }}>—</span>
+                            )}
+                          </button>
                         ) : (
                           <StatusBadge tone="neutral">{vi ? "Bảo mật" : "Vertraulich"}</StatusBadge>
                         )}
@@ -496,8 +509,24 @@ function EmployeeDetailModal({
 
   const [subBusy, setSubBusy] = useState(false);
   const [subError, setSubError] = useState("");
+  const [confirmDeleteContractId, setConfirmDeleteContractId] = useState<number | null>(null);
 
   const selectedContractForWage = detail.contracts.find((c) => c.contractId === wageContractId) ?? detail.contracts[0];
+
+  const handleDeleteContract = async (contractId: number) => {
+    setSubBusy(true);
+    setSubError("");
+    try {
+      await deleteContract(contractId);
+      setConfirmDeleteContractId(null);
+      notify(vi ? "Đã xóa hợp đồng." : "Vertrag gelöscht.");
+      await onRefresh();
+    } catch (err) {
+      setSubError((err as Error).message);
+    } finally {
+      setSubBusy(false);
+    }
+  };
 
   const handleAddContract = async (e: FormEvent) => {
     e.preventDefault();
@@ -710,25 +739,75 @@ function EmployeeDetailModal({
                 ) : (
                   <div className="space-y-2.5">
                     {detail.contracts.map((c) => (
-                      <div key={c.contractId} className="ui-card flex flex-wrap justify-between items-center gap-3">
-                        <div>
-                          <div className="flex items-center gap-2 font-semibold text-sm">
-                            <span>{c.contractNumber}</span>
-                            <StatusBadge tone="brand">{CONTRACT_LABELS[c.contractType]?.[lang] ?? c.contractType}</StatusBadge>
+                      <div key={c.contractId} className="ui-card space-y-2.5">
+                        <div className="flex flex-wrap justify-between items-center gap-3">
+                          <div>
+                            <div className="flex items-center gap-2 font-semibold text-sm">
+                              <span>{c.contractNumber}</span>
+                              <StatusBadge tone="brand">{CONTRACT_LABELS[c.contractType]?.[lang] ?? c.contractType}</StatusBadge>
+                            </div>
+                            <div className="text-xs mt-1" style={{ color: "var(--muted)" }}>
+                              {(c.standardWeeklyMinutes / 60).toFixed(1)}h/{vi ? "tuần" : "Wo."} · {c.payType === "HOURLY" ? (vi ? "Theo giờ" : "Stundenlohn") : (vi ? "Theo tháng" : "Monatsgehalt")}
+                              {c.collectiveAgreementReference ? ` · ${c.collectiveAgreementReference}` : ""}
+                            </div>
                           </div>
-                          <div className="text-xs mt-1" style={{ color: "var(--muted)" }}>
-                            {(c.standardWeeklyMinutes / 60).toFixed(1)}h/{vi ? "tuần" : "Wo."} · {c.payType === "HOURLY" ? (vi ? "Theo giờ" : "Stundenlohn") : (vi ? "Theo tháng" : "Monatsgehalt")}
-                            {c.collectiveAgreementReference ? ` · ${c.collectiveAgreementReference}` : ""}
+                          <div className="flex items-center gap-3">
+                            <div className="text-right text-xs">
+                              <div className="font-mono font-semibold">{c.startDate} → {c.endDate || t("ui.unlimited", "Unbefristet")}</div>
+                              <div className="mt-1">
+                                <StatusBadge tone={c.status === "ACTIVE" ? "success" : "neutral"}>
+                                  {STATUS_BADGES[c.status]?.[lang] ?? c.status}
+                                </StatusBadge>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={subBusy}
+                              aria-label={vi ? `Xóa hợp đồng ${c.contractNumber}` : `Vertrag ${c.contractNumber} löschen`}
+                              onClick={() => {
+                                setSubError("");
+                                setConfirmDeleteContractId((cur) => (cur === c.contractId ? null : c.contractId));
+                              }}
+                              className="ui-btn ui-btn-secondary ui-btn-sm"
+                              style={{ color: "#b4473a", borderColor: "rgba(180, 71, 58, 0.28)" }}
+                            >
+                              <Trash2 size={14} />
+                              {vi ? "Xóa hợp đồng" : "Vertrag löschen"}
+                            </button>
                           </div>
                         </div>
-                        <div className="text-right text-xs">
-                          <div className="font-mono font-semibold">{c.startDate} → {c.endDate || t("ui.unlimited", "Unbefristet")}</div>
-                          <div className="mt-1">
-                            <StatusBadge tone={c.status === "ACTIVE" ? "success" : "neutral"}>
-                              {STATUS_BADGES[c.status]?.[lang] ?? c.status}
-                            </StatusBadge>
+                        {confirmDeleteContractId === c.contractId && (
+                          <div
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs"
+                            style={{ background: "rgba(180, 71, 58, 0.08)", border: "1px solid rgba(180, 71, 58, 0.25)" }}
+                          >
+                            <span style={{ color: "#9c362a", fontWeight: 500 }}>
+                              {vi
+                                ? `Xác nhận xóa hợp đồng ${c.contractNumber} (cùng các bậc lương đi kèm)?`
+                                : `Vertrag ${c.contractNumber} samt zugehöriger Entgeltstufen endgültig löschen?`}
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={subBusy}
+                                onClick={() => setConfirmDeleteContractId(null)}
+                                className="ui-btn ui-btn-secondary ui-btn-sm"
+                              >
+                                {t("ui.cancel", "Abbrechen")}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={subBusy}
+                                onClick={() => handleDeleteContract(c.contractId)}
+                                className="ui-btn ui-btn-sm"
+                                style={{ background: "#b4473a", color: "#fff", border: "1px solid #9c362a" }}
+                              >
+                                <Trash2 size={14} />
+                                {vi ? "Xác nhận xóa" : "Endgültig löschen"}
+                              </button>
+                            </div>
                           </div>
-                        </div>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -738,11 +817,6 @@ function EmployeeDetailModal({
 
             {activeTab === "wages" && (
               <div className="space-y-4">
-                <div className="ui-alert ui-alert-info">
-                  <Euro size={16} className="shrink-0 mt-0.5" />
-                  <span>{t("wf.milog_notice")}</span>
-                </div>
-
                 {detail.contracts.length > 0 && (
                   <div className="flex justify-end">
                     <button
@@ -887,7 +961,7 @@ function EmployeeDetailModal({
                     </div>
                     <div>
                       <label htmlFor="rev-r-summary" className="ui-field-label">{vi ? "Quy tắc hiển thị khi xếp lịch *" : "Regel für Dienstplan *"}</label>
-                      <input id="rev-r-summary" type="text" required value={rSummary} onChange={(e) => setRSummary(e.target.value)} placeholder={vi ? "VD: Không ca đêm 20h-6h theo MuSchG" : "z. B. MuSchG §5 Keine Nachtarbeit 20-06 Uhr"} className="ui-input w-full" />
+                      <input id="rev-r-summary" type="text" required value={rSummary} onChange={(e) => setRSummary(e.target.value)} placeholder={vi ? "VD: Không ca đêm 20h–6h" : "z. B. Keine Nachtarbeit 20-06 Uhr"} className="ui-input w-full" />
                     </div>
                     <div>
                       <label htmlFor="rev-r-notes" className="ui-field-label">{vi ? "Ghi chú bảo mật (Chỉ HR)" : "Vertrauliche Notiz (nur HR)"}</label>
@@ -983,9 +1057,14 @@ function AddEmployeeModal({
       ? ((Number(hourlyWage) || 0) * (Number(weeklyHours) || 0) * 13) / 3
       : Number(monthlyWage) || 0;
 
-  const submit = async (e: FormEvent) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError("");
+    const validationErr = findFormValidationError(e.currentTarget, vi);
+    if (validationErr) {
+      setError(validationErr);
+      return;
+    }
     setBusy(true);
     try {
       await api("/workforce/employees", "POST", {
@@ -1020,12 +1099,12 @@ function AddEmployeeModal({
       title={vi ? "Thêm nhân viên mới" : "Neuen Mitarbeiter anlegen"}
       description={
         vi
-          ? "Nhập hồ sơ cá nhân, phân công vị trí và thiết lập hợp đồng lao động tuân thủ luật Đức (MiLoG / ArbZG)."
-          : "Stammdaten, Einsatzort und Vertragsdaten gemäß deutschem Arbeitsrecht erfassen."
+          ? "Nhập hồ sơ cá nhân, phân công vị trí và thiết lập hợp đồng lao động."
+          : "Stammdaten, Einsatzort und Vertragsdaten erfassen."
       }
       onClose={requestClose}
     >
-      <form onSubmit={submit}>
+      <form onSubmit={submit} noValidate>
         <div className="modal-body space-y-5">
           <ModalAlert tone="danger" message={error} onDismiss={() => setError("")} />
 
@@ -1257,7 +1336,7 @@ function ImportCsvModal({
               {result.errorRows === 0 ? <CheckCircle2 size={17} /> : <AlertTriangle size={17} />}
               <span>
                 {dryRun
-                  ? (vi ? "Kết quả kiểm tra trước (Dry-Run)" : "Prüfergebnis (Dry-Run)")
+                  ? (vi ? "Kết quả kiểm tra trước khi nhập" : "Prüfergebnis (Dry-Run)")
                   : (vi ? "Kết quả nhập dữ liệu" : "Importergebnis")}
               </span>
             </div>
@@ -1287,7 +1366,7 @@ function ImportCsvModal({
           onClick={() => void runImport(true)}
           className="ui-btn ui-btn-secondary"
         >
-          {busy && dryRun ? (vi ? "Đang kiểm tra…" : "Wird geprüft…") : (vi ? "Kiểm tra (Dry-Run)" : "Vorabprüfung (Dry-Run)")}
+          {busy && dryRun ? (vi ? "Đang kiểm tra…" : "Wird geprüft…") : (vi ? "Kiểm tra thử" : "Vorabprüfung (Dry-Run)")}
         </button>
         <div className="flex items-center gap-2">
           <button type="button" onClick={requestClose} disabled={busy} className="ui-btn ui-btn-secondary">

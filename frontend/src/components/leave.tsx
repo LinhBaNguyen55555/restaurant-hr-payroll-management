@@ -10,7 +10,6 @@ import {
   HeartPulse,
   Plus,
   RefreshCw,
-  ShieldAlert,
   SlidersHorizontal,
 } from "lucide-react";
 import { useNotice } from "../lib/notice";
@@ -50,6 +49,20 @@ import {
   SegmentedTabs,
   StatusBadge,
 } from "./ui/ops-primitives";
+
+const LEAVE_TYPE_NAMES: Record<string, { vi: string; de: string }> = {
+  ANNUAL: { vi: "Nghỉ phép năm", de: "Erholungsurlaub" },
+  SICK: { vi: "Nghỉ ốm", de: "Krankheit" },
+  CHILD_SICK: { vi: "Nghỉ chăm con ốm", de: "Kind krank" },
+  COMP_REST: { vi: "Nghỉ bù", de: "Ersatzruhetag" },
+  UNPAID: { vi: "Nghỉ không lương", de: "Unbezahlter Urlaub" },
+  OTHER: { vi: "Nghỉ việc riêng", de: "Sonstige Abwesenheit" },
+};
+
+function formatLeaveTypeName(code: string | null | undefined, fallback: string | null | undefined, vi: boolean): string {
+  if (code && LEAVE_TYPE_NAMES[code]) return LEAVE_TYPE_NAMES[code][vi ? "vi" : "de"];
+  return fallback || code || "—";
+}
 
 export function LeaveView({
   canReview,
@@ -329,7 +342,7 @@ export function LeaveView({
       setCertificateDate("");
       setChildSick(false);
       setHasMedCert(true);
-      notify(vi ? "Đã ghi nhận nghỉ ốm eAU (EntgFG) thành công!" : "Krankmeldung (EntgFG) erfolgreich erfasst!");
+      notify(vi ? "Đã ghi nhận nghỉ ốm eAU thành công!" : "Krankmeldung (eAU) erfolgreich erfasst!");
       triggerReload();
     } catch (e) {
       setModalError((e as Error).message);
@@ -365,15 +378,15 @@ export function LeaveView({
     if (dayOfWeek === 0) {
       notify(
         vi
-          ? "Ngày nghỉ bù theo § 11 ArbZG phải là ngày làm việc trong tuần (Thứ 2 – Thứ 7), không tính Chủ nhật."
-          : "Der Ersatzruhetag (§ 11 ArbZG) muss auf einen Werktag (Mo–Sa) fallen.",
+          ? "Ngày nghỉ bù phải là ngày làm việc trong tuần (Thứ 2 – Thứ 7), không tính Chủ nhật."
+          : "Der Ersatzruhetag muss auf einen Werktag (Mo–Sa) fallen.",
       );
       return;
     }
     setSavingRestId(item.restId);
     try {
       await completeCompensatoryRest(item.restId, restDate);
-      notify(vi ? "Đã xác nhận bố trí ngày nghỉ bù (§ 11 ArbZG)!" : "Ersatzruhetag (§ 11 ArbZG) bestätigt!");
+      notify(vi ? "Đã xác nhận bố trí ngày nghỉ bù!" : "Ersatzruhetag bestätigt!");
       triggerReload();
     } catch (e) {
       notify((e as Error).message);
@@ -427,7 +440,7 @@ export function LeaveView({
   const tabItems = [
     {
       id: "balances" as const,
-      label: vi ? "Số dư phép năm (BUrlG)" : "Urlaubsanspruch (BUrlG)",
+      label: vi ? "Số dư phép năm" : "Urlaubsanspruch",
       icon: CalendarDays,
     },
     {
@@ -440,14 +453,14 @@ export function LeaveView({
       ? [
           {
             id: "sickness" as const,
-            label: vi ? "Nghỉ ốm (EntgFG / DSGVO)" : "Krankmeldungen (EntgFG)",
+            label: vi ? "Nghỉ ốm" : "Krankmeldungen",
             icon: HeartPulse,
           },
         ]
       : []),
     {
       id: "compensatory" as const,
-      label: vi ? "Hạn nghỉ bù (§ 11 ArbZG)" : "Ersatzruhetage (§ 11 ArbZG)",
+      label: vi ? "Hạn nghỉ bù" : "Ersatzruhetage",
       icon: Clock,
       badge: overdueCompCount,
     },
@@ -517,9 +530,9 @@ export function LeaveView({
 
       <KpiStrip columns={4}>
         <KpiCard
-          label={vi ? "Quy định tối thiểu (BUrlG)" : "Gesetzlicher Mindesturlaub"}
+          label={vi ? "Tiêu chuẩn phép tối thiểu" : "Gesetzlicher Mindesturlaub"}
           value={`20 – 24 ${vi ? "ngày" : "Tage"}`}
-          hint={vi ? "24 ngày (tuần 6 ngày) / 20 ngày (tuần 5 ngày)" : "§ 3 BUrlG · bezogen auf Werktage"}
+          hint={vi ? "24 ngày (tuần 6 ngày) / 20 ngày (tuần 5 ngày)" : "Bezogen auf Werktage"}
           icon={CalendarDays}
           tone="brand"
         />
@@ -528,7 +541,7 @@ export function LeaveView({
           value={carryOverDeadlineText}
           hint={
             vi
-              ? `Phép tồn năm ${year - 1} dùng hết đến 31/03/${year} (§ 7 Abs. 3)`
+              ? `Phép tồn năm ${year - 1} dùng hết đến 31/03/${year}`
               : `Resturlaub aus ${year - 1} verfällt am 31.03.${year}`
           }
           icon={Clock}
@@ -549,7 +562,7 @@ export function LeaveView({
           hint={
             overdueCompCount > 0
               ? (vi ? `${overdueCompCount} khoản đã quá hạn!` : `${overdueCompCount} überfällig!`)
-              : (vi ? "Đúng hạn § 11 ArbZG" : "Fristgerecht nach § 11 ArbZG")
+              : (vi ? "Đúng hạn" : "Fristgerecht")
           }
           icon={AlertTriangle}
           tone={overdueCompCount > 0 ? "danger" : openCompCount > 0 ? "warn" : "success"}
@@ -637,7 +650,7 @@ export function LeaveView({
                           </small>
                         </th>
                         <td>
-                          <span className="table-prose">{b.leaveTypeName}</span>
+                          <span className="table-prose">{formatLeaveTypeName(leaveTypes.find((lt) => lt.leaveTypeId === b.leaveTypeId)?.leaveCode, b.leaveTypeName, vi)}</span>
                         </td>
                         <td className="tabular-nums">{daysFmt.format(b.entitledDays)}</td>
                         <td className="tabular-nums">{daysFmt.format(b.carriedDays)}</td>
@@ -675,20 +688,6 @@ export function LeaveView({
       {/* Tab 2: Requests & Approvals */}
       {activeTab === "requests" && (
         <div className="space-y-4">
-          <div className="ui-alert ui-alert-warn">
-            <ShieldAlert className="shrink-0 mt-0.5" size={18} aria-hidden="true" />
-            <div>
-              <div className="font-semibold">
-                {vi ? "Nguyên tắc Phân tách nhiệm vụ (Segregation of Duties - SoD)" : "Funktionstrennung (Segregation of Duties)"}
-              </div>
-              <p className="text-xs opacity-90 mt-0.5">
-                {vi
-                  ? "Quản lý và cấp phê duyệt không được phép tự duyệt đơn xin nghỉ phép của chính mình."
-                  : "Führungskräfte können eigene Urlaubsanträge nicht selbst genehmigen."}
-              </p>
-            </div>
-          </div>
-
           <FilterToolbar
             left={
               <div className="flex items-center gap-2">
@@ -751,7 +750,7 @@ export function LeaveView({
                             <div className="text-xs font-mono text-[var(--muted)]">{r.employeeCode}</div>
                           </td>
                           <td>
-                            <StatusBadge tone="neutral">{r.leaveTypeName || r.leaveTypeCode}</StatusBadge>
+                            <StatusBadge tone="neutral">{formatLeaveTypeName(r.leaveTypeCode, r.leaveTypeName, vi)}</StatusBadge>
                           </td>
                           <td className="tabular-nums font-mono text-xs whitespace-nowrap">
                             <div>{r.startDate} → {r.endDate}</div>
@@ -902,23 +901,9 @@ export function LeaveView({
         </div>
       )}
 
-      {/* Tab 3: Sickness Absences (EntgFG / DSGVO) */}
+      {/* Tab 3: Sickness Absences */}
       {activeTab === "sickness" && canViewSickness && (
         <div className="space-y-4">
-          <div className="ui-alert ui-alert-info">
-            <ShieldAlert className="shrink-0 mt-0.5" size={18} aria-hidden="true" />
-            <div>
-              <div className="font-semibold">
-                {vi ? "Bảo vệ dữ liệu y tế theo DSGVO / GDPR & EntgFG" : "DSGVO-Konformität & Entgeltfortzahlung (EntgFG)"}
-              </div>
-              <p className="text-xs opacity-90 mt-0.5">
-                {vi
-                  ? "Hệ thống KHÔNG lưu chẩn đoán bệnh lý (mã ICD-10). Chỉ lưu mã xác thực eAU và theo dõi hạn mức 42 ngày (6 tuần) hưởng lương trong chu kỳ 6 tháng."
-                  : "Es werden keine Diagnosen (ICD-10) gespeichert. Geprüft wird ausschließlich die 6-Wochen-Frist (42 Kalendertage) nach EntgFG."}
-              </p>
-            </div>
-          </div>
-
           <div className="ui-table-card">
             <div className="ui-table-scroll">
               <table className="ui-table">
@@ -929,7 +914,7 @@ export function LeaveView({
                     <th scope="col">{vi ? "Thời gian & Số ngày" : "Zeitraum & Dauer"}</th>
                     <th scope="col">{vi ? "Chứng từ eAU / AU" : "eAU / Nachweis"}</th>
                     <th scope="col">{vi ? "Phân loại" : "Art"}</th>
-                    <th scope="col">{vi ? "Hưởng lương (EntgFG)" : "Entgeltfortzahlung"}</th>
+                    <th scope="col">{vi ? "Hưởng lương" : "Entgeltfortzahlung"}</th>
                     <th scope="col">{vi ? "Trạng thái" : "Status"}</th>
                   </tr>
                 </thead>
@@ -982,7 +967,7 @@ export function LeaveView({
                             </StatusBadge>
                           ) : (
                             <StatusBadge tone="warn">
-                              {vi ? "BHYT chi trả (Krankengeld)" : "Krankengeld (§ 44 SGB V)"}
+                              {vi ? "BHYT chi trả (Krankengeld)" : "Krankengeld"}
                             </StatusBadge>
                           )}
                           {s.notes && <div className="ui-cell-prose text-xs text-[var(--muted)] mt-1 max-w-xs mx-auto">{s.notes}</div>}
@@ -1002,23 +987,9 @@ export function LeaveView({
         </div>
       )}
 
-      {/* Tab 4: Compensatory Rest (§ 11 ArbZG) */}
+      {/* Tab 4: Compensatory Rest */}
       {activeTab === "compensatory" && (
         <div className="space-y-4">
-          <div className="ui-alert ui-alert-warn">
-            <Clock className="shrink-0 mt-0.5" size={18} aria-hidden="true" />
-            <div>
-              <div className="font-semibold">
-                {vi ? "Quy định bố trí ngày nghỉ bù theo § 11 Abs. 3 ArbZG" : "Gesetzliche Ausgleichsfristen (§ 11 Abs. 3 ArbZG)"}
-              </div>
-              <p className="text-xs opacity-90 mt-0.5">
-                {vi
-                  ? "Làm Chủ nhật: bố trí nghỉ bù trong 2 tuần (14 ngày). Làm Ngày lễ trùng ngày thường: trong 8 tuần (56 ngày). Ngày nghỉ bù phải là ngày làm việc (Thứ 2 – Thứ 7)."
-                  : "Sonntagsarbeit: Ausgleich binnen 2 Wochen (14 Tagen). Feiertagsarbeit: binnen 8 Wochen (56 Tagen). Der Ersatzruhetag muss ein Werktag (Mo–Sa) sein."}
-              </p>
-            </div>
-          </div>
-
           {compensatoryList.length === 0 ? (
             <EmptyPanel
               icon={Clock}
@@ -1065,7 +1036,7 @@ export function LeaveView({
                               {c.restKind === "SUNDAY_COMPENSATION"
                                 ? (vi ? "Chủ nhật (2 tuần)" : "Sonntag (2 W.)")
                                 : c.restKind === "REST_10H_COMPENSATION"
-                                  ? (vi ? "Bù nghỉ 12h (4 tuần · §5)" : "Ausgleich 12h (4 W. · §5)")
+                                  ? (vi ? "Bù nghỉ 12h (4 tuần)" : "Ausgleich 12h (4 W.)")
                                   : (vi ? "Ngày lễ (8 tuần)" : "Feiertag (8 W.)")}
                             </StatusBadge>
                           </td>
@@ -1195,8 +1166,8 @@ export function LeaveView({
             </div>
             <div className="ui-field-hint">
               {vi
-                ? `Số ngày chuyển sang sẽ tự động hết hạn vào ngày ${carryOverDeadlineText} theo § 7 Abs. 3 BUrlG.`
-                : `Übertragener Resturlaub verfällt zum ${carryOverDeadlineText} (§ 7 Abs. 3 BUrlG).`}
+                ? `Số ngày chuyển sang sẽ tự động hết hạn vào ngày ${carryOverDeadlineText}.`
+                : `Übertragener Resturlaub verfällt zum ${carryOverDeadlineText}.`}
             </div>
           </div>
         </DraftModal>
@@ -1233,7 +1204,7 @@ export function LeaveView({
                 {(leaveTypes.length > 0
                   ? leaveTypes.filter((t) => !["SICK", "CHILD_SICK", "COMP_REST"].includes(t.leaveCode))
                   : [
-                      { leaveCode: "ANNUAL", nameVi: "Nghỉ phép năm (BUrlG)", nameDe: "Erholungsurlaub (BUrlG)" },
+                      { leaveCode: "ANNUAL", nameVi: "Nghỉ phép năm", nameDe: "Erholungsurlaub" },
                       { leaveCode: "UNPAID", nameVi: "Nghỉ không lương", nameDe: "Unbezahlter Urlaub" },
                     ]
                 ).map((t) => (
@@ -1277,7 +1248,7 @@ export function LeaveView({
             {reqStartDate && reqStartDate === reqEndDate && (
               <div>
                 <label htmlFor="leave-reqDayFraction" className="ui-field-label">
-                  {vi ? "Thời lượng trong ngày (D07)" : "Tagesanteil (D07)"}
+                  {vi ? "Thời lượng trong ngày" : "Tagesanteil"}
                 </label>
                 <select
                   id="leave-reqDayFraction"
@@ -1413,14 +1384,8 @@ export function LeaveView({
               </label>
               <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
                 <input type="checkbox" checked={childSick} onChange={(e) => setChildSick(e.target.checked)} />
-                {vi ? "Nghỉ chăm con ốm (§ 45 SGB V)" : "Kind krank (§ 45 SGB V)"}
+                {vi ? "Nghỉ chăm con ốm" : "Kind krank"}
               </label>
-            </div>
-
-            <div className="ui-alert ui-alert-info text-xs">
-              {vi
-                ? "DSGVO: Không nhập chẩn đoán y khoa. Hệ thống sẽ tính tích lũy 42 ngày EntgFG và đánh dấu các ca trùng lịch."
-                : "DSGVO: Keine Diagnoseangaben. Die 42-Tage-EntgFG-Frist wird automatisch kumulativ geprüft."}
             </div>
           </div>
         </DraftModal>

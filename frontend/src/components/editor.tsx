@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState, type FormEvent, type InputHTMLAttributes } from "react";
-import { Check, Clock3, MapPin, ShieldCheck } from "lucide-react";
+import { AlertTriangle, Check, Clock3, MapPin, ShieldCheck } from "lucide-react";
 import {
   api,
   roleLabels,
@@ -14,6 +14,7 @@ import {
   type Workspace,
 } from "../lib/api";
 import { useDraftClose } from "../lib/draft-close";
+import { findFormValidationError } from "../lib/form-validation";
 import { Modal, Press } from "./experience";
 import { useI18n } from "../lib/i18n-data";
 
@@ -81,7 +82,16 @@ export function EditorModal({
       : "15",
   );
   const [fromDate, setFromDate] = useState(today);
+  const [checkedRoles, setCheckedRoles] = useState<Role[]>(() =>
+    editor.kind === "user"
+      ? (editor.row?.roles.length ? editor.row.roles : ["EMPLOYEE"])
+      : [],
+  );
   const vi = lang === "vi";
+  const roleConflictWarning =
+    editor.kind === "user" &&
+    checkedRoles.includes("PAYROLL_OFFICER") &&
+    checkedRoles.includes("FINANCE_APPROVER");
   const availableEntities = editor.kind === "branch" ? data.entities.filter((entity) =>
     editor.row ? entity.id === editor.row.legalEntityId : entity.active &&
       (data.user.roles.includes("SYSTEM_ADMIN") || data.user.legalEntityIds.includes(entity.id))
@@ -141,7 +151,13 @@ export function EditorModal({
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (busy || confirming) return;
-    const f = new FormData(e.currentTarget);
+    const formEl = e.currentTarget;
+    const validationErr = findFormValidationError(formEl, vi);
+    if (validationErr) {
+      setError(validationErr);
+      return;
+    }
+    const f = new FormData(formEl);
     const val = (key: string) => String(f.get(key) || "");
     setBusy(true);
     setError("");
@@ -197,9 +213,18 @@ export function EditorModal({
       };
     }
     if (editor.kind === "user") {
-      const selectedRoles = f.getAll("roles");
+      const selectedRoles = checkedRoles;
       if (!selectedRoles.length) {
         setError(vi ? "Vui lòng chọn ít nhất một vai trò." : "Bitte mindestens eine Rolle wählen.");
+        setBusy(false);
+        return;
+      }
+      if (roleConflictWarning) {
+        setError(
+          vi
+            ? "Không thể gán đồng thời „Kế toán tiền lương“ và „Duyệt chi tài chính“ cho cùng một tài khoản. Vui lòng bỏ chọn một vai trò."
+            : "„Entgeltabrechnung“ und „Finanzfreigabe“ dürfen nicht gleichzeitig zugewiesen werden.",
+        );
         setBusy(false);
         return;
       }
@@ -346,7 +371,7 @@ export function EditorModal({
               : (vi ? "Điền thông tin vào các trường bên dưới." : "Tragen Sie die Angaben in die folgenden Felder ein.")
       }
     >
-      <form ref={bindForm} onSubmit={submit} aria-busy={busy}>
+      <form ref={bindForm} onSubmit={submit} aria-busy={busy} noValidate>
         <fieldset className="modal-body editor-body" disabled={busy}>
           {editor.kind === "branch" && (
             <>
@@ -417,7 +442,7 @@ export function EditorModal({
               {input("Geschäftsanschrift", "address", editor.row?.address)}
               <div className="form-grid">
                 <label className="field">
-                  <span>{vi ? "Tối thiểu Chủ nhật nghỉ/năm (§ 11)" : "Min. freie Sonntage/Jahr (§ 11)"}</span>
+                  <span>{vi ? "Tối thiểu Chủ nhật nghỉ/năm" : "Min. freie Sonntage/Jahr"}</span>
                   <input
                     type="number"
                     min={0}
@@ -432,7 +457,7 @@ export function EditorModal({
                     checked={restEx}
                     onChange={(e) => setRestEx(e.target.checked)}
                   />
-                  <span>{vi ? "Ngoại lệ nghỉ 10h ngành nhà hàng (ArbZG § 5 Abs. 2)" : "Gaststätten-Ruhezeitausnahme 10h (§ 5 Abs. 2)"}</span>
+                  <span>{vi ? "Ngoại lệ nghỉ 10h ngành nhà hàng" : "Gaststätten-Ruhezeitausnahme 10h"}</span>
                 </label>
               </div>
             </>
@@ -475,20 +500,43 @@ export function EditorModal({
                 })}
               <fieldset className="check-fieldset">
                 <legend>{lang === "vi" ? "Vai trò & Quyền hạn" : "Rollen"}</legend>
-                {Object.keys(roleLabels).map((id) => (
-                  <label className="checkbox-row" key={id}>
-                    <input
-                      type="checkbox"
-                      name="roles"
-                      value={id}
-                      defaultChecked={
-                        editor.row?.roles.includes(id as Role) ||
-                        (!editor.row && id === "EMPLOYEE")
-                      }
-                    />
-                    <span>{roleName(id as Role)}</span>
-                  </label>
-                ))}
+                {Object.keys(roleLabels).map((id) => {
+                  const roleId = id as Role;
+                  const isChecked = checkedRoles.includes(roleId);
+                  return (
+                    <label className="checkbox-row" key={id}>
+                      <input
+                        type="checkbox"
+                        name="roles"
+                        value={id}
+                        checked={isChecked}
+                        onChange={(e) => {
+                          setError("");
+                          setCheckedRoles((prev) =>
+                            e.target.checked
+                              ? (prev.includes(roleId) ? prev : [...prev, roleId])
+                              : prev.filter((r) => r !== roleId),
+                          );
+                        }}
+                      />
+                      <span>{roleName(roleId)}</span>
+                    </label>
+                  );
+                })}
+                {roleConflictWarning && (
+                  <div
+                    className="form-error"
+                    role="alert"
+                    style={{ gridColumn: "1 / -1", display: "flex", gap: 8, alignItems: "flex-start", marginTop: 4 }}
+                  >
+                    <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+                    <span>
+                      {vi
+                        ? "Cảnh báo: Không được phép chọn đồng thời hai vai trò „Kế toán tiền lương“ và „Duyệt chi tài chính“ cho cùng một tài khoản (nguyên tắc phân tách nhiệm vụ). Vui lòng bỏ chọn một vai trò."
+                        : "Warnung: „Entgeltabrechnung“ und „Finanzfreigabe“ schließen sich gegenseitig aus (Funktionstrennung). Bitte eine der beiden Rollen abwählen."}
+                    </span>
+                  </div>
+                )}
               </fieldset>
               <fieldset className="check-fieldset">
                 <legend>{lang === "vi" ? "Phạm vi dữ liệu · Pháp nhân" : "Datenbereiche · Rechtseinheiten"}</legend>

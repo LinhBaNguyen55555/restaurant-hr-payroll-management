@@ -468,9 +468,19 @@ public class EmployeeService {
       }
     }
 
-    String ctrNumber = newContract.contractNumber == null || newContract.contractNumber.isBlank()
-      ? "CTR-" + emp.employeeCode + "-" + (existingContracts.size() + 1)
-      : newContract.contractNumber.trim();
+    String ctrNumber;
+    if (newContract.contractNumber == null || newContract.contractNumber.isBlank()) {
+      int seq = existingContracts.size() + 1;
+      String candidate = "CTR-" + emp.employeeCode + "-" + seq;
+      while (em.createQuery("SELECT COUNT(c) FROM EmploymentContractEntity c WHERE LOWER(c.contractNumber)=:n", Long.class)
+        .setParameter("n", candidate.toLowerCase(Locale.ROOT)).getSingleResult() > 0) {
+        seq++;
+        candidate = "CTR-" + emp.employeeCode + "-" + seq;
+      }
+      ctrNumber = candidate;
+    } else {
+      ctrNumber = newContract.contractNumber.trim();
+    }
     if (em.createQuery("SELECT COUNT(c) FROM EmploymentContractEntity c WHERE LOWER(c.contractNumber)=:n", Long.class)
       .setParameter("n", ctrNumber.toLowerCase(Locale.ROOT)).getSingleResult() > 0) {
       throw new ResponseStatusException(HttpStatus.CONFLICT, "Số hợp đồng '" + ctrNumber + "' đã tồn tại.");
@@ -484,6 +494,19 @@ public class EmployeeService {
     newContract.standardWeeklyMinutes = weeklyMins;
     newContract.status = "ACTIVE";
     em.persist(newContract);
+  }
+
+  @org.springframework.transaction.annotation.Transactional(noRollbackFor = ResponseStatusException.class)
+  public void deleteContract(Long contractId) {
+    EmploymentContractEntity contract = em.find(EmploymentContractEntity.class, contractId);
+    if (contract == null) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy hợp đồng.");
+    }
+    em.createQuery("DELETE FROM WageRateEntity w WHERE w.contractId = :cid")
+      .setParameter("cid", contractId)
+      .executeUpdate();
+    em.remove(contract);
+    em.flush();
   }
 
   public void addWageRateRevision(Long contractId, WageRateEntity newWage) {

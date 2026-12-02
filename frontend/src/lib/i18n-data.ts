@@ -141,36 +141,36 @@ export const translations = {
   "wf.tab_profile": { de: "Stammdaten", vi: "Thông tin cá nhân" },
   "wf.tab_contracts": { de: "Vertragsverlauf", vi: "Lịch sử hợp đồng" },
   "wf.tab_wages": { de: "Entgeltstufen", vi: "Lịch sử lương" },
-  "wf.tab_restrictions": { de: "Schutzbedingungen", vi: "Điều kiện bảo vệ (JArbSchG/MuSchG)" },
-  "wf.milog_notice": { de: "Gesetzlicher Mindestlohn 2026: mindestens 13,90 €/Stunde (ab 2027: 14,60 €/Stunde).", vi: "Mức lương tối thiểu tại Đức (MiLoG 2026): tối thiểu 13,90 €/giờ (2027: 14,60 €/giờ)." },
+  "wf.tab_restrictions": { de: "Schutzbedingungen", vi: "Điều kiện bảo vệ" },
+  "wf.milog_notice": { de: "Gesetzlicher Mindestlohn 2026: mindestens 13,90 €/Stunde (ab 2027: 14,60 €/Stunde).", vi: "Mức lương tối thiểu tại Đức (2026): tối thiểu 13,90 €/giờ (2027: 14,60 €/giờ)." },
   "wf.minijob_notice": { de: "Minijob-Verdienstgrenze 2026: max. 603 €/Monat (wird nach Gültigkeitsdatum geprüft).", vi: "Trần thu nhập Minijob 2026: tối đa 603 €/tháng (kiểm tra theo ngày hiệu lực)." },
   "wf.add_contract_btn": { de: "Neuer Vertrag / Verlängerung", vi: "Thêm hợp đồng mới / Gia hạn" },
   "wf.add_wage_btn": { de: "Neue Entgeltstufe", vi: "Thêm mức lương mới" },
   "wf.add_restr_btn": { de: "Schutzbedingung erfassen", vi: "Ghi nhận điều kiện bảo vệ" },
 
-  // F03: Scheduling & Shift Planning
+  // Scheduling & Shift Planning
   "nav.scheduling": { de: "Schichtplanung", vi: "Lịch ca làm việc" },
-  "sub.scheduling": { de: "Schichtvorlagen erstellen, Einsätze planen, deutsches Arbeitszeitgesetz (ArbZG) prüfen und Dienstpläne veröffentlichen.", vi: "Tạo mẫu ca, xếp lịch tuần, kiểm tra luật lao động Đức (ArbZG) và công bố lịch làm việc." },
+  "sub.scheduling": { de: "Schichtvorlagen erstellen, Einsätze planen, Ruhezeiten prüfen und Dienstpläne veröffentlichen.", vi: "Tạo mẫu ca, xếp lịch tuần, kiểm tra giờ làm và công bố lịch làm việc." },
 
-  // F04: Attendance Management
+  // Attendance Management
   "nav.attendance": { de: "Zeiterfassung", vi: "Chấm công & Giờ nghỉ" },
-  "sub.attendance": { de: "Direkte Arbeitszeiterfassung, Pausen und Stempelzeiten nach ArbZG.", vi: "Ghi nhận giờ vào, giờ ra và thời gian nghỉ giải lao theo luật ArbZG." },
+  "sub.attendance": { de: "Direkte Arbeitszeiterfassung, Pausen und Stempelzeiten.", vi: "Ghi nhận giờ vào, giờ ra và thời gian nghỉ giải lao." },
 
-  // F05: Reconciliation & Approval
+  // Reconciliation & Approval
   "nav.reconciliation": { de: "Soll-Ist-Abgleich", vi: "Đối soát & Duyệt giờ" },
-  "sub.reconciliation": { de: "Vergleich von Dienstplan und Ist-Zeiten, Genehmigungsworkflow und Korrekturanträge.", vi: "Đối chiếu lịch ca vs giờ thực tế, quy trình phê duyệt SoD và xử lý đơn sửa giờ." },
+  "sub.reconciliation": { de: "Vergleich von Dienstplan und Ist-Zeiten, Genehmigungsworkflow und Korrekturanträge.", vi: "Đối chiếu lịch ca vs giờ thực tế, quy trình phê duyệt và xử lý đơn sửa giờ." },
 
-  // F06: Leave & Absence
+  // Leave & Absence
   "nav.leave": { de: "Urlaub & Abwesenheit", vi: "Nghỉ phép & Nghỉ bù" },
-  "sub.leave": { de: "Urlaubsanspruch nach BUrlG, eAU-Krankmeldungen nach EntgFG und Ausgleichstage nach § 11 ArbZG.", vi: "Số dư phép theo luật BUrlG, nghỉ ốm eAU theo EntgFG và quản lý hạn nghỉ bù § 11 ArbZG." },
+  "sub.leave": { de: "Urlaubsanspruch, Krankmeldungen (eAU) und Ersatzruhetage.", vi: "Số dư phép năm, nghỉ ốm eAU và quản lý hạn nghỉ bù." },
 
-  // F07: Holiday & Allowances
+  // Holiday & Allowances
   "nav.allowances": { de: "SFN-Zuschläge & Feiertage", vi: "Phụ cấp SFN & Ngày lễ" },
-  "sub.allowances": { de: "Sonntags-, Feiertags- & Nachtzuschläge nach § 3b EStG und Beitragsfreiheit nach SvEV.", vi: "Tính phụ cấp ca đêm, Chủ nhật, ngày lễ và miễn thuế TNCN §3b EStG / miễn BHXH SvEV." },
+  "sub.allowances": { de: "Sonntags-, Feiertags- & Nachtzuschläge sowie steuer- und SV-freie Anteile.", vi: "Tính phụ cấp ca đêm, Chủ nhật, ngày lễ và phần miễn thuế TNCN / miễn BHXH." },
 
-  // F08: Compliance Monitoring
-  "nav.compliance": { de: "Arbeitszeit-Compliance", vi: "Tuân thủ giờ làm (F08)" },
-  "sub.compliance": { de: "ArbZG-Ausgleichszeitraum (24 Wochen), freie Sonntage (§ 11), Schutzgruppen & Revisionssichere Klärung.", vi: "Giám sát kỳ bình quân 24 tuần, Chủ nhật nghỉ (§ 11 ArbZG), giải trình cảnh báo bất biến và báo cáo đa chi nhánh." },
+  // Compliance Monitoring
+  "nav.compliance": { de: "Arbeitszeit-Compliance", vi: "Tuân thủ giờ làm" },
+  "sub.compliance": { de: "Ausgleichszeitraum (24 Wochen), freie Sonntage, Schutzgruppen & revisionssichere Klärung.", vi: "Giám sát kỳ bình quân 24 tuần, ngày nghỉ Chủ nhật, giải trình cảnh báo và báo cáo đa chi nhánh." },
   "sched.week": { de: "Woche", vi: "Tuần" },
   "sched.prev_week": { de: "Vorherige Woche", vi: "Tuần trước" },
   "sched.next_week": { de: "Nächste Woche", vi: "Tuần sau" },
@@ -179,15 +179,15 @@ export const translations = {
   "sched.add_shift": { de: "Schicht anlegen", vi: "Thêm ca trực" },
   "sched.templates": { de: "Schichtvorlagen", vi: "Mẫu ca" },
   "sched.swaps": { de: "Schichttreuhänder & Tausch", vi: "Đổi ca & Sàn ca trống" },
-  "sched.check_title": { de: "Arbeitszeitgesetz-Prüfung (ArbZG / JArbSchG / MuSchG)", vi: "Kiểm tra tuân thủ Luật Lao động Đức" },
-  "sched.blocker_title": { de: "Zwingende Rechtsverstöße (Blocker)", vi: "Vi phạm luật lao động bắt buộc (Blocker)" },
-  "sched.warning_title": { de: "Betriebliche Hinweise & Ausgleichspflichten (Warnungen)", vi: "Cảnh báo & Nghĩa vụ nghỉ bù (Warnings)" },
-  "sched.ruhezeit_11h": { de: "Ruhezeit (§ 5 ArbZG): Mindestens 11 Stunden ununterbrochene Ruhezeit zwischen zwei Schichten.", vi: "Thời gian nghỉ giữa ca (§ 5 ArbZG): Tối thiểu 11 giờ nghỉ liên tục giữa 2 ca." },
-  "sched.hoechst_10h": { de: "Höchstarbeitszeit (§ 3 ArbZG): Maximal 10 Stunden tägliche Arbeitszeit.", vi: "Thời giờ làm việc tối đa (§ 3 ArbZG): Tối đa 10 giờ làm việc mỗi ngày." },
-  "sched.pausen_regeln": { de: "Ruhepausen (§ 4 ArbZG): 30 Min. ab 6 Std., 45 Min. ab 9 Std. Arbeitszeit.", vi: "Nghỉ giải lao (§ 4 ArbZG): 30 phút khi làm từ 6h, 45 phút khi làm từ 9h." },
-  "sched.ersatzruhetag": { de: "Ersatzruhetag (§ 11 ArbZG): Sonntags-/Feiertagsarbeit erfordert Ersatzruhetag.", vi: "Nghỉ bù (§ 11 ArbZG): Bắt buộc bố trí ngày nghỉ bù khi làm việc vào Chủ nhật / Ngày lễ." },
-  "sched.jarbschg_title": { de: "Jugendarbeitsschutz (JArbSchG): Max. 8h/Tag, Nachtruhe ab 22 Uhr, 12h Ruhezeit.", vi: "Bảo vệ vị thành niên (JArbSchG): Tối đa 8h/ngày, cấm làm sau 22h, nghỉ 12h giữa ca." },
-  "sched.muschg_title": { de: "Mutterschutz (MuSchG): Keine Nachtarbeit 20-6 Uhr, keine Mehrarbeit.", vi: "Bảo vệ thai sản (MuSchG): Cấm làm đêm 20h - 6h, cấm làm thêm giờ." },
+  "sched.check_title": { de: "Arbeitszeitprüfung", vi: "Kiểm tra điều kiện giờ làm" },
+  "sched.blocker_title": { de: "Zwingende Rechtsverstöße (Blocker)", vi: "Vi phạm bắt buộc" },
+  "sched.warning_title": { de: "Betriebliche Hinweise & Ausgleichspflichten (Warnungen)", vi: "Cảnh báo & Nghĩa vụ nghỉ bù" },
+  "sched.ruhezeit_11h": { de: "Ruhezeit: Mindestens 11 Stunden ununterbrochene Ruhezeit zwischen zwei Schichten.", vi: "Thời gian nghỉ giữa ca: Tối thiểu 11 giờ nghỉ liên tục giữa 2 ca." },
+  "sched.hoechst_10h": { de: "Höchstarbeitszeit: Maximal 10 Stunden tägliche Arbeitszeit.", vi: "Thời giờ làm việc tối đa: Tối đa 10 giờ làm việc mỗi ngày." },
+  "sched.pausen_regeln": { de: "Ruhepausen: 30 Min. ab 6 Std., 45 Min. ab 9 Std. Arbeitszeit.", vi: "Nghỉ giải lao: 30 phút khi làm từ 6h, 45 phút khi làm từ 9h." },
+  "sched.ersatzruhetag": { de: "Ersatzruhetag: Sonntags-/Feiertagsarbeit erfordert Ersatzruhetag.", vi: "Nghỉ bù: Bắt buộc bố trí ngày nghỉ bù khi làm việc vào Chủ nhật / Ngày lễ." },
+  "sched.jarbschg_title": { de: "Jugendarbeitsschutz: Max. 8h/Tag, Nachtruhe ab 22 Uhr, 12h Ruhezeit.", vi: "Bảo vệ vị thành niên: Tối đa 8h/ngày, cấm làm sau 22h, nghỉ 12h giữa ca." },
+  "sched.muschg_title": { de: "Mutterschutz: Keine Nachtarbeit 20-6 Uhr, keine Mehrarbeit.", vi: "Bảo vệ thai sản: Cấm làm đêm 20h - 6h, cấm làm thêm giờ." },
   "sched.swap_request": { de: "Schichttausch anfragen", vi: "Gửi yêu cầu đổi ca" },
   "sched.swap_approve": { de: "Tausch genehmigen", vi: "Phê duyệt đổi ca" },
   "sched.swap_reject": { de: "Tausch ablehnen", vi: "Từ chối đổi ca" },

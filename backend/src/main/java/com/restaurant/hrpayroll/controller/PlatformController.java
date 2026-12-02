@@ -62,6 +62,11 @@ public class PlatformController {
     @NotBlank @Size(min = 12, max = 72) String password
   ) {}
 
+  record ChangePassword(
+    @NotBlank @Size(max = 72) String currentPassword,
+    @NotBlank @Size(min = 12, max = 72) String newPassword
+  ) {}
+
   record Rotate(
     @NotBlank @Size(max = 72) String password,
     @NotBlank @Pattern(regexp = "\\d{6}") String code
@@ -392,6 +397,16 @@ public class PlatformController {
     HttpServletRequest req
   ) {
     auth.reset(input.token, input.password, req);
+    return Map.of("ok", true);
+  }
+
+  @PostMapping("/auth/change-password")
+  @Transactional(noRollbackFor = ResponseStatusException.class)
+  public Map<String, Boolean> changePassword(
+    @Valid @RequestBody ChangePassword input,
+    HttpServletRequest req
+  ) {
+    auth.changePassword(input.currentPassword, input.newPassword, req);
     return Map.of("ok", true);
   }
 
@@ -1065,6 +1080,28 @@ public class PlatformController {
       "Einmal-Link für " + u.email + " erstellt"
     );
     return link;
+  }
+
+  @PostMapping("/iam/users/{id}/reset-default-password")
+  @Transactional(noRollbackFor = ResponseStatusException.class)
+  public Map<String, String> resetDefaultPassword(
+    @PathVariable String id,
+    HttpServletRequest req
+  ) {
+    guard("iam.write", req);
+    UserAccount u = db.get(UserAccount.class, id);
+    String defaultPassword = auth.resetDefaultPassword(u, req);
+    audit(
+      "PASSWORD_RESET_DEFAULT",
+      id,
+      null,
+      "Passwort für " + u.email + " auf Standardpasswort zurückgesetzt"
+    );
+    return Map.of(
+      "email", u.email,
+      "name", u.name,
+      "defaultPassword", defaultPassword
+    );
   }
 
   @RestControllerAdvice

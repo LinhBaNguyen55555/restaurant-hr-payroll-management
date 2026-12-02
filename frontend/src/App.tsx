@@ -36,6 +36,7 @@ import {
   FileCheck,
   CalendarDays,
   Coins,
+  KeyRound,
   ShieldAlert,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -72,6 +73,7 @@ import { ComplianceView } from "./components/compliance";
 import { EditorModal, type Editor } from "./components/editor";
 import { I18nProvider, LanguageSwitcher } from "./lib/i18n";
 import { useI18n } from "./lib/i18n-data";
+import { findFormValidationError } from "./lib/form-validation";
 import { observeMultilineCells } from "./lib/table-layout";
 import "./App.css";
 import "./admin.css";
@@ -228,8 +230,13 @@ function Application() {
   const [command, setCommand] = useState(false);
   const [query, setQuery] = useState("");
   const [help, setHelp] = useState(false);
+  const [passwordModal, setPasswordModal] = useState(false);
   const [notifications, setNotifications] = useState(false);
-  const [resetLink, setResetLink] = useState("");
+  const [resetPasswordInfo, setResetPasswordInfo] = useState<{
+    name: string;
+    email: string;
+    defaultPassword: string;
+  } | null>(null);
   const [history, setHistory] = useState<string | null>(null);
   const [personalNotifs, setPersonalNotifs] = useState<NotificationItem[]>([]);
   const [todayTs] = useState(nowTimestamp);
@@ -458,38 +465,29 @@ function Application() {
             <CircleHelp size={17} /> {lang === "vi" ? "Trợ giúp & Hướng dẫn" : "Hilfe & Orientierung"}{" "}
             <ArrowUpRight size={14} />
           </button>
-          <div className="sidebar-profile">
-            <span className="avatar avatar-mint">{initials(user.name)}</span>
-            <div>
-              <b>{user.name}</b>
-              <small>{roleName(user.roles[0])}</small>
-            </div>
-            <button
-              className="icon-button"
-              aria-label={t("ui.logout", "Abmelden")}
-              title={t("ui.logout", "Abmelden")}
-              onClick={logout}
-            >
-              <LogOut size={16} />
-            </button>
-          </div>
         </div>
       </aside>
       <div className="main-shell">
         <header className="topbar">
-          <div className="breadcrumb">
-            <button
-              className="icon-button mobile-menu"
-              aria-controls="workspace-navigation"
-              aria-expanded={mobile}
-              aria-label={t("ui.open_nav", "Navigation öffnen")}
-              onClick={() => setMobile(true)}
-            >
-              <Menu size={20} />
-            </button>
-            <span>{workspaceTitle}</span>
-            <ChevronRight size={13} />
-            <b>{current.label}</b>
+          <div className="topbar-left">
+            <div className="breadcrumb">
+              <button
+                className="icon-button mobile-menu"
+                aria-controls="workspace-navigation"
+                aria-expanded={mobile}
+                aria-label={t("ui.open_nav", "Navigation öffnen")}
+                onClick={() => setMobile(true)}
+              >
+                <Menu size={20} />
+              </button>
+              <span>{workspaceTitle}</span>
+              <ChevronRight size={13} />
+              <b>{current.label}</b>
+            </div>
+            <div className="topbar-date" title={`${date} · Europe/Berlin`}>
+              <CalendarDays size={13} aria-hidden="true" />
+              <span>{date} · Berlin</span>
+            </div>
           </div>
           <div className="topbar-actions">
             <button className="search-trigger" aria-label={t("ui.search", "Suchen …")} onClick={() => setCommand(true)}>
@@ -517,9 +515,34 @@ function Application() {
                 {(personalNotifs.some((n) => n.status === "UNREAD") || (has("audit.read") && data.audit.length > 0)) && <i />}
               </button>
             )}
-            <span className="avatar avatar-small avatar-peach">
-              {initials(user.name)}
-            </span>
+            <span className="topbar-divider" />
+            <div className="topbar-profile">
+              <span className="avatar avatar-small avatar-peach">
+                {initials(user.name)}
+              </span>
+              <div className="topbar-profile-info">
+                <b>{user.name}</b>
+                <small>{roleName(user.roles[0])}</small>
+              </div>
+              <button
+                type="button"
+                className="icon-button topbar-pw-btn"
+                aria-label={lang === "vi" ? "Đổi mật khẩu" : "Passwort ändern"}
+                title={lang === "vi" ? "Đổi mật khẩu" : "Passwort ändern"}
+                onClick={() => setPasswordModal(true)}
+              >
+                <KeyRound size={15} />
+              </button>
+              <button
+                type="button"
+                className="icon-button topbar-logout"
+                aria-label={t("ui.logout", "Abmelden")}
+                title={t("ui.logout", "Abmelden")}
+                onClick={logout}
+              >
+                <LogOut size={16} />
+              </button>
+            </div>
           </div>
         </header>
         <main ref={content} className="main-content" id="main-content">
@@ -532,54 +555,50 @@ function Application() {
               </button>
             </div>
           )}
-          <div className="page-heading reveal">
-            <div>
-              <div className="admin-date"><CalendarDays size={14} />{date} · Berlin</div>
-              <h1>{page === "overview"
-                ? (kind === "admin" ? (lang === "vi" ? "Tổng quan quản trị" : "Verwaltungsübersicht") : workspaceTitle)
-                : current.label}</h1>
-              {page !== "overview" && (
-                <p>
-                  {page === "scheduling" && !has("schedule.write")
-                    ? (lang === "vi"
-                        ? "Xem lịch trực đã công bố của bạn và gửi yêu cầu đổi ca / nhận ca trống."
-                        : "Ihre veröffentlichten Schichten einsehen und Schichttausch anfragen.")
-                    : t(`sub.${page}`, current.label)}
-                </p>
-              )}
-            </div>
-            <div className="heading-actions">
-              {page === "overview" && has("audit.read") && (
-                <button
-                  className="button button-secondary"
-                  onClick={() => navigate("activity")}
-                >
-                  <FileClock size={16} /> {t("ui.activities", "Aktivitäten")}
-                </button>
-              )}
-              {(["overview", "branches"] as Page[]).includes(page) &&
-                has("org.write") && (
-                  <Press onClick={() => setEditor({ kind: "branch" })}>
-                    <Plus size={17} /> {t("btn.add_branch", "Niederlassung hinzufügen")}
-                  </Press>
-                )}
-              {page === "entities" && has("org.write") && user.roles.includes("SYSTEM_ADMIN") && (
-                <Press onClick={() => setEditor({ kind: "entity" })}>
-                  <Plus size={17} /> {t("btn.add_entity", "Rechtseinheit hinzufügen")}
-                </Press>
-              )}
-              {page === "access" && has("iam.write") && (
-                <Press onClick={() => setEditor({ kind: "user" })}>
-                  <Plus size={17} /> {t("btn.add_user", "Konto anlegen")}
-                </Press>
-              )}
-              {page === "people" && has("assignment.write") && (
-                <Press onClick={() => setEditor({ kind: "assignment" })}>
-                  <ArrowLeftRight size={17} /> {t("btn.assign_team", "Neue Zuordnung")}
-                </Press>
-              )}
-            </div>
-          </div>
+          {(() => {
+            const hasHeadingActions =
+              (page === "overview" && has("audit.read")) ||
+              ((["overview", "branches"] as Page[]).includes(page) && has("org.write")) ||
+              (page === "entities" && has("org.write") && user.roles.includes("SYSTEM_ADMIN")) ||
+              (page === "access" && has("iam.write")) ||
+              (page === "people" && has("assignment.write"));
+            if (!hasHeadingActions) return null;
+            return (
+              <div className="heading-actions-bar reveal">
+                <div className="heading-actions">
+                  {page === "overview" && has("audit.read") && (
+                    <button
+                      className="button button-secondary"
+                      onClick={() => navigate("activity")}
+                    >
+                      <FileClock size={16} /> {t("ui.activities", "Aktivitäten")}
+                    </button>
+                  )}
+                  {(["overview", "branches"] as Page[]).includes(page) &&
+                    has("org.write") && (
+                      <Press onClick={() => setEditor({ kind: "branch" })}>
+                        <Plus size={17} /> {t("btn.add_branch", "Niederlassung hinzufügen")}
+                      </Press>
+                    )}
+                  {page === "entities" && has("org.write") && user.roles.includes("SYSTEM_ADMIN") && (
+                    <Press onClick={() => setEditor({ kind: "entity" })}>
+                      <Plus size={17} /> {t("btn.add_entity", "Rechtseinheit hinzufügen")}
+                    </Press>
+                  )}
+                  {page === "access" && has("iam.write") && (
+                    <Press onClick={() => setEditor({ kind: "user" })}>
+                      <Plus size={17} /> {t("btn.add_user", "Konto anlegen")}
+                    </Press>
+                  )}
+                  {page === "people" && has("assignment.write") && (
+                    <Press onClick={() => setEditor({ kind: "assignment" })}>
+                      <ArrowLeftRight size={17} /> {t("btn.assign_team", "Neue Zuordnung")}
+                    </Press>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
           {!allowed ? (
             <Empty
               title={lang === "vi" ? "Khu vực này được bảo vệ" : "Dieser Bereich ist geschützt"}
@@ -720,11 +739,15 @@ function Application() {
                   onEdit={(row) => setEditor({ kind: "user", row })}
                   onReset={async (row) => {
                     try {
-                      const r = await api<{ url: string }>(
-                        `/iam/users/${row.id}/reset-link`,
+                      const r = await api<{
+                        name: string;
+                        email: string;
+                        defaultPassword: string;
+                      }>(
+                        `/iam/users/${row.id}/reset-default-password`,
                         "POST",
                       );
-                      setResetLink(r.url);
+                      setResetPasswordInfo(r);
                       await load();
                     } catch (e) {
                       setToast((e as Error).message);
@@ -765,7 +788,7 @@ function Application() {
               {lang === "vi" ? "Đã kết nối với không gian làm việc" : "Mit Ihrem Arbeitsbereich verbunden"}
             </span>
             <span>
-              Atelier · People & Places <i>/</i> Europe/Berlin
+              Atelier · {lang === "vi" ? "Hệ thống quản trị nhân sự" : "Workforce & HR Management"} <i>/</i> Europe/Berlin
             </span>
           </footer>
         </main>
@@ -988,31 +1011,40 @@ function Application() {
         </div>
       </Modal>
       <Modal
-        open={!!resetLink}
-        onClose={() => setResetLink("")}
-        title={lang === "vi" ? "Liên kết một lần để đặt lại mật khẩu" : "Einmal-Link zur Wiederherstellung"}
-        description={
-          lang === "vi"
-            ? "Môi trường phát triển · Có hiệu lực trong 30 phút · Chuyển an toàn cho người có thẩm quyền"
-            : "Lokale Entwicklung · 30 Minuten gültig · sicher an die berechtigte Person übergeben"
-        }
+        open={!!resetPasswordInfo}
+        onClose={() => setResetPasswordInfo(null)}
+        title={lang === "vi" ? "Đã cấp lại mật khẩu mặc định" : "Standardpasswort gesetzt"}
+        description={resetPasswordInfo ? `${resetPasswordInfo.name} (${resetPasswordInfo.email})` : ""}
       >
         <div className="modal-body">
           <p>
             {lang === "vi"
-              ? "Liên kết này cho phép thiết lập mật khẩu mới. Các phiên đăng nhập hiện tại sẽ bị vô hiệu sau đó. Xác thực 2 lớp (MFA) vẫn được bảo vệ."
-              : "Dieser Link erlaubt das Setzen eines neuen Passworts. Bestehende Sitzungen werden danach ungültig. Der Authenticator bleibt geschützt."}
+              ? "Mật khẩu của tài khoản này đã được đặt lại về mật khẩu mặc định bên dưới. Các phiên đăng nhập cũ đã bị thu hồi; vui lòng yêu cầu nhân sự đổi lại mật khẩu sau khi đăng nhập."
+              : "Das Passwort dieses Kontos wurde auf das folgende Standardpasswort zurückgesetzt. Bisherige Sitzungen wurden beendet; das Passwort sollte nach dem Anmelden geändert werden."}
           </p>
           <div className="copy-box">
-            <input readOnly value={resetLink} />
+            <input readOnly value={resetPasswordInfo?.defaultPassword ?? ""} />
             <button
               className="icon-button"
-              aria-label={lang === "vi" ? "Sao chép liên kết" : "Link kopieren"}
+              aria-label={lang === "vi" ? "Sao chép mật khẩu mặc định" : "Standardpasswort kopieren"}
               onClick={() =>
+                resetPasswordInfo &&
                 navigator.clipboard
-                  .writeText(resetLink)
-                  .then(() => setToast(lang === "vi" ? "Đã sao chép liên kết." : "Link kopiert."))
-                  .catch(() => setToast(lang === "vi" ? "Vui lòng sao chép liên kết thủ công." : "Bitte den Link manuell kopieren."))
+                  .writeText(resetPasswordInfo.defaultPassword)
+                  .then(() =>
+                    setToast(
+                      lang === "vi"
+                        ? "Đã sao chép mật khẩu mặc định: Password123@"
+                        : "Standardpasswort kopiert.",
+                    ),
+                  )
+                  .catch(() =>
+                    setToast(
+                      lang === "vi"
+                        ? "Vui lòng sao chép thủ công: Password123@"
+                        : "Bitte das Passwort manuell kopieren.",
+                    ),
+                  )
               }
             >
               <Copy size={18} />
@@ -1045,7 +1077,125 @@ function Application() {
           </AnimatePresence>,
           document.body,
         )}
+      {passwordModal && (
+        <ChangePasswordModal
+          email={user.email}
+          onClose={() => setPasswordModal(false)}
+          onSaved={(msg) => {
+            setPasswordModal(false);
+            setToast(msg);
+          }}
+        />
+      )}
     </div></NoticeContext.Provider>
+  );
+}
+function ChangePasswordModal({
+  email,
+  onClose,
+  onSaved,
+}: {
+  email: string;
+  onClose: () => void;
+  onSaved: (message: string) => void;
+}) {
+  const { t, lang } = useI18n();
+  const vi = lang === "vi";
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+
+  const submit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (busy) return;
+    setErr("");
+    const validationErr = findFormValidationError(e.currentTarget, vi);
+    if (validationErr) {
+      setErr(validationErr);
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setErr(vi ? "Mật khẩu xác nhận không khớp." : "Die Passwörter stimmen nicht überein.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await api("/auth/change-password", "POST", { currentPassword, newPassword });
+      onSaved(vi ? "Đã đổi mật khẩu thành công." : "Passwort erfolgreich geändert.");
+    } catch (error) {
+      setErr((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      busy={busy}
+      title={vi ? "Đổi mật khẩu tài khoản" : "Passwort ändern"}
+      description={email}
+    >
+      <form onSubmit={submit} noValidate aria-busy={busy}>
+        <fieldset className="modal-body editor-body" disabled={busy}>
+          <label className="field">
+            <span>{vi ? "Mật khẩu hiện tại" : "Aktuelles Passwort"}</span>
+            <input
+              type="password"
+              name="currentPassword"
+              required
+              maxLength={72}
+              autoComplete="current-password"
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span>{vi ? "Mật khẩu mới (tối thiểu 12 ký tự)" : "Neues Passwort (mind. 12 Zeichen)"}</span>
+            <input
+              type="password"
+              name="newPassword"
+              required
+              minLength={12}
+              maxLength={72}
+              autoComplete="new-password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span>{vi ? "Xác nhận mật khẩu mới" : "Neues Passwort bestätigen"}</span>
+            <input
+              type="password"
+              name="confirmPassword"
+              required
+              minLength={12}
+              maxLength={72}
+              autoComplete="new-password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+            />
+          </label>
+          {err && (
+            <div className="form-error" role="alert">
+              <AlertCircle size={15} />
+              <span>{err}</span>
+            </div>
+          )}
+        </fieldset>
+        <div className="modal-footer">
+          <button type="button" className="button button-secondary" onClick={onClose} disabled={busy}>
+            {t("ui.cancel", "Abbrechen")}
+          </button>
+          <Press type="submit" disabled={busy}>
+            {busy ? t("ui.saving", "Speichern …") : (vi ? "Cập nhật mật khẩu" : "Passwort speichern")}
+          </Press>
+        </div>
+      </form>
+    </Modal>
   );
 }
 function NavItem({

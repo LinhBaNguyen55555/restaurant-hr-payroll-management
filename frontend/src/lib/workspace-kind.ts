@@ -16,9 +16,9 @@ export function workspaceKind(data: Workspace) {
 }
 
 export const workspaceNames = {
-  admin: { vi: "Quản trị hệ thống", de: "Systemverwaltung" },
-  manager: { vi: "Điều hành nhà hàng", de: "Restaurantleitung" },
-  kitchen: { vi: "Không gian bếp", de: "Küchendienst" },
-  employee: { vi: "Không gian nhân viên", de: "Mein Dienst" },
-  office: { vi: "Không gian nghiệp vụ", de: "Fachbereich" },
+  admin: { vi: "Trung tâm quản trị", de: "Admin-Portal" },
+  manager: { vi: "Vận hành chi nhánh", de: "Betriebsleitung" },
+  kitchen: { vi: "Điều phối bếp", de: "Küchenbereich" },
+  employee: { vi: "Cổng nhân viên", de: "Mitarbeiter-Portal" },
+  office: { vi: "Văn phòng nhân sự", de: "HR & Fachbereich" },
 } as const;

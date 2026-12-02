@@ -93,6 +93,16 @@ public class WorkforceSchedulingController {
     employeeService.addWageRateRevision(id, wageRate);
   }
 
+  @DeleteMapping("/workforce/contracts/{id}")
+  @Transactional(noRollbackFor = ResponseStatusException.class)
+  public void deleteContract(@PathVariable Long id) {
+    access.require("workforce.write");
+    var contract = em.find(EmploymentContractEntity.class, id);
+    if (contract == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy hợp đồng.");
+    access.requireManagedEmployee(contract.employeeId);
+    employeeService.deleteContract(id);
+  }
+
   @PostMapping("/workforce/employees/{id}/restrictions")
   public void addWorkRestriction(
     @PathVariable Long id,

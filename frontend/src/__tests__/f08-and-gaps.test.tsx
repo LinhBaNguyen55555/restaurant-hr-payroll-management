@@ -310,7 +310,7 @@ describe("F08 ComplianceView & F03–F07 gap UI workflows", () => {
         initialDay="2026-12-02"
       />,
     );
-    await screen.findByText(/CA TRỐNG \(OPEN\)|OFFENE SCHICHT/);
+    await screen.findByText(/CA TRỐNG|OFFENE SCHICHT/);
     expect(screen.getByText(/Sân vườn München/)).toBeTruthy();
   });
 });

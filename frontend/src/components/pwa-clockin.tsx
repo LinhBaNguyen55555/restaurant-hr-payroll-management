@@ -25,7 +25,7 @@ import {
   loadFaceModels,
   type FaceCaptureFrame,
 } from "../lib/face-biometrics";
-import { captureGpsPosition, haversineMeters, usePwaInstall, type GpsCaptureResult } from "../lib/pwa";
+import { captureGpsPosition, formatFaceProfileStatus, haversineMeters, usePwaInstall, type GpsCaptureResult } from "../lib/pwa";
 import { useI18n } from "../lib/i18n-data";
 import { useNotice } from "../lib/notice";
 import { Modal } from "./experience";
@@ -269,9 +269,9 @@ export function PwaFaceGpsModal({
         biometricFallbackReason: fallbackMode
           ? (fallbackReason.trim() ||
               (!profile?.consentGranted
-                ? "Từ chối sinh trắc học (DSGVO Art. 9)"
+                ? (vi ? "Từ chối xác thực sinh trắc học" : "Keine Biometrie-Einwilligung")
                 : profile?.status !== "ACTIVE"
-                  ? `Hồ sơ khuôn mặt: ${profile?.status ?? "NOT_ENROLLED"}`
+                  ? `${vi ? "Hồ sơ khuôn mặt" : "Gesichtsprofil"}: ${formatFaceProfileStatus(profile?.status, vi)}`
                   : cameraError || "Fallback camera"))
           : undefined,
         workLocationId: target?.workLocationId ?? null,
@@ -289,12 +289,12 @@ export function PwaFaceGpsModal({
       busy={busy}
       title={
         mode === "CHECK_IN"
-          ? (vi ? "Check-in PWA · Khuôn mặt & GPS" : "PWA Check-in · Gesicht & GPS")
-          : (vi ? "Check-out PWA · Khuôn mặt & GPS" : "PWA Check-out · Gesicht & GPS")
+          ? (vi ? "Vào ca · khuôn mặt & GPS" : "PWA Check-in · Gesicht & GPS")
+          : (vi ? "Ra ca · khuôn mặt & GPS" : "PWA Check-out · Gesicht & GPS")
       }
       description={
         target
-          ? `${target.branchName}${target.locationName ? ` · ${target.locationName}` : ""} (Geofence ${radius}m · ${target.mode})`
+          ? `${target.branchName}${target.locationName ? ` · ${target.locationName}` : ""} (${vi ? "Vùng GPS" : "Geofence"} ${radius}m)`
           : (vi ? "Xác thực vị trí GPS và khuôn mặt trước khi ghi công" : "GPS-Standort & Gesichtsverifikation")
       }
       onClose={onClose}
@@ -307,7 +307,7 @@ export function PwaFaceGpsModal({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 font-bold text-xs uppercase tracking-wide" style={{ color: "var(--muted)" }}>
               <MapPin size={14} />
-              {vi ? "Xác thực vị trí GPS (Geofencing)" : "GPS-Standortprüfung"}
+              {vi ? "Xác thực vị trí GPS" : "GPS-Standortprüfung"}
             </div>
             <button
               type="button"
@@ -366,7 +366,7 @@ export function PwaFaceGpsModal({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 font-bold text-xs uppercase tracking-wide" style={{ color: "var(--muted)" }}>
               <Camera size={14} />
-              {vi ? "Xác thực khuôn mặt & Liveness (DSGVO Art. 9)" : "Gesichts- & Liveness-Prüfung"}
+              {vi ? "Xác thực khuôn mặt & thực thể sống" : "Gesichts- & Liveness-Prüfung"}
             </div>
             {profile?.status === "ACTIVE" && profile.consentGranted && (
               <button
@@ -397,7 +397,7 @@ export function PwaFaceGpsModal({
                   </span>
                 ) : livenessOk ? (
                   <StatusBadge tone="success" icon={CheckCircle2}>
-                    {vi ? "Đã xác nhận thực thể sống (Liveness) & 128D Vector" : "Liveness bestätigt & 128D Vektor bereit"}
+                    {vi ? "Đã xác nhận thực thể sống & 128D" : "Liveness bestätigt & 128D Vektor bereit"}
                   </StatusBadge>
                 ) : (
                   <StatusBadge tone="info" icon={Camera}>
@@ -415,13 +415,13 @@ export function PwaFaceGpsModal({
                 <span>
                   {!profile?.consentGranted
                     ? (vi
-                        ? "Bạn chưa đồng ý hoặc đã thu hồi sinh trắc học (DSGVO Art. 9). Hệ thống ghi nhận công theo chế độ ArbZG chuẩn kèm gắn cờ đối soát."
-                        : "Keine Biometrie-Einwilligung vorhanden. Stempelung erfolgt im ArbZG-Fallback.")
+                        ? "Bạn chưa đồng ý hoặc đã thu hồi xác thực khuôn mặt. Hệ thống sẽ ghi nhận công ở chế độ dự phòng kèm đối soát."
+                        : "Keine Biometrie-Einwilligung vorhanden. Stempelung erfolgt im Fallback-Modus.")
                     : profile?.status !== "ACTIVE"
                       ? (vi
                           ? `Hồ sơ khuôn mặt đang ở trạng thái ${profile?.status}. Có thể chấm công dự phòng trong lúc chờ HR/Quản lý kích hoạt.`
                           : `Gesichtsprofil hat Status ${profile?.status}. Fallback-Buchung aktiv.`)
-                      : (cameraError || (vi ? "Đang dùng chế độ dự phòng ArbZG (không camera)." : "ArbZG-Fallback ohne Kamera aktiv."))}
+                      : (cameraError || (vi ? "Đang dùng chế độ dự phòng (không camera)." : "Fallback ohne Kamera aktiv."))}
                 </span>
               </div>
               <div>
@@ -454,8 +454,8 @@ export function PwaFaceGpsModal({
           {busy
             ? (vi ? "Đang gửi..." : "Sendet...")
             : mode === "CHECK_IN"
-              ? (vi ? "Xác nhận Check-in" : "Einstempeln bestätigen")
-              : (vi ? "Xác nhận Check-out" : "Ausstempeln bestätigen")}
+              ? (vi ? "Xác nhận vào ca" : "Einstempeln bestätigen")
+              : (vi ? "Xác nhận ra ca" : "Ausstempeln bestätigen")}
         </button>
       </div>
     </Modal>
@@ -508,7 +508,7 @@ export function BiometricConsentAndEnrollCard() {
       notify(
         granted
           ? (vi ? "Đã ghi nhận đồng ý sinh trắc học DSGVO Art. 9." : "DSGVO Art. 9 Einwilligung gespeichert.")
-          : (vi ? "Đã thu hồi & xóa toàn bộ dữ liệu khuôn mặt (DSGVO Art. 17)." : "Widerrufen & biometrische Daten gelöscht."),
+          : (vi ? "Đã thu hồi & xóa toàn bộ dữ liệu khuôn mặt." : "Widerrufen & biometrische Daten gelöscht."),
       );
     } catch (e) {
       setError((e as Error).message);
@@ -604,7 +604,7 @@ export function BiometricConsentAndEnrollCard() {
         <div className="space-y-0.5">
           <h3 className="font-bold text-sm flex items-center gap-2">
             <UserCheck size={16} style={{ color: "var(--ops-accent)" }} />
-            {vi ? "Chấm công Khuôn mặt & Quyền riêng tư DSGVO Art. 9" : "Gesichtserkennung & Datenschutz (DSGVO Art. 9)"}
+            {vi ? "Chấm công khuôn mặt & quyền riêng tư" : "Gesichtserkennung & Datenschutz"}
           </h3>
           <p className="text-xs" style={{ color: "var(--muted)" }}>
             {vi
@@ -623,7 +623,7 @@ export function BiometricConsentAndEnrollCard() {
                   : "neutral"
           }
         >
-          {profile.status}
+          {formatFaceProfileStatus(profile.status, vi)}
         </StatusBadge>
       </div>
 
@@ -638,7 +638,7 @@ export function BiometricConsentAndEnrollCard() {
             className="ui-btn ui-btn-primary ui-btn-sm"
           >
             <ShieldCheck size={14} />
-            {vi ? "Tôi đồng ý sử dụng chấm công khuôn mặt (DSGVO Art. 9)" : "DSGVO Art. 9 Einwilligung erteilen"}
+            {vi ? "Tôi đồng ý sử dụng chấm công khuôn mặt" : "Einwilligung zur Gesichtserkennung erteilen"}
           </button>
         ) : (
           <>

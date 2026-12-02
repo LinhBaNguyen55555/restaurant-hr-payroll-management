@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { findFormValidationError } from "../lib/form-validation";
 import { motion } from "motion/react";
 import { spring } from "@animate-ui/react/utils/motion";
 import {
@@ -878,6 +879,7 @@ const actions: Record<string, string> = {
   ACCOUNT_CREATED: "Konto erstellt",
   ACCOUNT_UPDATED: "Konto aktualisiert",
   RESET_LINK_CREATED: "Passwort-Link erstellt",
+  PASSWORD_RESET_DEFAULT: "Standardpasswort gesetzt",
   LOGIN: "Sicher angemeldet",
   LOGOUT: "Sitzung beendet",
   MFA_ENROLLED: "Authenticator aktiviert",
@@ -914,22 +916,24 @@ const actionsVi: Record<string, string> = {
   ACCOUNT_CREATED: "Tạo tài khoản",
   ACCOUNT_UPDATED: "Cập nhật tài khoản",
   RESET_LINK_CREATED: "Tạo liên kết đặt lại mật khẩu",
+  PASSWORD_RESET_DEFAULT: "Cấp lại mật khẩu mặc định",
   LOGIN: "Đăng nhập an toàn",
   LOGOUT: "Đăng xuất tài khoản",
   MFA_ENROLLED: "Kích hoạt Authenticator",
   SESSION_REVOKED: "Thu hồi phiên làm việc",
   PASSWORD_RESET: "Đổi mật khẩu mới",
+  PASSWORD_CHANGED: "Đổi mật khẩu tài khoản",
   WORKSPACE_CREATED: "Khởi tạo không gian làm việc",
   WORKFORCE_IMPORTED: "Nhập danh sách nhân sự (CSV)",
-  COMPLIANCE_SCANNED: "Quét kiểm tra tuân thủ F08",
+  COMPLIANCE_SCANNED: "Quét kiểm tra tuân thủ",
   COMPLIANCE_ACKNOWLEDGED: "Ghi nhận cảnh báo tuân thủ",
   COMPLIANCE_JUSTIFIED: "Gửi giải trình tuân thủ",
-  COMPLIANCE_SIGNED_OFF: "Phê duyệt đóng cảnh báo F08",
+  COMPLIANCE_SIGNED_OFF: "Phê duyệt đóng cảnh báo",
   COMPLIANCE_RETURNED: "Trả lại bổ sung giải trình",
   COMPLIANCE_EXPORTED: "Xuất báo cáo tuân thủ CSV",
   BIOMETRIC_CONSENT_GRANTED: "Đồng thuận sinh trắc DSGVO Art. 9",
   BIOMETRIC_CONSENT_REVOKED: "Rút đồng thuận sinh trắc học",
-  BIOMETRIC_DATA_ERASED: "Xóa sạch dữ liệu khuôn mặt (Art. 17)",
+  BIOMETRIC_DATA_ERASED: "Xóa sạch dữ liệu khuôn mặt",
   FACE_PROFILE_ENROLLED: "Đăng ký mẫu khuôn mặt 128D",
   FACE_PROFILE_APPROVED: "Kích hoạt hồ sơ khuôn mặt",
   FACE_PROFILE_REJECTED: "Từ chối hồ sơ khuôn mặt",
@@ -1630,27 +1634,51 @@ export function Accounts({
 }) {
   const { lang, roleName } = useI18n();
   const [search, setSearch] = useState("");
-  const [showSod, setShowSod] = useState(false);
-  const users = data.users.filter((u) =>
-    `${u.name} ${u.email}`.toLowerCase().includes(search.toLowerCase()),
-  );
+  const [statusFilter, setStatusFilter] = useState<"ALL" | "ACTIVE" | "INACTIVE">("ALL");
+  const users = data.users.filter((u) => {
+    const matchText = `${u.name} ${u.email}`.toLowerCase().includes(search.toLowerCase());
+    const matchStatus =
+      statusFilter === "ALL" ||
+      (statusFilter === "ACTIVE" && u.active) ||
+      (statusFilter === "INACTIVE" && !u.active);
+    return matchText && matchStatus;
+  });
   return (
     <>
       <div className="list-toolbar reveal">
-        <div className="search-field">
-          <Search size={17} />
-          <input
-            placeholder={lang === "vi" ? "Tìm theo tên hoặc email …" : "Name oder E-Mail suchen …"}
-            aria-label={lang === "vi" ? "Tìm tài khoản" : "Konten suchen"}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
+        <div className="list-filters">
+          <div className="search-field">
+            <Search size={17} />
+            <input
+              placeholder={lang === "vi" ? "Tìm theo tên hoặc email …" : "Name oder E-Mail suchen …"}
+              aria-label={lang === "vi" ? "Tìm tài khoản" : "Konten suchen"}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+          <select
+            aria-label={lang === "vi" ? "Lọc trạng thái tài khoản" : "Kontostatus filtern"}
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as "ALL" | "ACTIVE" | "INACTIVE")}
+          >
+            <option value="ALL">{lang === "vi" ? "Tất cả trạng thái" : "Alle Status"}</option>
+            <option value="ACTIVE">{lang === "vi" ? "Đang hoạt động" : "Aktiv"}</option>
+            <option value="INACTIVE">{lang === "vi" ? "Ngừng hoạt động" : "Inaktiv"}</option>
+          </select>
         </div>
-        <span className="muted">{users.length} {lang === "vi" ? "tài khoản" : "Konten"}</span>
-        <button type="button" className="button button-secondary" onClick={() => setShowSod(true)}>
-          <ShieldCheck size={16} aria-hidden="true" />
-          {lang === "vi" ? "Ma trận phân quyền & SoD" : "Rechtematrix & SoD"}
-        </button>
+        <div className="accounts-summary">
+          <Users size={15} aria-hidden="true" />
+          <span>
+            <b>{users.length}</b>{" "}
+            {lang === "vi" ? "tài khoản" : "Konten"}
+          </span>
+          <small className="accounts-status">
+            <span className={statusFilter === "INACTIVE" ? "status-dot is-muted" : "status-dot"} aria-hidden="true" />
+            {statusFilter === "INACTIVE"
+              ? (lang === "vi" ? "Ngừng hoạt động" : "Inaktiv")
+              : (lang === "vi" ? "Hoạt động" : "Aktiv")}
+          </small>
+        </div>
       </div>
       <div className="panel reveal table-scroll">
         <table>
@@ -1718,10 +1746,10 @@ export function Accounts({
                     <EditButton name={u.name} onClick={() => onEdit(u)} />
                     <button
                       className="record-action"
-                      aria-label={lang === "vi" ? `Tạo liên kết đặt lại mật khẩu cho ${u.name}` : `Passwort-Link für ${u.name}`}
+                      aria-label={lang === "vi" ? `Cấp lại mật khẩu mặc định cho ${u.name}` : `Standardpasswort für ${u.name} setzen`}
                       onClick={() => onReset(u)}
                     >
-                      <KeyRound size={15} />{lang === "vi" ? "Liên kết đặt lại mật khẩu" : "Passwort-Link"}
+                      <KeyRound size={15} />{lang === "vi" ? "Cấp lại mật khẩu mặc định" : "Standardpasswort"}
                     </button>
                   </div>
                 </td>}
@@ -1736,12 +1764,6 @@ export function Accounts({
           />
         )}
       </div>
-
-      <SodModal
-        open={showSod}
-        onClose={() => setShowSod(false)}
-        data={data}
-      />
     </>
   );
 }
@@ -2259,8 +2281,14 @@ export function Security({
           />
         ) : (
           <form
+            noValidate
             onSubmit={async (e) => {
               e.preventDefault();
+              const validationErr = findFormValidationError(e.currentTarget, lang === "vi");
+              if (validationErr) {
+                setError(validationErr);
+                return;
+              }
               setRotationBusy(true);
               setError("");
               const fields = new FormData(e.currentTarget);

@@ -9,7 +9,6 @@ import {
   History,
   RefreshCw,
   ShieldAlert,
-  ShieldCheck,
 } from "lucide-react";
 import {
   acknowledgeComplianceIncident,
@@ -128,7 +127,7 @@ export function ComplianceView({
     setScanning(true);
     try {
       await scanCompliance(branchId, fromDate, toDate);
-      notify(vi ? "Đã quét đồng bộ cảnh báo tuân thủ ArbZG / JArbSchG / MuSchG." : "Compliance-Prüfung abgeschlossen.");
+      notify(vi ? "Đã quét đồng bộ cảnh báo tuân thủ." : "Compliance-Prüfung abgeschlossen.");
       setReloadTick((n) => n + 1);
     } catch (e) {
       notify((e as Error).message);
@@ -230,21 +229,11 @@ export function ComplianceView({
             </button>
             <a href={exportUrl} download="compliance-report.csv" className="ui-btn ui-btn-primary">
               <Download size={15} />
-              {vi ? "Xuất báo cáo CSV" : "CSV-Export (F08.06)"}
+              {vi ? "Xuất báo cáo CSV" : "CSV-Export"}
             </a>
           </div>
         }
       />
-
-      <div className="ui-alert ui-alert-info">
-        <ShieldCheck size={18} className="shrink-0 mt-0.5" />
-        <div className="text-xs">
-          <strong>{vi ? "Nguyên tắc F08 — Cảnh báo bất biến:" : "F08-Grundsatz — Revisionssichere Hinweise:"}</strong>{" "}
-          {vi
-            ? "Hệ thống phát hiện rủi ro dựa trên quy tắc hợp lệ mà không tự kết luận sai phạm pháp luật và không xóa cảnh báo gốc hoặc sửa giờ công để che giấu."
-            : "Hinweise dienen der Prüfung; Originalwarnungen werden niemals gelöscht und Ist-Zeiten nicht stillschweigend verändert."}
-        </div>
-      </div>
 
       <KpiStrip columns={5}>
         <KpiCard
@@ -254,7 +243,7 @@ export function ComplianceView({
           tone={(dashboard?.kpis.openCount ?? 0) > 0 ? "warn" : "success"}
         />
         <KpiCard
-          label={vi ? "Chờ HR duyệt (Blocker)" : "HR-Prüfung (Blocker)"}
+          label={vi ? "Chờ nhân sự duyệt (Nghiêm trọng)" : "HR-Prüfung (Blocker)"}
           value={dashboard?.kpis.blockerCount ?? 0}
           hint={`${dashboard?.kpis.inReviewCount ?? 0} ${vi ? "đang rà soát" : "in Prüfung"}`}
           icon={ShieldAlert}
@@ -263,12 +252,12 @@ export function ComplianceView({
         <KpiCard
           label={vi ? "Vượt bình quân 24 tuần" : "24W-Schnitt (>8h)"}
           value={dashboard?.kpis.avgWindowBreaches ?? 0}
-          hint="ArbZG § 3 Satz 2"
+          hint={vi ? "Giới hạn 8 giờ/ngày" : "Max. 8 Std./Werktag"}
           icon={Clock}
           tone={(dashboard?.kpis.avgWindowBreaches ?? 0) > 0 ? "warn" : "info"}
         />
         <KpiCard
-          label={vi ? "Cảnh báo Chủ nhật nghỉ" : "Sonntagsquote (§ 11)"}
+          label={vi ? "Cảnh báo Chủ nhật nghỉ" : "Freie Sonntage"}
           value={dashboard?.kpis.freeSundayAlerts ?? 0}
           hint={`${vi ? "Tối thiểu" : "Min."} ${dashboard?.minFreeSundaysPerYear ?? 15}/${vi ? "năm" : "Jahr"}`}
           icon={CalendarCheck}
@@ -289,7 +278,7 @@ export function ComplianceView({
         onChange={setTab}
         tabs={[
           { id: "incidents", label: vi ? "Cảnh báo & Giải trình" : "Hinweise & Klärung", icon: ShieldAlert, badge: visibleIncidents.length },
-          { id: "monitoring", label: vi ? "Kỳ bình quân 24W & Chủ nhật" : "24W-Schnitt & Sonntage", icon: Clock, badge: dashboard?.employeeMonitoring.length },
+          { id: "monitoring", label: vi ? "Kỳ bình quân 24 tuần & Chủ nhật" : "24W-Schnitt & Sonntage", icon: Clock, badge: dashboard?.employeeMonitoring.length },
           { id: "rules", label: vi ? "Quy tắc & Ngoại lệ nhà hàng" : "Regelwerk & Ausnahmen", icon: FileSearch, badge: dashboard?.rules.length },
         ]}
       />
@@ -336,7 +325,7 @@ export function ComplianceView({
             right={
               <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
                 <input type="checkbox" checked={onlyHrQueue} onChange={(e) => setOnlyHrQueue(e.target.checked)} className="w-4 h-4" />
-                <span>{vi ? "Hàng đợi HR / Blocker" : "Nur Blocker / HR-Warteschlange"}</span>
+                <span>{vi ? "Hàng đợi nhân sự / Cần duyệt gấp" : "Nur Blocker / HR-Warteschlange"}</span>
               </label>
             }
           />
@@ -518,8 +507,8 @@ export function ComplianceView({
                 </div>
                 <div className="text-xs" style={{ color: "var(--muted)" }}>
                   {vi
-                    ? `Chủ nhật nghỉ tối thiểu/năm (§ 11 Abs. 1): ${e.minFreeSundaysPerYear ?? 15} Chủ nhật · Điều chỉnh tại mục Pháp nhân.`
-                    : `Mindestzahl freier Sonntage/Jahr (§ 11 Abs. 1): ${e.minFreeSundaysPerYear ?? 15} · Anpassung unter Rechtseinheiten.`}
+                    ? `Chủ nhật nghỉ tối thiểu/năm: ${e.minFreeSundaysPerYear ?? 15} Chủ nhật · Điều chỉnh tại mục Pháp nhân.`
+                    : `Mindestzahl freier Sonntage/Jahr: ${e.minFreeSundaysPerYear ?? 15} · Anpassung unter Rechtseinheiten.`}
                 </div>
               </div>
             ))}
@@ -625,7 +614,7 @@ export function ComplianceView({
 
             <div className="space-y-2">
               <h4 className="text-xs font-bold uppercase tracking-wide" style={{ color: "var(--muted)" }}>
-                {vi ? "Lịch sử xử lý bất biến (AC15)" : "Unveränderliche Bearbeitungshistorie (AC15)"}
+                {vi ? "Lịch sử xử lý bất biến" : "Unveränderliche Bearbeitungshistorie"}
               </h4>
               <div className="space-y-2 max-h-48 overflow-y-auto">
                 {history.map((h) => (

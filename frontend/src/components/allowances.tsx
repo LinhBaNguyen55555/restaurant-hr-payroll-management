@@ -334,7 +334,7 @@ export function AllowancesView({
               tone="brand"
             />
             <KpiCard
-              label={vi ? "Miễn thuế (§3b EStG)" : "Steuerfrei (§ 3b EStG)"}
+              label={vi ? "Miễn thuế" : "Steuerfrei"}
               value={`${(summary?.totalTaxExemptEur ?? 0).toFixed(2)} €`}
               hint={vi ? "Tối đa 50 €/h cơ sở" : "Basislohn-Cap 50 €/h"}
               icon={Sparkles}
@@ -343,12 +343,12 @@ export function AllowancesView({
             <KpiCard
               label={vi ? "Chịu thuế TNCN" : "Steuerpflichtig"}
               value={`${(summary?.totalTaxableEur ?? 0).toFixed(2)} €`}
-              hint={vi ? "Phần vượt định mức" : "Über § 3b-Grenze"}
+              hint={vi ? "Phần vượt định mức" : "Über Freigrenze"}
               icon={Coins}
               tone="warn"
             />
             <KpiCard
-              label={vi ? "Miễn BHXH (§1 SvEV)" : "SV-frei (§ 1 SvEV)"}
+              label={vi ? "Miễn BHXH" : "SV-frei"}
               value={`${(summary?.totalSvExemptEur ?? 0).toFixed(2)} €`}
               hint={vi ? "Tối đa 25 €/h cơ sở" : "Basislohn-Cap 25 €/h"}
               icon={ShieldCheck}
@@ -376,7 +376,7 @@ export function AllowancesView({
                     <th>{vi ? "Ngày & Giờ làm" : "Datum & Zeit"}</th>
                     <th>{vi ? "Trả SFN" : "Brutto SFN"}</th>
                     <th>{vi ? "Miễn / Chịu thuế" : "Steuerfrei / -pfl."}</th>
-                    <th>{vi ? "Miễn BH (§1 SvEV)" : "SV-frei"}</th>
+                    <th>{vi ? "Miễn BH" : "SV-frei"}</th>
                     <th scope="col">{t("ui.actions", "Aktionen")}</th>
                   </tr>
                 </thead>
@@ -464,11 +464,6 @@ export function AllowancesView({
 
       {activeTab === "holidays" && (
         <>
-          <div className="ui-alert ui-alert-info text-xs mb-3">
-            {vi
-              ? "Quy tắc AC12: Phụ cấp ngày lễ chỉ được tính dựa trên ngày lễ đã xác minh của tiểu bang gắn với Địa điểm làm việc (WorkLocation.stateCode / mặc định theo Chi nhánh). Nếu thiếu dữ liệu ngày lễ năm tương ứng, hệ thống chặn tính tự động (409 CONFLICT)."
-              : "AC12: Feiertagszuschläge werden strikt anhand des Bundeslands des Arbeitsorts (WorkLocation.stateCode) ermittelt und bei fehlendem verifiziertem Kalender blockiert (409 CONFLICT)."}
-          </div>
           <FilterToolbar
             left={
               <>
@@ -558,12 +553,6 @@ export function AllowancesView({
 
       {activeTab === "policies" && (
         <div className="space-y-4">
-          <div className="ui-alert ui-alert-info text-xs">
-            {vi
-              ? "Nguyên tắc § 3b EStG & § 1 SvEV: Miễn thuế tối đa 50 €/giờ cơ sở và miễn BHXH tối đa 25 €/giờ cơ sở luôn được tách độc lập khỏi chính sách trả phụ cấp hợp đồng. Chế độ PRIORITY_MAX chọn mức % Chủ nhật/Lễ cao nhất trong khung giờ giao nhau và cộng phần đêm hợp lệ; ADDITIVE cộng gộp toàn bộ."
-              : "§ 3b EStG (50 €/h Cap) und § 1 SvEV (25 €/h Cap) bleiben stets unabhängig. Im Modus PRIORITY_MAX gilt bei Überschneidung von Sonntag und Feiertag der höchste Satz plus gültige Nachtzuschläge; ADDITIVE addiert alle Sätze."}
-          </div>
-
           <FilterToolbar
             left={
               <label className="text-xs font-semibold flex items-center gap-2">
@@ -588,7 +577,7 @@ export function AllowancesView({
             <div className="px-5 py-3.5 border-b flex items-center justify-between gap-2" style={{ borderColor: "var(--line)" }}>
               <h3 className="font-bold text-sm flex items-center gap-2">
                 <ShieldCheck size={16} style={{ color: "var(--ops-accent)" }} />
-                {vi ? "Các phiên bản chính sách phụ cấp (AC14)" : "Versionierte Zuschlagsrichtlinien (AC14)"}
+                {vi ? "Các phiên bản chính sách phụ cấp" : "Versionierte Zuschlagsrichtlinien"}
               </h3>
               {policiesLoading && (
                 <span className="text-xs" style={{ color: "var(--muted)" }}>
@@ -613,8 +602,8 @@ export function AllowancesView({
                     <tr>
                       <td colSpan={6} className="text-center py-8" style={{ color: "var(--muted)" }}>
                         {vi
-                          ? "Chưa có chính sách tùy biến cho pháp nhân này (hệ thống đang áp dụng chuẩn § 3b EStG / PRIORITY_MAX mặc định)."
-                          : "Keine benutzerdefinierte Richtlinie vorhanden (Standard: § 3b EStG / PRIORITY_MAX)."}
+                          ? "Chưa có chính sách tùy biến cho pháp nhân này (hệ thống đang áp dụng cấu hình PRIORITY_MAX mặc định)."
+                          : "Keine benutzerdefinierte Richtlinie vorhanden (Standard: PRIORITY_MAX)."}
                       </td>
                     </tr>
                   ) : (
@@ -802,9 +791,9 @@ export function AllowancesView({
           <div className="modal-body space-y-4">
             <KpiStrip columns={4}>
               <KpiCard label={vi ? "Tổng phụ cấp" : "Ausgezahlt"} value={`${selectedBreakdown.totalPaidAmountEur.toFixed(2)} €`} />
-              <KpiCard label={vi ? "Miễn thuế §3b" : "Steuerfrei"} value={`${selectedBreakdown.totalTaxExemptAmountEur.toFixed(2)} €`} tone="success" />
+              <KpiCard label={vi ? "Miễn thuế" : "Steuerfrei"} value={`${selectedBreakdown.totalTaxExemptAmountEur.toFixed(2)} €`} tone="success" />
               <KpiCard label={vi ? "Chịu thuế" : "Steuerpfl."} value={`${selectedBreakdown.totalTaxableAmountEur.toFixed(2)} €`} tone="warn" />
-              <KpiCard label={vi ? "Miễn BH SvEV" : "SV-frei"} value={`${selectedBreakdown.totalSvExemptAmountEur.toFixed(2)} €`} tone="info" />
+              <KpiCard label={vi ? "Miễn BH" : "SV-frei"} value={`${selectedBreakdown.totalSvExemptAmountEur.toFixed(2)} €`} tone="info" />
             </KpiStrip>
 
             <div className="ui-table-card">

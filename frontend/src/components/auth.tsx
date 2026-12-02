@@ -12,6 +12,7 @@ import {
   Sun,
 } from "lucide-react";
 import { api, type User } from "../lib/api";
+import { findFormValidationError } from "../lib/form-validation";
 import { Press, Scene } from "./experience";
 import { useI18n } from "../lib/i18n-data";
 import { LanguageSwitcher } from "../lib/i18n";
@@ -67,9 +68,14 @@ export function Login({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [done, setDone] = useState(false);
-  const submit = async (e: FormEvent) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError("");
+    const validationErr = findFormValidationError(e.currentTarget, lang === "vi");
+    if (validationErr) {
+      setError(validationErr);
+      return;
+    }
     if (reset && password !== confirm) {
       setError(lang === "vi" ? "Mật khẩu xác nhận không khớp." : "Die Passwörter stimmen nicht überein.");
       return;
@@ -96,7 +102,7 @@ export function Login({
               a<span>.</span>
             </span>
             <div>
-              atelier<span>{lang === "vi" ? "NHÂN SỰ & CHI NHÁNH" : "PEOPLE & PLACES"}</span>
+              atelier<span>{lang === "vi" ? "HỆ THỐNG QUẢN TRỊ NHÂN SỰ" : "WORKFORCE & HR MANAGEMENT"}</span>
             </div>
           </a>
           <div style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
@@ -124,7 +130,7 @@ export function Login({
               {lang === "vi" ? "Đến trang đăng nhập" : "Zur Anmeldung"} <ArrowRight size={17} />
             </Press>
           ) : (
-            <form onSubmit={submit}>
+            <form onSubmit={submit} noValidate>
               {!reset && (
                 <label className="field">
                   <span>{lang === "vi" ? "Email hoặc Tên tài khoản" : "E-Mail oder Benutzername"}</span>
@@ -290,10 +296,15 @@ export function MfaGate({
       setBusy(false);
     }
   };
-  const submit = async (e: FormEvent) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    setBusy(true);
     setError("");
+    const validationErr = findFormValidationError(e.currentTarget, lang === "vi");
+    if (validationErr) {
+      setError(validationErr);
+      return;
+    }
+    setBusy(true);
     try {
       onComplete(await api<User>("/auth/mfa/verify", "POST", { code, enroll }));
     } catch (e) {
@@ -331,7 +342,7 @@ export function MfaGate({
             {lang === "vi" ? "Thiết lập Authenticator" : "Authenticator einrichten"} <ArrowRight size={16} />
           </Press>
         ) : (
-          <form onSubmit={submit}>
+          <form onSubmit={submit} noValidate>
             {setup && (
               <>
                 <div className="setup-instruction">

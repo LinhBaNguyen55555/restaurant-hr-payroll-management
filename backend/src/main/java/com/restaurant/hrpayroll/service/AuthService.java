@@ -584,6 +584,67 @@ public class AuthService {
     );
   }
 
+  @Transactional(noRollbackFor = ResponseStatusException.class)
+  public void changePassword(
+    String currentPassword,
+    String newPassword,
+    HttpServletRequest req
+  ) {
+    complete(req);
+    UserAccount u = current();
+    throttleService.checkAndIncrement("pwchange:" + u.id, 10);
+    if (
+      currentPassword == null ||
+      currentPassword.getBytes(StandardCharsets.UTF_8).length > 72 ||
+      !encoder.matches(currentPassword, u.passwordHash)
+    ) {
+      bad("Aktuelles Passwort ist nicht korrekt.");
+    }
+    if (currentPassword.equals(newPassword)) {
+      bad("Das neue Passwort muss sich vom bisherigen Passwort unterscheiden.");
+    }
+    u.passwordHash = hash(newPassword);
+    u.authVersion++;
+    AccountSession active = resolveAccountSession(req);
+    if (active != null) {
+      active.authVersion = u.authVersion;
+    }
+    HttpSession session = req.getSession(false);
+    if (session != null) {
+      session.setAttribute("authVersion", u.authVersion);
+    }
+    db.revokeUserSessions(u.id, active != null ? active.id : null);
+    workbenchSync.mirrorUserSave(u);
+    workbenchSync.mirrorRevokeUserSessions(u, active != null ? active.sessionHash : null);
+    audit(u, "PASSWORD_CHANGED", u.id, null, "Passwort vom Benutzer aktualisiert");
+  }
+
+  public static final String DEFAULT_RESET_PASSWORD = "Password123@";
+
+  @Transactional(noRollbackFor = ResponseStatusException.class)
+  public String resetDefaultPassword(UserAccount u, HttpServletRequest req) {
+    UserAccount actor = current();
+    boolean isSelf = actor.id.equals(u.id);
+    u.passwordHash = hash(DEFAULT_RESET_PASSWORD);
+    u.authVersion++;
+    u.failures = 0;
+    u.lockedUntil = null;
+    AccountSession active = isSelf ? resolveAccountSession(req) : null;
+    if (isSelf && active != null) {
+      active.authVersion = u.authVersion;
+    }
+    HttpSession session = isSelf ? req.getSession(false) : null;
+    if (isSelf && session != null) {
+      session.setAttribute("authVersion", u.authVersion);
+    }
+    db.invalidateUnusedResets(u.id);
+    db.revokeUserSessions(u.id, active != null ? active.id : null);
+    workbenchSync.mirrorUserSave(u);
+    workbenchSync.mirrorRevokeUserSessions(u, active != null ? active.sessionHash : null);
+    return DEFAULT_RESET_PASSWORD;
+  }
+
+  @Transactional(noRollbackFor = ResponseStatusException.class)
   public void reset(String token, String password, HttpServletRequest req) {
     throttleService.checkAndIncrement("reset:" + req.getRemoteAddr(), 10);
     if (token == null || token.isBlank()) bad("Link ungültig oder abgelaufen.");

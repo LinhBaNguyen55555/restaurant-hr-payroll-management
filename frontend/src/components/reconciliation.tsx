@@ -262,7 +262,7 @@ export function ReconciliationView({
         <KpiCard
           label={vi ? "Bất thường chờ xử lý" : "Offene Abweichungen"}
           value={kpis?.openExceptionsCount ?? 0}
-          hint={vi ? "Cảnh báo ArbZG hoặc chênh lệch ca" : "ArbZG & Zeithinweise"}
+          hint={vi ? "Cảnh báo giờ làm hoặc chênh lệch ca" : "Arbeitszeit- & Zeithinweise"}
           icon={AlertTriangle}
           tone={(kpis?.openExceptionsCount ?? 0) > 0 ? "warn" : "success"}
         />
@@ -371,7 +371,7 @@ export function ReconciliationView({
                     <th scope="col">{vi ? "Nhân viên & Ngày" : "Mitarbeiter & Tag"}</th>
                     <th scope="col">{vi ? "Kế hoạch / Thực tế" : "Soll / Ist-Zeit"}</th>
                     <th scope="col">{vi ? "Chênh lệch" : "Delta"}</th>
-                    <th scope="col">{vi ? "Cảnh báo ArbZG" : "Hinweise / ArbZG"}</th>
+                    <th scope="col">{vi ? "Cảnh báo giờ làm" : "Hinweise"}</th>
                     <th scope="col">{vi ? "Trạng thái" : "Status"}</th>
                     <th scope="col">{vi ? "Thao tác" : "Aktion"}</th>
                   </tr>
@@ -508,7 +508,7 @@ export function ReconciliationView({
                               </div>
                             ) : (
                               <StatusBadge tone="success" icon={CheckCircle2}>
-                                {vi ? "Chuẩn ArbZG" : "Konform"}
+                                {vi ? "Đạt chuẩn" : "Konform"}
                               </StatusBadge>
                             )}
                           </td>
@@ -1049,7 +1049,7 @@ function TimesheetDetailModal({
         {item.exceptions && item.exceptions.length > 0 && (
           <div className="space-y-2.5">
             <h4 className="text-xs font-bold text-[var(--muted)] uppercase tracking-wider">
-              {vi ? "Danh sách cảnh báo luật lao động" : "ArbZG-Abweichungen"}
+              {vi ? "Danh sách cảnh báo" : "Abweichungen"}
             </h4>
             <div className="space-y-2">
               {item.exceptions.map((ex) => {
@@ -1076,17 +1076,17 @@ function TimesheetDetailModal({
                           </div>
                           <div className="text-[var(--muted)] mt-0.5">
                             {ex.exceptionType === "MISSING_CHECK_OUT"
-                              ? (vi ? "Thiếu Check-out (MISSING_CHECK_OUT)" : "Fehlender Check-out (MISSING_CHECK_OUT)")
+                              ? (vi ? "Thiếu chấm công ra ca" : "Fehlender Check-out")
                               : ex.exceptionType === "OFFLINE_SYNC"
-                                ? (vi ? "Đồng bộ ngoại tuyến (OFFLINE_SYNC)" : "Offline-Synchronisation (OFFLINE_SYNC)")
+                                ? (vi ? "Đồng bộ ngoại tuyến" : "Offline-Synchronisation")
                                 : ex.exceptionType === "GEOFENCE_OUT_OF_RANGE"
-                                  ? (vi ? "Ngoài vùng GPS Geofence" : "Außerhalb Geofence")
+                                  ? (vi ? "Ngoài bán kính GPS" : "Außerhalb Geofence")
                                   : ex.exceptionType === "GPS_UNAVAILABLE"
                                     ? (vi ? "Không có tín hiệu GPS chính xác" : "GPS nicht verfügbar")
                                     : ex.exceptionType === "FACE_VERIFICATION_FAILED"
-                                      ? (vi ? "Không khớp khuôn mặt / Liveness" : "Gesicht / Liveness fehlgeschlagen")
+                                      ? (vi ? "Khuôn mặt không khớp" : "Gesichtsprüfung fehlgeschlagen")
                                       : ex.exceptionType === "BIOMETRIC_FALLBACK"
-                                        ? (vi ? "Dự phòng sinh trắc (ArbZG)" : "Biometrie-Fallback")
+                                        ? (vi ? "Dự phòng sinh trắc" : "Biometrie-Fallback")
                                         : ex.exceptionType}{" "}
                             • {ex.severity} • {ex.status}
                           </div>

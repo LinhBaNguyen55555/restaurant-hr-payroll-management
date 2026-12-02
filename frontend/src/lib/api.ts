@@ -214,6 +214,10 @@ export function translateErrorMessage(message: string): string {
       ["Vi phạm SoD: Không thể tự phê duyệt hồ sơ khuôn mặt", "SoD-Verstoß: Eigenes Biometrie-Profil darf nicht selbst genehmigt werden."],
       ["Thời điểm đồng bộ offline không được nằm trong tương lai", "Offline-Zeitstempel darf nicht in der Zukunft liegen."],
       ["Sự kiện offline quá 7 ngày", "Offline-Buchung ist älter als 7 Tage. Bitte Änderungsantrag über den Abgleich stellen."],
+      ["Số Chủ nhật nghỉ tối thiểu phải trong khoảng 0–52", "Mindestzahl freier Sonntage muss zwischen 0 und 52 liegen."],
+      ["Vui lòng nhập đầy đủ cả vĩ độ (latitude) và kinh độ (longitude)", "Bitte sowohl Breitengrad (Latitude) als auch Längengrad (Longitude) angeben."],
+      ["Bán kính Geofence phải nằm trong khoảng 20–5000 mét", "Geofence-Radius muss zwischen 20 und 5000 Metern liegen."],
+      ["Chế độ Geofence phải là WARN_ONLY hoặc STRICT", "Geofence-Modus muss WARN_ONLY oder STRICT sein."],
     ];
     for (const [prefix, deText] of viToDe) {
       if (m.includes(prefix)) return deText;
@@ -221,57 +225,57 @@ export function translateErrorMessage(message: string): string {
     return message;
   }
 
-  if (m.includes("Zu viele Versuche") || m.includes("in 15 Minuten")) {
-    return "Quá nhiều lần thử đăng nhập. Vui lòng thử lại sau 15 phút.";
+  const deToVi: Array<[string, string]> = [
+    ["Zu viele Versuche", "Quá nhiều lần thử đăng nhập. Vui lòng thử lại sau 15 phút."],
+    ["in 15 Minuten", "Quá nhiều lần thử đăng nhập. Vui lòng thử lại sau 15 phút."],
+    ["Anmeldung nicht möglich", "Đăng nhập không thành công. Vui lòng kiểm tra lại tài khoản hoặc mật khẩu."],
+    ["Zugangsdaten prüfen", "Đăng nhập không thành công. Vui lòng kiểm tra lại tài khoản hoặc mật khẩu."],
+    ["Bitte anmelden", "Vui lòng đăng nhập để tiếp tục."],
+    ["Zugriff verweigert", "Từ chối truy cập hoặc phiên làm việc đã hết hạn. Vui lòng tải lại trang."],
+    ["Sicherheitstoken abgelaufen", "Từ chối truy cập hoặc phiên làm việc đã hết hạn. Vui lòng tải lại trang."],
+    ["Zwei-Faktor", "Vui lòng hoàn tất xác thực 2 bước (MFA) trước khi truy cập."],
+    ["Das Enddatum liegt vor dem Startdatum", "Ngày kết thúc không được trước ngày bắt đầu."],
+    ["Bitte ein gültiges Bundesland wählen", "Vui lòng chọn một vùng bang hợp lệ của Đức."],
+    ["Für deutsche Standorte ist Europe/Berlin erforderlich", "Múi giờ bắt buộc cho các cơ sở tại Đức là Europe/Berlin."],
+    ["Link ungültig oder abgelaufen", "Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn."],
+    ["Bestätigung nicht möglich", "Không thể xác nhận thao tác. Mật khẩu không chính xác."],
+    ["Bitte einen neuen gültigen Authenticator-Code verwenden", "Mã Authenticator không đúng hoặc đã hết hạn. Vui lòng thử mã mới."],
+    ["Bitte zuerst die aktiven Niederlassungen deaktivieren", "Vui lòng dừng hoạt động tất cả chi nhánh trực thuộc trước khi ngừng pháp nhân."],
+    ["Die Passwörter stimmen nicht überein", "Mật khẩu xác nhận không khớp."],
+    ["Keine Verbindung zum Server", "Không thể kết nối đến máy chủ. Vui lòng kiểm tra lại Backend."],
+    ["Server nicht erreichbar", "Không thể kết nối đến máy chủ. Vui lòng kiểm tra lại Backend."],
+    ["Die Anfrage konnte nicht verarbeitet werden", "Yêu cầu không thể xử lý được. Vui lòng thử lại sau."],
+    ["Die Rechtseinheit einer bestehenden Niederlassung kann nicht geändert werden", "Không thể thay đổi pháp nhân của một chi nhánh đã tồn tại."],
+    ["Die Rechtseinheit ist inaktiv", "Pháp nhân hiện đang ngừng hoạt động."],
+    ["Die Niederlassung ist inaktiv", "Chi nhánh hiện đang ngừng hoạt động."],
+    ["Standorte können nicht in eine andere Niederlassung verschoben werden", "Không thể chuyển địa điểm làm việc sang một chi nhánh khác."],
+    ["Bitte eine aktive Restaurantleitung wählen", "Vui lòng chọn một quản lý nhà hàng đang hoạt động."],
+    ["Für diesen Zeitraum ist bereits eine Leitung zugeordnet", "Trong khoảng thời gian này đã có quản lý được bổ nhiệm cho chi nhánh."],
+    ["Ein Wechsel der Rechtseinheit benötigt einen gesonderten Vertragsprozess", "Điều chuyển sang pháp nhân khác cần quy trình hợp đồng riêng biệt."],
+    ["Bitte einen aktiven Standort dieser Niederlassung wählen", "Vui lòng chọn một địa điểm làm việc đang hoạt động thuộc chi nhánh này."],
+    ["überlappende Zuordnung", "Nhân sự này đang có một đợt phân công trùng thời gian. Vui lòng kết thúc đợt phân công hiện tại trước (đặt ngày kết thúc ở đợt cũ rồi tạo đợt mới từ ngày kế tiếp)."],
+    ["Ein beendeter Zeitraum kann nicht überschrieben werden", "Khoảng thời gian đã kết thúc không thể ghi đè."],
+    ["Bitte ein initiales Passwort angeben", "Vui lòng nhập mật khẩu khởi tạo."],
+    ["Das eigene Administratorkonto darf hier nicht gesperrt oder herabgestuft werden", "Không thể tự khóa hoặc hạ quyền tài khoản quản trị đang đăng nhập."],
+    ["Funktionstrennung (SoD)", "Phân tách nhiệm vụ (SoD): Hai vai trò Kế toán tiền lương và Duyệt chi tài chính không được gán cùng một tài khoản."],
+    ["Aktuelles Passwort ist nicht korrekt", "Mật khẩu hiện tại không chính xác."],
+    ["Das neue Passwort muss sich vom bisherigen Passwort unterscheiden", "Mật khẩu mới phải khác mật khẩu hiện tại."],
+    ["Das Passwort muss 12 bis 72 Zeichen enthalten", "Mật khẩu phải dài từ 12 đến 72 ký tự và không chỉ gồm khoảng trắng."],
+    ["Das Passwort ist zu lang", "Mật khẩu quá dài (tối đa 72 ký tự)."],
+  ];
+  for (const [deSnippet, viText] of deToVi) {
+    if (m.includes(deSnippet)) return viText;
   }
-  if (m.includes("Anmeldung nicht möglich") || m.includes("Zugangsdaten prüfen")) {
-    return "Đăng nhập không thành công. Vui lòng kiểm tra lại tài khoản hoặc mật khẩu.";
-  }
-  if (m.includes("Bitte anmelden")) {
-    return "Vui lòng đăng nhập để tiếp tục.";
-  }
-  if (m.includes("Zugriff verweigert") || m.includes("Sicherheitstoken abgelaufen")) {
-    return "Từ chối truy cập hoặc phiên làm việc đã hết hạn. Vui lòng tải lại trang.";
-  }
-  if (m.includes("Zwei-Faktor-Anmeldung abschließen") || m.includes("Zwei-Faktor")) {
-    return "Vui lòng hoàn tất xác thực 2 bước (MFA) trước khi truy cập.";
-  }
-  if (m.includes("Das Enddatum liegt vor dem Startdatum")) {
-    return "Ngày kết thúc không được trước ngày bắt đầu.";
-  }
-  if (m.includes("Bitte ein gültiges Bundesland wählen")) {
-    return "Vui lòng chọn một vùng bang hợp lệ của Đức.";
-  }
-  if (m.includes("Für deutsche Standorte ist Europe/Berlin erforderlich")) {
-    return "Múi giờ bắt buộc cho các cơ sở tại Đức là Europe/Berlin.";
-  }
-  if (m.includes("Link ungültig oder abgelaufen")) {
-    return "Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn.";
-  }
-  if (m.includes("Bestätigung nicht möglich")) {
-    return "Không thể xác nhận thao tác. Mật khẩu không chính xác.";
-  }
-  if (m.includes("Bitte einen neuen gültigen Authenticator-Code verwenden")) {
-    return "Mã Authenticator không đúng hoặc đã hết hạn. Vui lòng thử mã mới.";
-  }
-  if (m.includes("Bitte zuerst die aktiven Niederlassungen deaktivieren")) {
-    return "Vui lòng dừng hoạt động tất cả chi nhánh trực thuộc trước khi ngừng pháp nhân.";
-  }
-  if (m.includes("Die Passwörter stimmen nicht überein")) {
-    return "Mật khẩu xác nhận không khớp.";
-  }
-  if (m.includes("Keine Verbindung zum Server") || m.includes("Server nicht erreichbar")) {
-    return "Không thể kết nối đến máy chủ. Vui lòng kiểm tra lại Backend.";
-  }
-  if (m.includes("Die Anfrage konnte nicht verarbeitet werden")) {
-    return "Yêu cầu không thể xử lý được. Vui lòng thử lại sau.";
-  }
+
   if (m.includes("Bitte das Feld „") && m.includes("“ prüfen")) {
     const fieldMatch = m.match(/Bitte das Feld „(.*?)“ prüfen/);
     const field = fieldMatch ? fieldMatch[1] : "";
     const fieldNameVi: Record<string, string> = {
       email: "Email hoặc Tên tài khoản",
       password: "Mật khẩu",
+      currentPassword: "Mật khẩu hiện tại",
+      newPassword: "Mật khẩu mới (tối thiểu 12 ký tự)",
+      confirmPassword: "Xác nhận mật khẩu mới",
       name: "Tên",
       code: "Mã",
       address: "Địa chỉ",
@@ -1035,6 +1039,9 @@ export const addContractRevision = (
     collectiveAgreementReference?: string;
   },
 ) => api<void>(`/workforce/employees/${employeeId}/contracts`, "POST", body);
+
+export const deleteContract = (contractId: number) =>
+  api<void>(`/workforce/contracts/${contractId}`, "DELETE");
 
 export const addWageRevision = (
   contractId: number,

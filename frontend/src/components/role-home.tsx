@@ -19,6 +19,7 @@ import {
   type Shift,
   type Workspace,
 } from "../lib/api";
+import { formatFaceProfileStatus } from "../lib/pwa";
 import { useI18n } from "../lib/i18n-data";
 import { workspaceKind } from "../lib/workspace-kind";
 import {
@@ -167,7 +168,7 @@ export function WorkspaceActions({
     },
     attendance: {
       icon: Fingerprint,
-      vi: "Chấm công Face & GPS",
+      vi: "Chấm công khuôn mặt & GPS",
       de: "Gesichts- & GPS-Stempeln",
       permission: "",
     },
@@ -448,7 +449,7 @@ function DutyClock({ navigate }: { navigate: Navigate }) {
   return (
     <section className="duty-clock">
       <div>
-        <h2>{vi ? "Chấm công Khuôn mặt & GPS" : "Gesichts- & GPS-Zeiterfassung"}</h2>
+        <h2>{vi ? "Chấm công khuôn mặt & GPS" : "Gesichts- & GPS-Zeiterfassung"}</h2>
         <p role="status">
           {error || state}
           {status?.actualStartUtc && (
@@ -458,12 +459,12 @@ function DutyClock({ navigate }: { navigate: Navigate }) {
             <> · {status.geofenceTarget.branchName} ({status.geofenceTarget.radiusMeters}m)</>
           )}
           {status?.faceProfileStatus && (
-            <> · Face: {status.faceProfileStatus}</>
+            <> · {vi ? "Khuôn mặt" : "Gesicht"}: {formatFaceProfileStatus(status.faceProfileStatus, vi)}</>
           )}
         </p>
       </div>
       <button onClick={() => navigate("attendance")}>
-        {vi ? "Chấm công ngay (Face & GPS)" : "Jetzt stempeln"}
+        {vi ? "Chấm công ngay (khuôn mặt & GPS)" : "Jetzt stempeln"}
       </button>
     </section>
   );

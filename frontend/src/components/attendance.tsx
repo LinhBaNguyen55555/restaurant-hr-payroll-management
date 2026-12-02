@@ -1,5 +1,6 @@
 import { useState, useEffect, type FormEvent } from "react";
 import { useDraftChanged, useDraftClose } from "../lib/draft-close";
+import { findFormValidationError } from "../lib/form-validation";
 import {
   Clock,
   Play,
@@ -37,6 +38,7 @@ import {
   PwaInstallBanner,
   type ClockVerificationPayload,
 } from "./pwa-clockin";
+import { formatFaceProfileStatus, formatGeofenceMode } from "../lib/pwa";
 import {
   addCalendarDays,
   berlinDate,
@@ -67,12 +69,12 @@ const TS_STATUS_LABELS: Record<string, { vi: string; de: string }> = {
 };
 
 const EXCEPTION_LABELS: Record<string, { vi: string; de: string }> = {
-  MISSING_CHECK_OUT: { vi: "Thiếu Check-out (>4h/12h · CRITICAL)", de: "Fehlender Check-out (>4h/12h)" },
+  MISSING_CHECK_OUT: { vi: "Thiếu chấm công ra ca (>4h/12h)", de: "Fehlender Check-out (>4h/12h)" },
   OFFLINE_SYNC: { vi: "Đồng bộ ngoại tuyến (Lệch giờ)", de: "Offline-Synchronisation (Zeitabweichung)" },
   GEOFENCE_OUT_OF_RANGE: { vi: "Ngoài bán kính GPS", de: "Außerhalb Geofence" },
   GPS_UNAVAILABLE: { vi: "Không có GPS chính xác", de: "GPS nicht verfügbar" },
-  FACE_VERIFICATION_FAILED: { vi: "Khuôn mặt không khớp / Liveness lỗi", de: "Gesichtsprüfung fehlgeschlagen" },
-  BIOMETRIC_FALLBACK: { vi: "Chấm công dự phòng (Fallback)", de: "ArbZG Biometrie-Fallback" },
+  FACE_VERIFICATION_FAILED: { vi: "Khuôn mặt không khớp / chưa chớp mắt", de: "Gesichtsprüfung fehlgeschlagen" },
+  BIOMETRIC_FALLBACK: { vi: "Chấm công dự phòng", de: "Biometrie-Fallback" },
   LATE_CHECKIN: { vi: "Đi muộn", de: "Verspätung" },
   EARLY_CHECKOUT: { vi: "Về sớm", de: "Vorzeitig" },
   UNSCHEDULED_WORK: { vi: "Làm ngoài lịch", de: "Außerplanmäßig" },
@@ -315,7 +317,7 @@ export function AttendanceView({
         setFaceModalMode(null);
         notify(
           vi
-            ? "Mất kết nối mạng: đã lưu tạm chấm công Khuôn mặt + GPS ngoại tuyến (AC09 UUID) và sẽ đồng bộ khi trực tuyến."
+            ? "Mất kết nối mạng: đã lưu tạm chấm công khuôn mặt & GPS ngoại tuyến và sẽ đồng bộ khi trực tuyến."
             : "Offline-Modus: Gesichts-/GPS-Buchung zwischengespeichert.",
         );
       } else {
@@ -374,8 +376,8 @@ export function AttendanceView({
         <div className="ui-alert ui-alert-warn flex flex-wrap items-center justify-between gap-2 text-xs">
           <span>
             {vi
-              ? `Có ${offlineQueue.length} lượt chấm công đang chờ đồng bộ ngoại tuyến (chống trùng AC09 UUID).`
-              : `${offlineQueue.length} Offline-Stempelbuchung(en) warten auf Synchronisation (AC09 UUID).`}
+              ? `Có ${offlineQueue.length} lượt chấm công đang chờ đồng bộ ngoại tuyến.`
+              : `${offlineQueue.length} Offline-Stempelbuchung(en) warten auf Synchronisation.`}
           </span>
           <button
             type="button"
@@ -400,7 +402,7 @@ export function AttendanceView({
                 <AlertTriangle size={15} />
                 {scanningMissing
                   ? (vi ? "Đang quét…" : "Prüft…")
-                  : (vi ? "Quét thiếu Check-out" : "Fehlende Check-outs prüfen")}
+                  : (vi ? "Quét thiếu chấm công ra ca" : "Fehlende Check-outs prüfen")}
               </button>
               <button
                 type="button"
@@ -425,7 +427,7 @@ export function AttendanceView({
               ...(hasSelf
                 ? [
                     { id: "my" as const, label: vi ? "Chấm công của tôi" : "Meine Zeiterfassung", icon: Clock },
-                    { id: "biometrics" as const, label: vi ? "Khuôn mặt & DSGVO" : "Gesicht & DSGVO", icon: Camera },
+                    { id: "biometrics" as const, label: vi ? "Khuôn mặt & Quyền riêng tư" : "Gesicht & Datenschutz", icon: Camera },
                     { id: "requests" as const, label: vi ? "Đơn sửa giờ đã gửi" : "Meine Anträge", icon: FileText, badge: myRequests.filter((r) => r.status === "PENDING" || r.status === "HR_ESCALATED").length },
                   ]
                 : []),
@@ -435,7 +437,7 @@ export function AttendanceView({
               ...(canReviewBiometrics
                 ? [{
                     id: "biometricReview" as const,
-                    label: vi ? "Duyệt sinh trắc (DSGVO)" : "Biometrie-Prüfung",
+                    label: vi ? "Duyệt hồ sơ khuôn mặt" : "Biometrie-Prüfung",
                     icon: ShieldCheck,
                     badge: bioProfiles.filter((p) => p.status === "PENDING_APPROVAL").length || undefined,
                   }]
@@ -478,7 +480,7 @@ export function AttendanceView({
                   <tr>
                     <th>{vi ? "Nhân viên" : "Mitarbeitende"}</th>
                     <th>{vi ? "Chi nhánh" : "Standort"}</th>
-                    <th>{vi ? "Đồng ý DSGVO Art. 9" : "DSGVO Einwilligung"}</th>
+                    <th>{vi ? "Chấp thuận sinh trắc" : "Einwilligung"}</th>
                     <th>{vi ? "Trạng thái khuôn mặt" : "Gesichtsprofil"}</th>
                     <th>{vi ? "Thao tác" : "Aktionen"}</th>
                   </tr>
@@ -573,7 +575,7 @@ export function AttendanceView({
                                     setBioBusyId(p.employeeId);
                                     try {
                                       await revokeBiometricProfile(p.employeeId);
-                                      notify(vi ? "Đã thu hồi & xóa vector khuôn mặt (DSGVO Art. 17)." : "Biometrie widerrufen.");
+                                      notify(vi ? "Đã thu hồi & xóa dữ liệu khuôn mặt." : "Biometrie widerrufen.");
                                       reloadAll();
                                     } catch (err) {
                                       notify((err as Error).message);
@@ -622,14 +624,14 @@ export function AttendanceView({
                 )}
                 {status?.geofenceTarget && (
                   <StatusBadge tone="info" icon={MapPin}>
-                    {status.geofenceTarget.branchName} · Geofence {status.geofenceTarget.radiusMeters}m ({status.geofenceTarget.mode})
+                    {status.geofenceTarget.branchName} · {vi ? "Vùng GPS" : "Geofence"} {status.geofenceTarget.radiusMeters}m ({formatGeofenceMode(status.geofenceTarget.mode, vi)})
                   </StatusBadge>
                 )}
                 <StatusBadge
                   tone={status?.faceProfileStatus === "ACTIVE" ? "success" : "warn"}
                   icon={Camera}
                 >
-                  {vi ? `Khuôn mặt: ${status?.faceProfileStatus ?? "NOT_ENROLLED"}` : `Gesicht: ${status?.faceProfileStatus ?? "NOT_ENROLLED"}`}
+                  {vi ? `Khuôn mặt: ${formatFaceProfileStatus(status?.faceProfileStatus, true)}` : `Gesicht: ${formatFaceProfileStatus(status?.faceProfileStatus, false)}`}
                 </StatusBadge>
               </div>
               <div className="text-3xl font-bold font-mono tabular-nums tracking-tight">
@@ -651,7 +653,7 @@ export function AttendanceView({
                   className="ui-btn ui-btn-primary"
                 >
                   <Play size={15} />
-                  {vi ? "Check-in Khuôn mặt & GPS" : "Gesichts- & GPS-Check-in"}
+                  {vi ? "Vào ca (khuôn mặt & GPS)" : "Gesichts- & GPS-Check-in"}
                 </button>
               ) : (
                 <>
@@ -683,7 +685,7 @@ export function AttendanceView({
                     className="ui-btn ui-btn-danger"
                   >
                     <Square size={14} />
-                    {vi ? "Check-out Khuôn mặt & GPS" : "Gesichts- & GPS-Check-out"}
+                    {vi ? "Ra ca (khuôn mặt & GPS)" : "Gesichts- & GPS-Check-out"}
                   </button>
                 </>
               )}
@@ -708,9 +710,9 @@ export function AttendanceView({
             onClose={() => setFaceModalMode(null)}
             onConfirm={async (verificationPayload) => {
               if (faceModalMode === "CHECK_IN") {
-                await handleClock("/attendance/check-in", "Đã Check-in xác thực khuôn mặt & GPS!", "Eingestempelt (Gesicht & GPS).", verificationPayload);
+                await handleClock("/attendance/check-in", "Đã vào ca xác thực khuôn mặt & GPS!", "Eingestempelt (Gesicht & GPS).", verificationPayload);
               } else {
-                await handleClock("/attendance/check-out", "Đã Check-out xác thực khuôn mặt & GPS!", "Ausgestempelt (Gesicht & GPS).", verificationPayload);
+                await handleClock("/attendance/check-out", "Đã ra ca xác thực khuôn mặt & GPS!", "Ausgestempelt (Gesicht & GPS).", verificationPayload);
               }
             }}
           />
@@ -968,9 +970,14 @@ function ChangeRequestModal({
     }
   })();
 
-  const submit = async (e: FormEvent) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError("");
+    const validationErr = findFormValidationError(e.currentTarget, vi);
+    if (validationErr) {
+      setError(validationErr);
+      return;
+    }
     setBusy(true);
     try {
       const startIso = berlinInstant(origDate, reqStart);
@@ -1001,7 +1008,7 @@ function ChangeRequestModal({
       description={`${timesheet.workDate} · ${vi ? "Gốc" : "Original"}: ${initialStart}–${initialEnd} (${initialBreak}m)`}
       onClose={requestClose}
     >
-      <form onSubmit={submit}>
+      <form onSubmit={submit} noValidate>
         <div className="modal-body space-y-4">
           <ModalAlert tone="danger" message={error} onDismiss={() => setError("")} />
 
@@ -1100,9 +1107,14 @@ function ManualEntryModal({
     };
   }, [branchId]);
 
-  const submit = async (e: FormEvent) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError("");
+    const validationErr = findFormValidationError(e.currentTarget, vi);
+    if (validationErr) {
+      setError(validationErr);
+      return;
+    }
     setBusy(true);
     try {
       const startIso = berlinInstant(workDate, startTime);
@@ -1133,7 +1145,7 @@ function ManualEntryModal({
       description={vi ? "Dành cho Quản lý ghi nhận giờ làm bù khi nhân viên quên bấm thẻ." : "Nachträgliche Zeiterfassung durch die Leitung."}
       onClose={requestClose}
     >
-      <form onSubmit={submit}>
+      <form onSubmit={submit} noValidate>
         <div className="modal-body space-y-4">
           <ModalAlert tone="danger" message={error} onDismiss={() => setError("")} />
 

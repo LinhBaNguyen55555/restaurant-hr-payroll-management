@@ -34,7 +34,8 @@ vi.mock("../lib/face-biometrics", () => ({
   hasLivenessMotion: vi.fn(),
 }));
 
-vi.mock("../lib/pwa", () => ({
+vi.mock("../lib/pwa", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/pwa")>()),
   captureGpsPosition: vi.fn(),
   haversineMeters: vi.fn(() => 24.5),
   usePwaInstall: () => ({ canInstall: false, isInstalled: false, needIosHint: false, installApp: vi.fn() }),
@@ -164,13 +165,13 @@ describe("Employee PWA Face Recognition & GPS Geofencing", () => {
     const u = userEvent.setup();
     render(<AttendanceView branches={[branch]} canManage={false} selfEmployeeId={10} />);
 
-    const openBtn = await screen.findByRole("button", { name: /Gesichts- & GPS-Check-in|Check-in Khuôn mặt/ });
+    const openBtn = await screen.findByRole("button", { name: /Gesichts- & GPS-Check-in|Vào ca \(khuôn mặt & GPS\)/i });
     await u.click(openBtn);
     await screen.findByRole("dialog");
     await screen.findByText(/24\.5m/);
     await screen.findByText(/Liveness bestätigt|Đã xác nhận thực thể sống/);
 
-    const confirmBtn = screen.getByRole("button", { name: /Einstempeln bestätigen|Xác nhận Check-in/ });
+    const confirmBtn = screen.getByRole("button", { name: /Einstempeln bestätigen|Xác nhận vào ca/ });
     await u.click(confirmBtn);
 
     await waitFor(() =>
@@ -245,7 +246,7 @@ describe("Employee PWA Face Recognition & GPS Geofencing", () => {
     const u = userEvent.setup();
     render(<BiometricConsentAndEnrollCard />);
 
-    const consentBtn = await screen.findByRole("button", { name: /DSGVO Art\. 9 Einwilligung|Tôi đồng ý sử dụng chấm công/ });
+    const consentBtn = await screen.findByRole("button", { name: /Einwilligung zur Gesichtserkennung|Tôi đồng ý sử dụng chấm công/ });
     await u.click(consentBtn);
     await waitFor(() => expect(updateBiometricConsent).toHaveBeenCalledWith(true));
 
@@ -370,10 +371,10 @@ describe("Employee PWA Face Recognition & GPS Geofencing", () => {
     const u = userEvent.setup();
     render(<AttendanceView branches={[branch]} canManage={false} selfEmployeeId={10} />);
 
-    const checkInBtn = await screen.findByRole("button", { name: /Gesichts- & GPS-Check-in|Check-in Khuôn mặt/ });
+    const checkInBtn = await screen.findByRole("button", { name: /Gesichts- & GPS-Check-in|Vào ca \(khuôn mặt & GPS\)/i });
     await u.click(checkInBtn);
 
-    const confirmBtn = await screen.findByRole("button", { name: /Einstempeln bestätigen|Xác nhận Check-in/ });
+    const confirmBtn = await screen.findByRole("button", { name: /Einstempeln bestätigen|Xác nhận vào ca/ });
     await u.click(confirmBtn);
 
     await waitFor(() => {
