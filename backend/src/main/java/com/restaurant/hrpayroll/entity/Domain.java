@@ -76,6 +76,12 @@ public final class Domain {
     public String registrationNumber;
     public String address;
     public boolean active = true;
+
+    @Column(name = "restaurant_rest_exception_enabled", nullable = false)
+    public boolean restaurantRestExceptionEnabled = false;
+
+    @Column(name = "min_free_sundays_per_year", nullable = false)
+    public int minFreeSundaysPerYear = 15;
   }
 
   @Entity(name = "Branch")
@@ -93,6 +99,14 @@ public final class Domain {
     public String timezone = "Europe/Berlin";
     public boolean active = true;
     public String accent = "mint";
+    public Double latitude;
+    public Double longitude;
+
+    @Column(name = "geofence_radius_meters", nullable = false)
+    public int geofenceRadiusMeters = 150;
+
+    @Column(name = "geofence_mode", nullable = false, length = 20)
+    public String geofenceMode = "WARN_ONLY";
   }
 
   @Entity(name = "WorkLocation")
@@ -105,6 +119,14 @@ public final class Domain {
     public String stateCode;
     public String timezone = "Europe/Berlin";
     public boolean active = true;
+    public Double latitude;
+    public Double longitude;
+
+    @Column(name = "geofence_radius_meters", nullable = false)
+    public int geofenceRadiusMeters = 150;
+
+    @Column(name = "geofence_mode", nullable = false, length = 20)
+    public String geofenceMode = "WARN_ONLY";
   }
 
   @Entity(name = "EmployeeRef")
@@ -181,12 +203,39 @@ public final class Domain {
     public String agent;
     public boolean revoked;
     public Instant expiresAt = Instant.now().plusSeconds(1800);
+    public int authVersion;
+    public boolean mfaVerified;
+
+    @Column(length = 1024)
+    public String pendingMfaSecret;
+
+    public Instant pendingMfaExpiry;
+    public boolean pendingMfaRotation;
+  }
+
+  @Entity(name = "AuthAttempt")
+  @Table(name = "auth_attempts")
+  public static class AuthAttempt {
+
+    @Id
+    @Column(name = "attempt_key", length = 255)
+    public String attemptKey;
+
+    @Column(name = "attempt_count", nullable = false)
+    public int attemptCount;
+
+    @Column(name = "since_utc", nullable = false)
+    public Instant sinceUtc;
   }
 
   public static Set<String> csv(String text) {
-    return text == null || text.isBlank()
-      ? Set.of()
-      : new LinkedHashSet<>(Arrays.asList(text.split(",")));
+    if (text == null || text.isBlank()) return Set.of();
+    Set<String> out = new LinkedHashSet<>();
+    for (String part : text.split(",")) {
+      String trimmed = part.trim();
+      if (!trimmed.isEmpty()) out.add(trimmed);
+    }
+    return out;
   }
 
   public static String join(Collection<String> values) {

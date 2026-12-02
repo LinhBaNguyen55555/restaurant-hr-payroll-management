@@ -5,9 +5,11 @@ import {
   CalendarDays,
   CalendarCheck,
   ChefHat,
+  Coins,
   FileCheck,
   Fingerprint,
   MapPin,
+  UserCheck,
   Users,
 } from "lucide-react";
 import type { Page } from "../App";
@@ -17,7 +19,8 @@ import {
   type Shift,
   type Workspace,
 } from "../lib/api";
-import { useI18n } from "../lib/i18n";
+import { useI18n } from "../lib/i18n-data";
+import { workspaceKind } from "../lib/workspace-kind";
 import {
   addCalendarDays,
   berlinDate,
@@ -25,27 +28,7 @@ import {
   berlinTime,
 } from "../lib/work-time";
 import { formatPosition } from "../lib/positions";
-
-export function workspaceKind(data: Workspace) {
-  const roles = data.user.roles;
-  if (roles.includes("SYSTEM_ADMIN")) return "admin";
-  if (roles.includes("RESTAURANT_MANAGER")) return "manager";
-  if (
-    data.permissions.includes("org.read") ||
-    data.permissions.includes("workforce.read")
-  )
-    return "office";
-  if (data.selfPostings?.some((p) => p.positionCode === "KITCHEN"))
-    return "kitchen";
-  return "employee";
-}
-export const workspaceNames = {
-  admin: { vi: "Quản trị hệ thống", de: "Systemverwaltung" },
-  manager: { vi: "Điều hành nhà hàng", de: "Restaurantleitung" },
-  kitchen: { vi: "Không gian bếp", de: "Küchendienst" },
-  employee: { vi: "Không gian nhân viên", de: "Mein Dienst" },
-  office: { vi: "Không gian nghiệp vụ", de: "Fachbereich" },
-};
+import { PwaInstallBanner } from "./pwa-clockin";
 
 export function ShiftAgenda({
   shifts,
@@ -65,57 +48,73 @@ export function ShiftAgenda({
     timeZone: "Europe/Berlin",
   });
   return (
-    <ul className="shift-agenda">
-      {shifts.map((s) => {
-        const location =
-          data.branches.find((b) => b.id === s.branchId)?.name ??
-          data.selfPostings?.find((a) => a.branchId === s.branchId)
-            ?.branchName ??
-          s.branchId;
-        return (
-          <li key={s.shiftId}>
-            <div className="agenda-time">
-              <small>{dayLabel.format(new Date(s.plannedStartUtc))}</small>
-              <b>
-                {berlinTime(s.plannedStartUtc)} – {berlinTime(s.plannedEndUtc)}
-                {berlinDate(s.plannedStartUtc) !==
-                  berlinDate(s.plannedEndUtc) && <sup> +1</sup>}
-              </b>
-            </div>
-            <div className="agenda-identity">
-              <strong>
-                {team
-                  ? s.employeeName
-                  : s.templateName || formatPosition(s.positionName, lang)}
-              </strong>
-              <small>
-                <MapPin size={13} />
-                {location}
-              </small>
-            </div>
-            <span>
-              {vi ? "Nghỉ" : "Pause"} {s.plannedBreakMinutes}{" "}
-              {vi ? "phút" : "Min."}
-            </span>
-            {team && (
-              <span
-                className={
-                  s.status === "DRAFT" ? "agenda-draft" : "agenda-published"
-                }
-              >
-                {s.status === "DRAFT"
-                  ? vi
-                    ? "Nháp"
-                    : "Entwurf"
-                  : vi
-                    ? "Đã công bố"
-                    : "Veröffentlicht"}
+    <div className={`shift-agenda-wrap ${team ? "has-status" : "no-status"}`}>
+      <div className="shift-agenda-head" aria-hidden="true">
+        <span>{vi ? "Thời gian" : "Zeitraum"}</span>
+        <span>
+          {team
+            ? vi
+              ? "Nhân sự & Địa điểm"
+              : "Person & Ort"
+            : vi
+              ? "Ca làm & Địa điểm"
+              : "Schicht & Ort"}
+        </span>
+        <span>{vi ? "Nghỉ giữa ca" : "Pause"}</span>
+        {team && <span>{vi ? "Trạng thái" : "Status"}</span>}
+      </div>
+      <ul className="shift-agenda">
+        {shifts.map((s) => {
+          const location =
+            data.branches.find((b) => b.id === s.branchId)?.name ??
+            data.selfPostings?.find((a) => a.branchId === s.branchId)
+              ?.branchName ??
+            s.branchId;
+          return (
+            <li key={s.shiftId}>
+              <div className="agenda-time">
+                <small>{dayLabel.format(new Date(s.plannedStartUtc))}</small>
+                <b>
+                  {berlinTime(s.plannedStartUtc)} – {berlinTime(s.plannedEndUtc)}
+                  {berlinDate(s.plannedStartUtc) !==
+                    berlinDate(s.plannedEndUtc) && <sup> +1</sup>}
+                </b>
+              </div>
+              <div className="agenda-identity">
+                <strong className="ui-cell-prose">
+                  {team
+                    ? s.employeeName
+                    : s.templateName || formatPosition(s.positionName, lang)}
+                </strong>
+                <small>
+                  <MapPin size={13} />
+                  <span>{location}</span>
+                </small>
+              </div>
+              <span>
+                {vi ? "Nghỉ" : "Pause"} {s.plannedBreakMinutes}{" "}
+                {vi ? "phút" : "Min."}
               </span>
-            )}
-          </li>
-        );
-      })}
-    </ul>
+              {team && (
+                <span
+                  className={
+                    s.status === "DRAFT" ? "agenda-draft" : "agenda-published"
+                  }
+                >
+                  {s.status === "DRAFT"
+                    ? vi
+                      ? "Nháp"
+                      : "Entwurf"
+                    : vi
+                      ? "Đã công bố"
+                      : "Veröffentlicht"}
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
 
@@ -136,6 +135,18 @@ export function WorkspaceActions({
       de: "Niederlassungen",
       permission: "org.read",
     },
+    workforce: {
+      icon: UserCheck,
+      vi: "Hồ sơ & Hợp đồng",
+      de: "Personal & Verträge",
+      permission: "workforce.read",
+    },
+    allowances: {
+      icon: Coins,
+      vi: "Phụ cấp SFN & Ngày lễ",
+      de: "SFN-Zuschläge",
+      permission: "allowance.read",
+    },
     access: {
       icon: Users,
       vi: "Tài khoản & phân quyền",
@@ -154,6 +165,12 @@ export function WorkspaceActions({
       de: kind === "manager" ? "Dienstplan erstellen" : "Mein Dienstplan",
       permission: "schedule.read",
     },
+    attendance: {
+      icon: Fingerprint,
+      vi: "Chấm công Face & GPS",
+      de: "Gesichts- & GPS-Stempeln",
+      permission: "",
+    },
     reconciliation: {
       icon: FileCheck,
       vi: "Duyệt giờ công",
@@ -162,8 +179,8 @@ export function WorkspaceActions({
     },
     leave: {
       icon: CalendarCheck,
-      vi: kind === "manager" ? "Duyệt nghỉ phép" : "Nghỉ phép của tôi",
-      de: kind === "manager" ? "Urlaub prüfen" : "Mein Urlaub",
+      vi: kind === "manager" || kind === "office" ? "Nghỉ phép & Nghỉ bù" : "Nghỉ phép của tôi",
+      de: kind === "manager" || kind === "office" ? "Urlaub & Ausgleich" : "Mein Urlaub",
       permission: "",
     },
     security: {
@@ -174,32 +191,40 @@ export function WorkspaceActions({
     },
   };
   let pages: (keyof typeof items)[];
-  if (kind === "admin") pages = ["branches", "access", "activity"];
+  if (kind === "admin") pages = ["branches", "workforce", "access", "activity"];
   else if (kind === "manager")
-    pages = ["scheduling", "reconciliation", "leave"];
-  else if (kind === "office") pages = ["branches", "activity", "security"];
-  else pages = ["scheduling", "leave", "security"];
+    pages = ["scheduling", "reconciliation", "leave", "workforce"];
+  else if (kind === "office")
+    pages = ["workforce", "allowances", "leave", "branches", "activity", "security"];
+  else pages = ["attendance", "scheduling", "leave", "security"];
+
+  const visiblePages = pages
+    .filter(
+      (p) =>
+        p === "leave"
+          ? data.selfEmployeeId != null ||
+            data.permissions.includes("workforce.write") ||
+            data.permissions.includes("schedule.write")
+          : !items[p].permission ||
+            data.permissions.includes(items[p].permission),
+    )
+    .slice(0, 4);
+
   return (
     <nav
       className="workspace-actions"
       aria-label={lang === "vi" ? "Công việc thường dùng" : "Häufige Aufgaben"}
     >
-      {pages
-        .filter(
-          (p) =>
-            !items[p].permission ||
-            data.permissions.includes(items[p].permission),
-        )
-        .map((p) => {
-          const action = items[p];
-          return (
-            <button key={p} onClick={() => navigate(p)}>
-              <action.icon size={20} />
-              <b>{action[lang]}</b>
-              <ArrowRight size={15} />
-            </button>
-          );
-        })}
+      {visiblePages.map((p) => {
+        const action = items[p];
+        return (
+          <button key={p} onClick={() => navigate(p)}>
+            <action.icon size={20} />
+            <b>{action[lang]}</b>
+            <ArrowRight size={15} />
+          </button>
+        );
+      })}
     </nav>
   );
 }
@@ -227,41 +252,45 @@ export function DutyHome({
     (team ? !!branchId : data.selfEmployeeId != null);
   const [day, setDay] = useState(berlinDate);
   const [retry, setRetry] = useState(0);
+  const requestKey = canLoad && day ? `${branchId}|${day}|${team}|${data.selfEmployeeId}|${retry}` : "";
   const [result, setResult] = useState<{
+    key: string;
     shifts: Shift[];
     error?: string;
   } | null>(null);
+
   useEffect(() => {
+    if (!requestKey) return;
     let current = true;
-    setResult(null);
-    if (canLoad && day) {
-      const params = new URLSearchParams({
-        start: berlinInstant(day, "00:00"),
-        end: berlinInstant(addCalendarDays(day, team ? 1 : 7), "00:00"),
+    const params = new URLSearchParams({
+      start: berlinInstant(day, "00:00"),
+      end: berlinInstant(addCalendarDays(day, team ? 1 : 7), "00:00"),
+    });
+    if (team) params.set("branchId", branchId);
+    api<Shift[]>("/scheduling/shifts?" + params)
+      .then((shifts) => {
+        if (current)
+          setResult({
+            key: requestKey,
+            shifts: team
+              ? shifts
+              : shifts.filter(
+                  (s) =>
+                    s.employeeId === data.selfEmployeeId &&
+                    s.status === "PUBLISHED",
+                ),
+          });
+      })
+      .catch((e: Error) => {
+        if (current) setResult({ key: requestKey, shifts: [], error: e.message });
       });
-      if (team) params.set("branchId", branchId);
-      api<Shift[]>("/scheduling/shifts?" + params)
-        .then((shifts) => {
-          if (current)
-            setResult({
-              shifts: team
-                ? shifts
-                : shifts.filter(
-                    (s) =>
-                      s.employeeId === data.selfEmployeeId &&
-                      s.status === "PUBLISHED",
-                  ),
-            });
-        })
-        .catch((e: Error) => {
-          if (current) setResult({ shifts: [], error: e.message });
-        });
-    }
     return () => {
       current = false;
     };
-  }, [canLoad, day, branchId, team, data.selfEmployeeId, retry]);
-  const shifts = result?.shifts ?? [];
+  }, [requestKey, day, branchId, team, data.selfEmployeeId]);
+
+  const activeResult = result && result.key === requestKey ? result : null;
+  const shifts = activeResult?.shifts ?? [];
   const kitchens = [
     ...new Set(
       data.selfPostings
@@ -272,7 +301,8 @@ export function DutyHome({
   return (
     <>
       {!team && data.selfEmployeeId != null && (
-        <div className="personal-duty">
+        <div className="personal-duty space-y-3">
+          <PwaInstallBanner />
           <DutyClock key={data.selfEmployeeId} navigate={navigate} />
           {kind === "kitchen" && (
             <section className="kitchen-posting">
@@ -326,13 +356,15 @@ export function DutyHome({
             </label>
           )}
           <label>
-            {team
-              ? vi
-                ? "Ngày làm việc"
-                : "Arbeitstag"
-              : vi
-                ? "7 ngày từ"
-                : "7 Tage ab"}
+            <span>
+              {team
+                ? vi
+                  ? "Ngày làm việc"
+                  : "Arbeitstag"
+                : vi
+                  ? "7 ngày từ "
+                  : "7 Tage ab "}
+            </span>
             <input
               type="date"
               value={day}
@@ -352,13 +384,13 @@ export function DutyHome({
                 ? "Tài khoản cần có hồ sơ nhân viên và quyền xem lịch để hiển thị ca cá nhân."
                 : "Für den persönlichen Dienstplan sind ein Mitarbeiterprofil und Lesezugriff erforderlich."}
           </p>
-        ) : !result ? (
+        ) : !activeResult ? (
           <p className="agenda-message" role="status">
             {vi ? "Đang tải lịch ca…" : "Dienstplan wird geladen…"}
           </p>
-        ) : result.error ? (
+        ) : activeResult.error ? (
           <div className="agenda-message" role="alert">
-            {result.error}{" "}
+            {activeResult.error}{" "}
             <button className="ops-link" onClick={() => setRetry((n) => n + 1)}>
               {vi ? "Thử lại" : "Erneut laden"}
             </button>
@@ -416,16 +448,22 @@ function DutyClock({ navigate }: { navigate: Navigate }) {
   return (
     <section className="duty-clock">
       <div>
-        <h2>{vi ? "Chấm công hôm nay" : "Zeiterfassung heute"}</h2>
+        <h2>{vi ? "Chấm công Khuôn mặt & GPS" : "Gesichts- & GPS-Zeiterfassung"}</h2>
         <p role="status">
           {error || state}
           {status?.actualStartUtc && (
             <> · {berlinTime(status.actualStartUtc)}</>
           )}
+          {status?.geofenceTarget && (
+            <> · {status.geofenceTarget.branchName} ({status.geofenceTarget.radiusMeters}m)</>
+          )}
+          {status?.faceProfileStatus && (
+            <> · Face: {status.faceProfileStatus}</>
+          )}
         </p>
       </div>
       <button onClick={() => navigate("attendance")}>
-        {vi ? "Mở chấm công" : "Zeiterfassung öffnen"}
+        {vi ? "Chấm công ngay (Face & GPS)" : "Jetzt stempeln"}
       </button>
     </section>
   );

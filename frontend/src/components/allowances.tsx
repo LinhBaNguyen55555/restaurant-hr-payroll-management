@@ -1,401 +1,853 @@
-import { useNotice } from "../lib/notice";
-import { Modal } from "./experience";
 import { useEffect, useState } from "react";
 import {
-  Coins,
-  ShieldCheck,
-  Calendar,
-  Sparkles,
-  RefreshCw,
   AlertTriangle,
-  Receipt,
-  FileSpreadsheet,
+  Calculator,
+  Calendar,
+  Coins,
+  Euro,
+  Lock,
+  ShieldCheck,
+  Sparkles,
+  Sun,
 } from "lucide-react";
 import {
-  getPublicHolidays,
-  getBranchAllowanceSummary,
   calculateTimesheetAllowance,
-  type PublicHoliday,
-  type BranchAllowanceSummary,
-  type TimesheetAllowanceBreakdown,
+  getBranchAllowanceSummary,
+  getPublicHolidays,
   type Branch,
+  type BranchAllowanceSummary,
+  type PublicHoliday,
+  type TimesheetAllowanceBreakdown,
 } from "../lib/api";
-import { useI18n } from "../lib/i18n";
 import { addCalendarDays, berlinDate } from "../lib/work-time";
+import { useI18n } from "../lib/i18n-data";
+import { useNotice } from "../lib/notice";
+import { Modal } from "./experience";
+import {
+  EmptyPanel,
+  FilterToolbar,
+  KpiCard,
+  KpiStrip,
+  PageHeroBar,
+  SegmentedTabs,
+  StatusBadge,
+} from "./ui/ops-primitives";
 
-export function AllowancesView({ branches }: { branches: Branch[] }) {
-  const { lang } = useI18n();
-  const [selectedBranchId, setSelectedBranchId] = useState<string>(
-    branches[0]?.id ?? ""
-  );
-  const [fromDate, setFromDate] = useState(() => addCalendarDays(berlinDate(), -30));
-  const [toDate, setToDate] = useState(berlinDate);
-  const year = Number(toDate.slice(0, 4));
-  const [loading, setLoading] = useState(false);
-  const [summary, setSummary] = useState<BranchAllowanceSummary | null>(null);
-  const [holidays, setHolidays] = useState<PublicHoliday[]>([]);
-  const [showHolidaysModal, setShowHolidaysModal] = useState(false);
-  const [selectedTimesheet, setSelectedTimesheet] = useState<TimesheetAllowanceBreakdown | null>(null);
-  const setToast = useNotice();
+const GERMAN_STATES: Array<{ code: string; name: string }> = [
+  { code: "BW", name: "Baden-Württemberg" },
+  { code: "BY", name: "Bayern" },
+  { code: "BE", name: "Berlin" },
+  { code: "BB", name: "Brandenburg" },
+  { code: "HB", name: "Bremen" },
+  { code: "HH", name: "Hamburg" },
+  { code: "HE", name: "Hessen" },
+  { code: "MV", name: "Mecklenburg-Vorpommern" },
+  { code: "NI", name: "Niedersachsen" },
+  { code: "NW", name: "Nordrhein-Westfalen" },
+  { code: "RP", name: "Rheinland-Pfalz" },
+  { code: "SL", name: "Saarland" },
+  { code: "SN", name: "Sachsen" },
+  { code: "ST", name: "Sachsen-Anhalt" },
+  { code: "SH", name: "Schleswig-Holstein" },
+  { code: "TH", name: "Thüringen" },
+];
 
-  const loadSummary = async () => {
-    if (!selectedBranchId || !fromDate || !toDate || fromDate > toDate) return;
-    setLoading(true);
-    try {
-      const [sum, hList] = await Promise.all([
-        getBranchAllowanceSummary(selectedBranchId, fromDate, toDate),
-        getPublicHolidays(selectedBranchId, year),
-      ]);
-      setSummary(sum);
-      setHolidays(hList);
-    } catch (e: any) {
-      setToast(e.message || "Lỗi tải dữ liệu phụ cấp");
-    } finally {
-      setLoading(false);
-    }
-  };
+import {
+  type AllowancePolicy,
+  type AllowanceRateConfig,
+  type LegalEntity,
+  getAllowancePolicies,
+  saveAllowancePolicy,
+} from "../lib/api";
+
+const DEFAULT_POLICY_RATES: AllowanceRateConfig[] = [
+  { allowanceCode: "NIGHT", paymentPercent: 25, stackingGroup: "NIGHT", stackingBehavior: "STACKABLE" },
+  { allowanceCode: "DEEP_NIGHT", paymentPercent: 40, stackingGroup: "NIGHT", stackingBehavior: "STACKABLE" },
+  { allowanceCode: "SUNDAY", paymentPercent: 50, stackingGroup: "SUNDAY_HOLIDAY", stackingBehavior: "MAX_PRIORITY" },
+  { allowanceCode: "HOLIDAY", paymentPercent: 125, stackingGroup: "SUNDAY_HOLIDAY", stackingBehavior: "MAX_PRIORITY" },
+  { allowanceCode: "SPECIAL_HOLIDAY", paymentPercent: 150, stackingGroup: "SUNDAY_HOLIDAY", stackingBehavior: "MAX_PRIORITY" },
+];
+
+export function AllowancesView({
+  branches,
+  entities = [],
+  canManagePolicy = false,
+}: {
+  branches: Branch[];
+  entities?: LegalEntity[];
+  canManagePolicy?: boolean;
+}) {
+  const { t, lang } = useI18n();
+  const vi = lang === "vi";
+  const notify = useNotice();
+  const [activeTab, setActiveTab] = useState<"summary" | "holidays" | "policies">("summary");
+  const entityOptions = entities.length > 0
+    ? entities.map((e) => ({ id: e.id, name: e.name, code: e.code }))
+    : Array.from(
+        new Map(branches.map((b) => [b.legalEntityId, { id: b.legalEntityId, name: b.legalEntityId, code: b.legalEntityId }])).values(),
+      );
+  const [policyEntityId, setPolicyEntityId] = useState(() => entityOptions[0]?.id ?? "");
+  const [policyState, setPolicyState] = useState<{ key: string; list: AllowancePolicy[] }>({ key: "", list: [] });
+  const [policyTick, setPolicyTick] = useState(0);
+  const [policyBusy, setPolicyBusy] = useState(false);
+  const [policyCode, setPolicyCode] = useState("SFN_DE_HOSPITALITY");
+  const [policyValidFrom, setPolicyValidFrom] = useState(() => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin" }).format(new Date()));
+  const [policyValidTo, setPolicyValidTo] = useState("");
+  const [stackingMode, setStackingMode] = useState<"ADDITIVE" | "PRIORITY_MAX">("PRIORITY_MAX");
+  const [referenceDocument, setReferenceDocument] = useState("DEHOGA Manteltarif / § 3b EStG");
+  const [policyDesc, setPolicyDesc] = useState("");
+  const [policyRates, setPolicyRates] = useState<AllowanceRateConfig[]>(() => DEFAULT_POLICY_RATES.map((r) => ({ ...r })));
+
+  const effectivePolicyEntityId = entityOptions.some((e) => e.id === policyEntityId) ? policyEntityId : (entityOptions[0]?.id ?? "");
+  const policyQueryKey = activeTab === "policies" ? `${effectivePolicyEntityId}|${policyTick}` : "";
+  const policies = policyState.list;
+  const policiesLoading = Boolean(policyQueryKey) && policyState.key !== policyQueryKey;
 
   useEffect(() => {
-    loadSummary();
-  }, [selectedBranchId, fromDate, toDate]);
+    if (!policyQueryKey) return;
+    let active = true;
+    getAllowancePolicies(effectivePolicyEntityId || undefined)
+      .then((list) => {
+        if (active) setPolicyState({ key: policyQueryKey, list });
+      })
+      .catch((e) => {
+        if (active) {
+          setPolicyState((prev) => ({ ...prev, key: policyQueryKey }));
+          notify((e as Error).message);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [policyQueryKey, effectivePolicyEntityId, notify]);
 
-  const handleRecalculate = async (timesheetId: number) => {
+  const handleSavePolicy = async (e: { preventDefault: () => void }) => {
+    e.preventDefault();
+    if (!effectivePolicyEntityId) {
+      notify(vi ? "Vui lòng chọn pháp nhân." : "Bitte eine Rechtseinheit wählen.");
+      return;
+    }
+    setPolicyBusy(true);
+    try {
+      await saveAllowancePolicy({
+        legalEntityId: effectivePolicyEntityId,
+        policyCode: policyCode.trim() || "SFN_DE_HOSPITALITY",
+        validFrom: policyValidFrom,
+        validTo: policyValidTo.trim() ? policyValidTo.trim() : null,
+        stackingMode,
+        referenceDocument: referenceDocument.trim() || undefined,
+        description: policyDesc.trim() || undefined,
+        rates: policyRates,
+      });
+      notify(vi ? "Đã lưu phiên bản chính sách phụ cấp mới." : "Neue Zuschlagsrichtlinie gespeichert.");
+      setPolicyDesc("");
+      setPolicyTick((n) => n + 1);
+    } catch (err) {
+      notify((err as Error).message);
+    } finally {
+      setPolicyBusy(false);
+    }
+  };
+  const [selectedBranchId, setSelectedBranchId] = useState(branches[0]?.id ?? "");
+  const [fromDate, setFromDate] = useState(() => addCalendarDays(berlinDate(), -30));
+  const [toDate, setToDate] = useState(berlinDate);
+  const [holidayStateOverride, setHolidayStateOverride] = useState<string>("");
+  const [holidayYear, setHolidayYear] = useState(() => Number(berlinDate().slice(0, 4)));
+
+  const [summary, setSummary] = useState<BranchAllowanceSummary | null>(null);
+  const [holidays, setHolidays] = useState<PublicHoliday[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [holidaysLoading, setHolidaysLoading] = useState(false);
+  const [calcBusyId, setCalcBusyId] = useState<number | null>(null);
+  const [selectedBreakdown, setSelectedBreakdown] = useState<TimesheetAllowanceBreakdown | null>(null);
+  const [refreshTick, setRefreshTick] = useState(0);
+
+  const activeBranch = branches.find((b) => b.id === selectedBranchId) ?? branches[0] ?? null;
+  const activeBranchId = activeBranch?.id ?? "";
+  const activeHolidayState = holidayStateOverride || activeBranch?.stateCode || "BW";
+
+  useEffect(() => {
+    if (!activeBranchId) return;
+    let active = true;
+
+    getBranchAllowanceSummary(activeBranchId, fromDate, toDate)
+      .then((sumRes) => {
+        if (active) setSummary(sumRes);
+      })
+      .catch((err) => {
+        if (active) notify((err as Error).message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [activeBranchId, fromDate, toDate, refreshTick, notify]);
+
+  useEffect(() => {
+    if (!activeHolidayState) return;
+    let active = true;
+    getPublicHolidays(undefined, holidayYear, activeHolidayState)
+      .then((list) => {
+        if (active) setHolidays(list);
+      })
+      .catch((err) => {
+        if (active) notify((err as Error).message);
+      })
+      .finally(() => {
+        if (active) setHolidaysLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [activeHolidayState, holidayYear, notify]);
+
+  const handleCalculate = async (timesheetId: number) => {
+    setCalcBusyId(timesheetId);
     try {
       const updated = await calculateTimesheetAllowance(timesheetId);
-      setSelectedTimesheet(updated);
-      setToast(lang === "vi" ? "Đã tái tính phụ cấp ca làm việc thành công!" : "Zuschläge erfolgreich neu berechnet!");
-      await loadSummary();
-    } catch (e: any) {
-      setToast(e.message || "Lỗi tính toán phụ cấp");
+      setSelectedBreakdown(updated);
+      setRefreshTick((n) => n + 1);
+      notify(vi ? "Đã tính toán và lưu kết quả SFN." : "SFN-Zuschläge erfolgreich berechnet.");
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      setCalcBusyId(null);
     }
   };
 
   return (
-    <div className="space-y-6">
+    <div className="ui-page allowances-page">
+      <PageHeroBar
+        actions={
+          <StatusBadge tone="brand" icon={ShieldCheck}>
+            {vi ? "Chính sách: Đêm 25%/40% · CN 50% · Lễ 100%" : "Sätze: Nacht 25%/40% · So 50% · Feiertag 100%"}
+          </StatusBadge>
+        }
+      />
 
-      <div className="flex flex-wrap gap-3 text-sm">
-        <label>{lang === "vi" ? "Từ ngày" : "Von"} <input type="date" value={fromDate} max={toDate} onChange={(e) => setFromDate(e.target.value)} /></label>
-        <label>{lang === "vi" ? "Đến ngày" : "Bis"} <input type="date" value={toDate} min={fromDate} onChange={(e) => setToDate(e.target.value)} /></label>
-      </div>
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-neutral-200 dark:border-neutral-800 pb-4">
+      <SegmentedTabs
+        ariaLabel={vi ? "Phân hệ phụ cấp" : "Zuschläge"}
+        value={activeTab}
+        onChange={setActiveTab}
+        tabs={[
+          {
+            id: "summary",
+            label: vi ? "Tổng hợp & Tính SFN" : "SFN-Übersicht & Berechnung",
+            icon: Calculator,
+            badge: summary?.totalTimesheetsCount,
+          },
+          {
+            id: "holidays",
+            label: vi ? "Lịch ngày lễ 16 Bang" : "Feiertagskalender (16 Länder)",
+            icon: Sun,
+            badge: holidays.length,
+          },
+          {
+            id: "policies",
+            label: vi ? "Chính sách & Xếp chồng" : "Richtlinien & Kumulierung",
+            icon: ShieldCheck,
+            badge: policies.length > 0 ? policies.length : undefined,
+          },
+        ]}
+      />
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <select
-            aria-label={lang === "vi" ? "Chi nhánh" : "Niederlassung"}
-            value={selectedBranchId}
-            onChange={(e) => setSelectedBranchId(e.target.value)}
-            className="px-3 py-2 bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-lg text-sm font-medium"
-          >
-            {branches.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name} ({b.city})
-              </option>
-            ))}
-          </select>
-
-          <button
-            onClick={() => setShowHolidaysModal(true)}
-            className="flex items-center gap-1.5 px-3 py-2 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 rounded-lg text-sm font-medium transition"
-          >
-            <Calendar size={16} />
-            {lang === "vi" ? "Lịch ngày lễ" : "Feiertagskalender"}
-          </button>
-
-          <button
-            onClick={loadSummary}
-            className="p-2 border border-neutral-200 dark:border-neutral-800 hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-lg transition"
-            title={lang === "vi" ? "Tải lại dữ liệu" : "Aktualisieren"}
-          >
-            <RefreshCw size={16} className={loading ? "animate-spin text-neutral-400" : ""} />
-          </button>
-        </div>
-      </div>
-
-      {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Total Paid Allowances */}
-        <div className="p-4 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-sm">
-          <div className="flex justify-between items-start">
-            <span className="text-xs font-semibold uppercase tracking-wider text-neutral-400">
-              {lang === "vi" ? "Tổng phụ cấp thực trả" : "Zuschläge Gesamt"}
-            </span>
-            <Coins size={18} className="text-amber-500" />
-          </div>
-          <p className="text-2xl font-bold text-neutral-900 dark:text-neutral-100 mt-2">
-            {summary ? Number(summary.totalPaidAllowancesEur).toFixed(2) : "0.00"} €
-          </p>
-          <p className="text-xs text-neutral-500 mt-1">
-            {lang === "vi" ? "Cộng dồn theo ca thực tế" : "Kumulierte Auszahlung laut Schichten"}
-          </p>
-        </div>
-
-        {/* §3b EStG Tax Exemption */}
-        <div className="p-4 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-sm">
-          <div className="flex justify-between items-start">
-            <span className="text-xs font-semibold uppercase tracking-wider text-neutral-400">
-              {lang === "vi" ? "Miễn thuế (§3b EStG)" : "Steuerfrei (§ 3b EStG)"}
-            </span>
-            <ShieldCheck size={18} className="text-emerald-500" />
-          </div>
-          <p className="text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-2">
-            {summary ? Number(summary.totalTaxExemptEur).toFixed(2) : "0.00"} €
-          </p>
-          <p className="text-xs text-neutral-500 mt-1">
-            {lang === "vi" ? "Áp trần tối đa 50 €/h lương cơ sở" : "Gedeckelt auf max. 50 €/Std. Grundlohn"}
-          </p>
-        </div>
-
-        {/* SvEV Social Insurance Exemption */}
-        <div className="p-4 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-sm">
-          <div className="flex justify-between items-start">
-            <span className="text-xs font-semibold uppercase tracking-wider text-neutral-400">
-              {lang === "vi" ? "Miễn BHXH (SvEV)" : "SV-Frei (§ 1 SvEV)"}
-            </span>
-            <ShieldCheck size={18} className="text-blue-500" />
-          </div>
-          <p className="text-2xl font-bold text-blue-600 dark:text-blue-400 mt-2">
-            {summary ? Number(summary.totalSvExemptEur).toFixed(2) : "0.00"} €
-          </p>
-          <p className="text-xs text-neutral-500 mt-1">
-            {lang === "vi" ? "Áp trần tối đa 25 €/h lương cơ sở" : "Gedeckelt auf max. 25 €/Std. SV-Basis"}
-          </p>
-        </div>
-
-        {/* Taxable Amount */}
-        <div className="p-4 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-sm">
-          <div className="flex justify-between items-start">
-            <span className="text-xs font-semibold uppercase tracking-wider text-neutral-400">
-              {lang === "vi" ? "Phần chịu thuế / BHXH" : "Steuer- / SV-Pflichtig"}
-            </span>
-            <Receipt size={18} className="text-neutral-400" />
-          </div>
-          <p className="text-2xl font-bold text-neutral-700 dark:text-neutral-300 mt-2">
-            {summary ? Number(summary.totalTaxableEur).toFixed(2) : "0.00"} €
-          </p>
-          <p className="text-xs text-neutral-500 mt-1">
-            {lang === "vi" ? "Vượt trần hoặc không đủ điều kiện" : "Übersteigender Teil des Grundlohns"}
-          </p>
-        </div>
-      </div>
-
-      {/* Legal & Policy Rules Banner */}
-      <div className="p-4 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/40 text-xs text-neutral-600 dark:text-neutral-400 space-y-1">
-        <p className="font-semibold text-neutral-900 dark:text-neutral-200 flex items-center gap-1.5">
-          <Sparkles size={14} className="text-amber-500" />
-          {lang === "vi" ? "Quy tắc cộng dồn phụ cấp & Giới hạn luật định CHLB Đức:" : "Rechtliche Rahmenbedingungen & Staffelungsgrundsätze:"}
-        </p>
-        <p>• <strong>{lang === "vi" ? "Ca đêm thường (20h - 06h):" : "Nachtarbeit (20–06 Uhr):"}</strong> 25% | <strong>{lang === "vi" ? "Đêm sâu (00h - 04h nếu ca bắt đầu trước 00h):" : "Tiefe Nacht (00–04 Uhr bei Schichtbeginn vor 00 Uhr):"}</strong> 40%</p>
-        <p>• <strong>{lang === "vi" ? "Chủ nhật:" : "Sonntagsarbeit:"}</strong> 50% (kéo dài đến 04:00 sáng Thứ Hai) | <strong>{lang === "vi" ? "Ngày lễ:" : "Feiertage:"}</strong> 125% - 150% (Đêm Giáng sinh 24/12 sau 14h: 150%, Giao thừa 31/12 sau 14h: 125%)</p>
-        <p>• <strong>{lang === "vi" ? "Quy tắc xếp chồng (Stacking):" : "Kumulierungsregel:"}</strong> {lang === "vi" ? "Chỉ cộng dồn Phụ cấp Đêm + [Mức cao nhất giữa Chủ nhật HOẶC Ngày lễ]. Không cộng dồn Chủ nhật với Ngày lễ." : "Nachtzuschlag kumulierbar mit Sonntag ODER Feiertag (stets der höhere Satz). Sonntag und Feiertag schließen sich gegenseitig aus."}</p>
-      </div>
-
-      {/* Timesheet Allowance Breakdown Table */}
-      <div className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden shadow-sm">
-        <div className="px-5 py-4 border-b border-neutral-200 dark:border-neutral-800 flex justify-between items-center">
-          <h3 className="font-semibold text-neutral-900 dark:text-neutral-100 flex items-center gap-2">
-            <FileSpreadsheet size={18} className="text-emerald-600" />
-            {lang === "vi" ? "Bảng kê chi tiết phụ cấp theo ca làm việc" : "Schichtbezogene SFN-Abrechnung"}
-          </h3>
-          <span className="text-xs text-neutral-500">
-            {summary ? summary.timesheets.length : 0} {lang === "vi" ? "ca làm việc" : "Schichten"}
-          </span>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead className="bg-neutral-50 dark:bg-neutral-800/50 text-neutral-500">
-              <tr>
-                <th scope="col" className="px-5 py-3">{lang === "vi" ? "Mã ca" : "Schicht-ID"}</th>
-                <th scope="col" className="px-5 py-3">{lang === "vi" ? "Nhân viên" : "Mitarbeiter"}</th>
-                <th scope="col" className="px-5 py-3">{lang === "vi" ? "Ngày làm" : "Datum"}</th>
-                <th scope="col" className="px-5 py-3">{lang === "vi" ? "Giờ thực tế" : "Ist-Zeit"}</th>
-                <th scope="col" className="px-5 py-3">{lang === "vi" ? "Lương cơ sở" : "Grundlohn"}</th>
-                <th scope="col" className="px-5 py-3 font-bold text-amber-600">{lang === "vi" ? "Phụ cấp trả" : "Zuschlag"}</th>
-                <th scope="col" className="px-5 py-3 text-emerald-600">{lang === "vi" ? "Miễn thuế §3b" : "Steuerfrei"}</th>
-                <th scope="col" className="px-5 py-3 text-blue-600">{lang === "vi" ? "Miễn BH SvEV" : "SV-Frei"}</th>
-                <th scope="col" className="px-5 py-3">{lang === "vi" ? "Thao tác" : "Aktionen"}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
-              {!summary || summary.timesheets.length === 0 ? (
-                <tr>
-                  <td colSpan={9} className="px-5 py-8 text-neutral-500">
-                    {lang === "vi" ? "Chưa có ca làm việc nào phát sinh phụ cấp trong kỳ" : "Keine zuschlagspflichtigen Schichten im gewählten Zeitraum"}
-                  </td>
-                </tr>
-              ) : (
-                summary.timesheets.map((ts) => (
-                  <tr key={ts.timesheetId} className="hover:bg-neutral-50 dark:hover:bg-neutral-800/40">
-                    <td className="px-5 py-3">#{ts.timesheetId}</td>
-                    <td className="px-5 py-3">
-                      <span className="table-prose font-medium text-neutral-900 dark:text-neutral-100">{ts.employeeName}</span>
-                      <span className="block text-neutral-400">{ts.employeeCode}</span>
-                    </td>
-                    <td className="px-5 py-3">{ts.workDate}</td>
-                    <td className="px-5 py-3">
-                      {ts.actualStartBerlin.slice(11, 16)} ➔ {ts.actualEndBerlin.slice(11, 16)}
-                      {ts.calculationIssue && <span className="table-prose text-rose-700 dark:text-rose-300">{ts.calculationIssue}</span>}
-                    </td>
-                    <td className="px-5 py-3">
-                      {Number(ts.baseWageEur).toFixed(2)} €/h
-                    </td>
-                    <td className="px-5 py-3 font-bold text-amber-600 dark:text-amber-400">
-                      {Number(ts.totalPaidAmountEur).toFixed(2)} €
-                    </td>
-                    <td className="px-5 py-3 text-emerald-600 dark:text-emerald-400 font-medium">
-                      {Number(ts.totalTaxExemptAmountEur).toFixed(2)} €
-                    </td>
-                    <td className="px-5 py-3 text-blue-600 dark:text-blue-400 font-medium">
-                      {Number(ts.totalSvExemptAmountEur).toFixed(2)} €
-                    </td>
-                    <td className="px-5 py-3">
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          onClick={() => setSelectedTimesheet(ts)}
-                          className="px-2.5 py-1 bg-neutral-100 hover:bg-neutral-200 dark:bg-neutral-800 dark:hover:bg-neutral-700 text-neutral-800 dark:text-neutral-200 rounded font-medium transition"
-                        >
-                          {lang === "vi" ? "Xem phân đoạn" : "Segmente"}
-                        </button>
-                        <button
-                          disabled={ts.locked || Boolean(ts.calculationIssue)}
-                          onClick={() => handleRecalculate(ts.timesheetId)}
-                          className="p-1 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 transition"
-                          title={lang === "vi" ? "Tái tính toán" : "Neu berechnen"}
-                        >
-                          <RefreshCw size={14} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Modal: Segment Breakdown & Audit Trace */}
-      {selectedTimesheet && (
-        <Modal open wide title={lang === "vi" ? "Chi tiết phụ cấp ca" : "Zuschläge je Schicht"} description={selectedTimesheet.employeeName + " · " + selectedTimesheet.workDate} onClose={() => setSelectedTimesheet(null)}>
-          <div className="modal-body space-y-4">
-
-            {/* Overview stats for this timesheet */}
-            <div className="grid grid-cols-4 gap-2 text-center p-3 bg-neutral-50 dark:bg-neutral-800/50 rounded-lg text-xs">
-              <div>
-                <span className="text-neutral-400 block">{lang === "vi" ? "Lương cơ sở" : "Grundlohn"}</span>
-                <span className="font-bold text-neutral-900 dark:text-neutral-100">{Number(selectedTimesheet.baseWageEur).toFixed(2)} €/h</span>
-              </div>
-              <div>
-                <span className="text-neutral-400 block">{lang === "vi" ? "Phụ cấp trả" : "Auszahlung"}</span>
-                <span className="font-bold text-amber-600">{Number(selectedTimesheet.totalPaidAmountEur).toFixed(2)} €</span>
-              </div>
-              <div>
-                <span className="text-neutral-400 block">{lang === "vi" ? "Miễn thuế §3b" : "Steuerfrei"}</span>
-                <span className="font-bold text-emerald-600">{Number(selectedTimesheet.totalTaxExemptAmountEur).toFixed(2)} €</span>
-              </div>
-              <div>
-                <span className="text-neutral-400 block">{lang === "vi" ? "Miễn BH SvEV" : "SV-Frei"}</span>
-                <span className="font-bold text-blue-600">{Number(selectedTimesheet.totalSvExemptAmountEur).toFixed(2)} €</span>
-              </div>
-            </div>
-
-            {/* Segments list */}
-            <div className="space-y-3">
-              <h4 className="text-xs font-semibold uppercase tracking-wider text-neutral-400">
-                {lang === "vi" ? "Các phân đoạn thời gian (Time Splitting Engine)" : "Zeitabschnitte & Staffelung"}
-              </h4>
-
-              {selectedTimesheet.segments.length === 0 ? (
-                <p className="text-xs text-neutral-500 italic">
-                  {lang === "vi" ? "Ca làm việc này không rơi vào khung giờ hưởng phụ cấp." : "Für diese Schicht fallen keine zuschlagspflichtigen Segmente an."}
-                </p>
-              ) : (
-                selectedTimesheet.segments.map((seg, idx) => (
-                  <div
-                    key={seg.segmentId || idx}
-                    className="p-3.5 border border-neutral-200 dark:border-neutral-800 rounded-lg bg-white dark:bg-neutral-900 space-y-2 text-xs"
+      {activeTab === "summary" && (
+        <>
+          <FilterToolbar
+            left={
+              <>
+                <label className="text-xs font-semibold flex items-center gap-2">
+                  <span style={{ color: "var(--muted)" }}>{vi ? "Chi nhánh" : "Niederlassung"}</span>
+                  <select
+                    value={activeBranchId}
+                    onChange={(e) => {
+                      setLoading(true);
+                      setSelectedBranchId(e.target.value);
+                      setHolidayStateOverride("");
+                    }}
+                    className="ui-select"
                   >
-                    <div className="flex justify-between items-center">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono font-bold text-neutral-900 dark:text-neutral-100">
-                          {seg.segmentStartBerlin} ➔ {seg.segmentEndBerlin}
-                        </span>
-                        <span className="text-neutral-400">({seg.payableMinutes} {lang === "vi" ? "phút" : "Min."})</span>
-                        <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-neutral-100 dark:bg-neutral-800">
-                          {seg.segmentType}
-                        </span>
-                      </div>
-                      <span className="font-bold text-amber-600 text-sm">
-                        +{Number(seg.paidAmountEur).toFixed(2)} € ({seg.payableRatePercent}%)
-                      </span>
-                    </div>
+                    {branches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name} ({b.stateCode})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="text-xs font-semibold flex items-center gap-2">
+                  <span style={{ color: "var(--muted)" }}>{vi ? "Từ ngày" : "Von"}</span>
+                  <input
+                    type="date"
+                    value={fromDate}
+                    max={toDate}
+                    onChange={(e) => {
+                      if (e.target.value) {
+                        setLoading(true);
+                        setFromDate(e.target.value);
+                      }
+                    }}
+                    className="ui-input"
+                  />
+                </label>
+                <label className="text-xs font-semibold flex items-center gap-2">
+                  <span style={{ color: "var(--muted)" }}>{vi ? "Đến ngày" : "Bis"}</span>
+                  <input
+                    type="date"
+                    value={toDate}
+                    min={fromDate}
+                    onChange={(e) => {
+                      if (e.target.value) {
+                        setLoading(true);
+                        setToDate(e.target.value);
+                      }
+                    }}
+                    className="ui-input"
+                  />
+                </label>
+              </>
+            }
+            right={
+              <button
+                type="button"
+                onClick={() => {
+                  setLoading(true);
+                  setRefreshTick((n) => n + 1);
+                }}
+                className="ui-btn ui-btn-secondary ui-btn-sm"
+              >
+                <Calculator size={14} />
+                {t("ui.reload", "Neu laden")}
+              </button>
+            }
+          />
 
-                    <div className="flex items-center gap-4 text-neutral-500 text-[11px]">
-                      <span>{lang === "vi" ? "Miễn thuế §3b:" : "Steuerfrei:"} <strong className="text-emerald-600">{Number(seg.taxExemptAmountEur).toFixed(2)} €</strong></span>
-                      <span>{lang === "vi" ? "Chịu thuế:" : "Steuerpflichtig:"} <strong>{Number(seg.taxableAmountEur).toFixed(2)} €</strong></span>
-                      <span>{lang === "vi" ? "Miễn BHXH SvEV:" : "SV-Frei:"} <strong className="text-blue-600">{Number(seg.socialInsuranceExemptAmountEur).toFixed(2)} €</strong></span>
-                    </div>
+          <KpiStrip columns={4}>
+            <KpiCard
+              label={vi ? "Tổng phụ cấp SFN" : "Gesamtzuschläge (Brutto)"}
+              value={`${(summary?.totalPaidAllowancesEur ?? 0).toFixed(2)} €`}
+              hint={vi ? `${summary?.totalTimesheetsCount ?? 0} bảng công` : `${summary?.totalTimesheetsCount ?? 0} Nachweise`}
+              icon={Euro}
+              tone="brand"
+            />
+            <KpiCard
+              label={vi ? "Miễn thuế (§3b EStG)" : "Steuerfrei (§ 3b EStG)"}
+              value={`${(summary?.totalTaxExemptEur ?? 0).toFixed(2)} €`}
+              hint={vi ? "Tối đa 50 €/h cơ sở" : "Basislohn-Cap 50 €/h"}
+              icon={Sparkles}
+              tone="success"
+            />
+            <KpiCard
+              label={vi ? "Chịu thuế TNCN" : "Steuerpflichtig"}
+              value={`${(summary?.totalTaxableEur ?? 0).toFixed(2)} €`}
+              hint={vi ? "Phần vượt định mức" : "Über § 3b-Grenze"}
+              icon={Coins}
+              tone="warn"
+            />
+            <KpiCard
+              label={vi ? "Miễn BHXH (§1 SvEV)" : "SV-frei (§ 1 SvEV)"}
+              value={`${(summary?.totalSvExemptEur ?? 0).toFixed(2)} €`}
+              hint={vi ? "Tối đa 25 €/h cơ sở" : "Basislohn-Cap 25 €/h"}
+              icon={ShieldCheck}
+              tone="info"
+            />
+          </KpiStrip>
 
-                    <div className="p-2 bg-neutral-50 dark:bg-neutral-800/60 rounded font-mono text-[11px] text-neutral-600 dark:text-neutral-300">
-                      🔍 <strong>Trace:</strong> {seg.calculationTrace}
-                    </div>
-                  </div>
-                ))
+          <div className="ui-table-card">
+            <div className="px-5 py-3.5 border-b flex items-center justify-between gap-2" style={{ borderColor: "var(--line)" }}>
+              <h3 className="font-bold text-sm flex items-center gap-2">
+                <Calculator size={16} style={{ color: "var(--ops-accent)" }} />
+                {vi ? "Bảng công đủ điều kiện tính phụ cấp SFN" : "Zuschlagspflichtige Stundennachweise"}
+              </h3>
+              {loading && (
+                <span className="text-xs" style={{ color: "var(--muted)" }}>
+                  {vi ? "Đang tải…" : "Wird geladen…"}
+                </span>
               )}
             </div>
-
-            <div className="flex justify-end pt-2">
-              <button
-                onClick={() => setSelectedTimesheet(null)}
-                className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-lg text-xs font-medium transition"
-              >
-                {lang === "vi" ? "Đóng" : "Schließen"}
-              </button>
+            <div className="ui-table-scroll">
+              <table className="ui-table">
+                <thead>
+                  <tr>
+                    <th>{vi ? "Nhân viên" : "Mitarbeitende"}</th>
+                    <th>{vi ? "Ngày & Giờ làm" : "Datum & Zeit"}</th>
+                    <th>{vi ? "Trả SFN" : "Brutto SFN"}</th>
+                    <th>{vi ? "Miễn / Chịu thuế" : "Steuerfrei / -pfl."}</th>
+                    <th>{vi ? "Miễn BH (§1 SvEV)" : "SV-frei"}</th>
+                    <th scope="col">{t("ui.actions", "Aktionen")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {!summary || summary.timesheets.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="text-center py-10" style={{ color: "var(--muted)" }}>
+                        {vi
+                          ? "Không có bảng công đã duyệt trong khoảng thời gian đã chọn."
+                          : "Keine genehmigten Nachweise im gewählten Zeitraum."}
+                      </td>
+                    </tr>
+                  ) : (
+                    summary.timesheets.map((ts) => (
+                      <tr
+                        key={ts.timesheetId}
+                        onClick={() => !ts.calculationIssue && setSelectedBreakdown(ts)}
+                        className={!ts.calculationIssue ? "ui-row-clickable" : ""}
+                      >
+                        <td>
+                          <div className="font-semibold">{ts.employeeName}</div>
+                          <div className="text-xs font-mono" style={{ color: "var(--muted)" }}>{ts.employeeCode}</div>
+                        </td>
+                        <td>
+                          <div className="font-semibold font-mono text-xs">{ts.workDate}</div>
+                          <div className="text-xs tabular-nums" style={{ color: "var(--muted)" }}>
+                            {(ts.workedMinutes / 60).toFixed(1)}h · {ts.baseWageEur.toFixed(2)} €/h
+                          </div>
+                        </td>
+                        <td className="font-bold tabular-nums">{ts.totalPaidAmountEur.toFixed(2)} €</td>
+                        <td className="tabular-nums text-xs">
+                          <div className="font-semibold" style={{ color: "var(--ops-accent)" }}>
+                            {ts.totalTaxExemptAmountEur.toFixed(2)} € {vi ? "miễn" : "frei"}
+                          </div>
+                          {ts.totalTaxableAmountEur > 0 && (
+                            <div style={{ color: "var(--ops-warn)" }}>
+                              {ts.totalTaxableAmountEur.toFixed(2)} € {vi ? "chịu" : "pfl."}
+                            </div>
+                          )}
+                        </td>
+                        <td className="font-semibold tabular-nums" style={{ color: "var(--ops-info)" }}>
+                          {ts.totalSvExemptAmountEur.toFixed(2)} €
+                        </td>
+                        <td>
+                          <div className="inline-flex items-center justify-end gap-2">
+                            {ts.calculationIssue && (
+                              <StatusBadge tone="danger" icon={AlertTriangle}>
+                                {vi ? "Cần xử lý" : "Hinweis"}
+                              </StatusBadge>
+                            )}
+                            {ts.locked ? (
+                              <StatusBadge tone="neutral" icon={Lock}>
+                                {vi ? "Đã chốt" : "Gesperrt"}
+                              </StatusBadge>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={calcBusyId === ts.timesheetId}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleCalculate(ts.timesheetId);
+                                }}
+                                className="ui-btn ui-btn-secondary ui-btn-sm"
+                                title={ts.calculationIssue || undefined}
+                              >
+                                {calcBusyId === ts.timesheetId ? "…" : (vi ? "Tính lại SFN" : "Berechnen")}
+                              </button>
+                            )}
+                          </div>
+                          {ts.calculationIssue && (
+                            <div className="text-[11px] mt-1 ui-cell-prose" style={{ color: "var(--ops-danger)" }}>
+                              {ts.calculationIssue}
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
-        </Modal>
+        </>
       )}
 
-      {/* Modal: Baden-Württemberg Statutory Holidays Calendar */}
-      {showHolidaysModal && (
-        <Modal open wide title={(lang === "vi" ? "Lịch ngày lễ" : "Gesetzliche Feiertage") + " · " + year} description={branches.find(b => b.id === selectedBranchId)?.name} onClose={() => setShowHolidaysModal(false)}>
-          <div className="modal-body space-y-4">
+      {activeTab === "holidays" && (
+        <>
+          <div className="ui-alert ui-alert-info text-xs mb-3">
+            {vi
+              ? "Quy tắc AC12: Phụ cấp ngày lễ chỉ được tính dựa trên ngày lễ đã xác minh của tiểu bang gắn với Địa điểm làm việc (WorkLocation.stateCode / mặc định theo Chi nhánh). Nếu thiếu dữ liệu ngày lễ năm tương ứng, hệ thống chặn tính tự động (409 CONFLICT)."
+              : "AC12: Feiertagszuschläge werden strikt anhand des Bundeslands des Arbeitsorts (WorkLocation.stateCode) ermittelt und bei fehlendem verifiziertem Kalender blockiert (409 CONFLICT)."}
+          </div>
+          <FilterToolbar
+            left={
+              <>
+                <label className="text-xs font-semibold flex items-center gap-2">
+                  <span style={{ color: "var(--muted)" }}>{vi ? "Tiểu bang" : "Bundesland"}</span>
+                  <select
+                    aria-label={vi ? "Chọn tiểu bang Đức" : "Bundesland wählen"}
+                    value={activeHolidayState}
+                    onChange={(e) => {
+                      setHolidaysLoading(true);
+                      setHolidayStateOverride(e.target.value);
+                    }}
+                    className="ui-select"
+                  >
+                    {GERMAN_STATES.map((s) => (
+                      <option key={s.code} value={s.code}>
+                        {s.code} — {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="text-xs font-semibold flex items-center gap-2">
+                  <span style={{ color: "var(--muted)" }}>{vi ? "Năm" : "Jahr"}</span>
+                  <select
+                    aria-label={vi ? "Chọn năm ngày lễ" : "Jahr wählen"}
+                    value={holidayYear}
+                    onChange={(e) => {
+                      setHolidaysLoading(true);
+                      setHolidayYear(Number(e.target.value));
+                    }}
+                    className="ui-select"
+                  >
+                    {[2025, 2026, 2027, 2028].map((y) => (
+                      <option key={y} value={y}>
+                        {y}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </>
+            }
+            right={
+              <div className="flex items-center gap-2">
+                {holidaysLoading && (
+                  <span className="text-xs" style={{ color: "var(--muted)" }}>
+                    {vi ? "Đang tải…" : "Wird geladen…"}
+                  </span>
+                )}
+                <StatusBadge tone="warn">
+                  {activeHolidayState} · {holidayYear} ({holidays.length})
+                </StatusBadge>
+              </div>
+            }
+          />
 
-            <div className="max-h-80 overflow-y-auto divide-y divide-neutral-200 dark:divide-neutral-800 text-xs">
+          {holidays.length === 0 ? (
+            <EmptyPanel
+              icon={Calendar}
+              title={vi ? "Chưa có dữ liệu ngày lễ" : "Keine Feiertage gefunden"}
+            />
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
               {holidays.map((h) => (
-                <div key={h.holidayId} className="py-2.5 flex justify-between items-center">
+                <div key={h.holidayId} className="ui-card flex items-center justify-between gap-3">
                   <div>
-                    <span className="font-medium text-neutral-900 dark:text-neutral-100 block">
-                      {h.holidayNameVi || h.holidayNameDe}
-                    </span>
-                    <span className="text-neutral-400 text-[11px]">{h.holidayNameDe}</span>
+                    <div className="font-semibold text-sm">
+                      {vi ? h.holidayNameVi || h.holidayNameDe : h.holidayNameDe}
+                    </div>
+                    {vi && h.holidayNameVi && h.holidayNameVi !== h.holidayNameDe && (
+                      <div className="text-xs mt-0.5" style={{ color: "var(--muted)" }}>
+                        {h.holidayNameDe}
+                      </div>
+                    )}
+                    <div className="text-[11px] font-mono mt-1" style={{ color: "var(--muted)" }}>
+                      {h.holidayCode} · {h.stateCode}
+                    </div>
                   </div>
-                  <div className="text-right">
-                    <span className="font-mono font-semibold text-neutral-800 dark:text-neutral-200">{h.holidayDate}</span>
-                    <span className="block text-[10px] text-emerald-600 font-medium">{lang === "vi" ? "Ngày lễ luật định" : "Gesetzlich"}</span>
-                  </div>
+                  <StatusBadge tone="brand" className="font-mono">
+                    {h.holidayDate}
+                  </StatusBadge>
                 </div>
               ))}
             </div>
+          )}
+        </>
+      )}
 
-            <div className="p-3 bg-amber-50 dark:bg-amber-950/30 rounded-lg text-xs text-amber-800 dark:text-amber-400 flex items-start gap-2">
-              <AlertTriangle size={16} className="shrink-0 mt-0.5" />
-              <span>
-                {lang === "vi"
-                  ? "SFN sử dụng lịch lễ đã xác minh cho bang và năm tại địa điểm làm việc."
-                  : "SFN verwendet den geprüften Feiertagskalender für Bundesland und Jahr am Arbeitsort."}
-              </span>
-            </div>
+      {activeTab === "policies" && (
+        <div className="space-y-4">
+          <div className="ui-alert ui-alert-info text-xs">
+            {vi
+              ? "Nguyên tắc § 3b EStG & § 1 SvEV: Miễn thuế tối đa 50 €/giờ cơ sở và miễn BHXH tối đa 25 €/giờ cơ sở luôn được tách độc lập khỏi chính sách trả phụ cấp hợp đồng. Chế độ PRIORITY_MAX chọn mức % Chủ nhật/Lễ cao nhất trong khung giờ giao nhau và cộng phần đêm hợp lệ; ADDITIVE cộng gộp toàn bộ."
+              : "§ 3b EStG (50 €/h Cap) und § 1 SvEV (25 €/h Cap) bleiben stets unabhängig. Im Modus PRIORITY_MAX gilt bei Überschneidung von Sonntag und Feiertag der höchste Satz plus gültige Nachtzuschläge; ADDITIVE addiert alle Sätze."}
+          </div>
 
-            <div className="flex justify-end pt-2">
-              <button
-                onClick={() => setShowHolidaysModal(false)}
-                className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 text-white rounded-lg text-xs font-medium transition"
-              >
-                {lang === "vi" ? "Đóng" : "Schließen"}
-              </button>
+          <FilterToolbar
+            left={
+              <label className="text-xs font-semibold flex items-center gap-2">
+                <span style={{ color: "var(--muted)" }}>{vi ? "Pháp nhân" : "Rechtseinheit"}</span>
+                <select
+                  aria-label={vi ? "Chọn pháp nhân cho chính sách phụ cấp" : "Rechtseinheit wählen"}
+                  value={effectivePolicyEntityId}
+                  onChange={(e) => setPolicyEntityId(e.target.value)}
+                  className="ui-select"
+                >
+                  {entityOptions.map((ent) => (
+                    <option key={ent.id} value={ent.id}>
+                      {ent.name} ({ent.code})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            }
+          />
+
+          <div className="ui-table-card">
+            <div className="px-5 py-3.5 border-b flex items-center justify-between gap-2" style={{ borderColor: "var(--line)" }}>
+              <h3 className="font-bold text-sm flex items-center gap-2">
+                <ShieldCheck size={16} style={{ color: "var(--ops-accent)" }} />
+                {vi ? "Các phiên bản chính sách phụ cấp (AC14)" : "Versionierte Zuschlagsrichtlinien (AC14)"}
+              </h3>
+              {policiesLoading && (
+                <span className="text-xs" style={{ color: "var(--muted)" }}>
+                  {vi ? "Đang tải…" : "Wird geladen…"}
+                </span>
+              )}
             </div>
+            <div className="ui-table-scroll">
+              <table className="ui-table">
+                <thead>
+                  <tr>
+                    <th>{vi ? "Mã & Phiên bản" : "Code & Version"}</th>
+                    <th>{vi ? "Hiệu lực" : "Gültigkeit"}</th>
+                    <th>{vi ? "Chế độ xếp chồng" : "Kumulierung"}</th>
+                    <th>{vi ? "Tham chiếu & Mô tả" : "Referenz & Beschreibung"}</th>
+                    <th>{vi ? "Biểu mức %" : "Sätze"}</th>
+                    <th>{vi ? "Phê duyệt" : "Status"}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {policies.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="text-center py-8" style={{ color: "var(--muted)" }}>
+                        {vi
+                          ? "Chưa có chính sách tùy biến cho pháp nhân này (hệ thống đang áp dụng chuẩn § 3b EStG / PRIORITY_MAX mặc định)."
+                          : "Keine benutzerdefinierte Richtlinie vorhanden (Standard: § 3b EStG / PRIORITY_MAX)."}
+                      </td>
+                    </tr>
+                  ) : (
+                    policies.map((p) => (
+                      <tr key={p.policyId}>
+                        <td>
+                          <div className="font-mono font-bold text-xs whitespace-nowrap">{p.policyCode}</div>
+                          <div className="text-xs" style={{ color: "var(--muted)" }}>v{p.versionNumber}</div>
+                        </td>
+                        <td className="font-mono text-xs tabular-nums whitespace-nowrap">
+                          {p.validFrom} → {p.validTo || "∞"}
+                        </td>
+                        <td>
+                          <StatusBadge tone={p.stackingMode === "PRIORITY_MAX" ? "info" : "warn"}>
+                            {p.stackingMode}
+                          </StatusBadge>
+                        </td>
+                        <td className="ui-cell-prose text-xs">
+                          <div className="font-semibold">{p.referenceDocument}</div>
+                          {p.description && <div style={{ color: "var(--muted)" }}>{p.description}</div>}
+                        </td>
+                        <td className="text-xs">
+                          <div className="flex flex-wrap gap-1 justify-center">
+                            {p.rates.map((r) => (
+                              <span
+                                key={`${p.policyId}-${r.allowanceCode}`}
+                                className="px-1.5 py-0.5 rounded border font-mono text-[11px]"
+                                style={{ borderColor: "var(--line)" }}
+                              >
+                                {r.allowanceCode}: {r.paymentPercent}%
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                        <td>
+                          <StatusBadge tone={p.approvalStatus === "APPROVED" ? "success" : "warn"}>
+                            {p.approvalStatus}
+                          </StatusBadge>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {canManagePolicy && (
+            <form onSubmit={handleSavePolicy} className="ui-card space-y-4">
+              <h3 className="font-bold text-sm">
+                {vi ? "Ban hành phiên bản chính sách mới" : "Neue Richtlinienversion anlegen"}
+              </h3>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div>
+                  <label className="ui-field-label">{vi ? "Mã chính sách" : "Richtlinien-Code"}</label>
+                  <input
+                    value={policyCode}
+                    onChange={(e) => setPolicyCode(e.target.value)}
+                    required
+                    className="ui-input w-full"
+                  />
+                </div>
+                <div>
+                  <label className="ui-field-label">{vi ? "Hiệu lực từ" : "Gültig ab"}</label>
+                  <input
+                    type="date"
+                    value={policyValidFrom}
+                    onChange={(e) => setPolicyValidFrom(e.target.value)}
+                    required
+                    className="ui-input w-full"
+                  />
+                </div>
+                <div>
+                  <label className="ui-field-label">{vi ? "Hết hạn (tùy chọn)" : "Gültig bis (optional)"}</label>
+                  <input
+                    type="date"
+                    value={policyValidTo}
+                    onChange={(e) => setPolicyValidTo(e.target.value)}
+                    className="ui-input w-full"
+                  />
+                </div>
+                <div>
+                  <label className="ui-field-label">{vi ? "Chế độ xếp chồng" : "Kumulierungsmodus"}</label>
+                  <select
+                    aria-label={vi ? "Chế độ xếp chồng" : "Kumulierungsmodus"}
+                    value={stackingMode}
+                    onChange={(e) => setStackingMode(e.target.value as "ADDITIVE" | "PRIORITY_MAX")}
+                    className="ui-select w-full"
+                  >
+                    <option value="PRIORITY_MAX">PRIORITY_MAX ({vi ? "Cao nhất CN/Lễ + Đêm" : "Höchstsatz + Nacht"})</option>
+                    <option value="ADDITIVE">ADDITIVE ({vi ? "Cộng dồn toàn bộ" : "Alle additiv"})</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="ui-field-label">{vi ? "Tài liệu căn cứ" : "Referenzdokument"}</label>
+                  <input
+                    value={referenceDocument}
+                    onChange={(e) => setReferenceDocument(e.target.value)}
+                    className="ui-input w-full"
+                  />
+                </div>
+                <div>
+                  <label className="ui-field-label">{vi ? "Ghi chú phiên bản" : "Beschreibung"}</label>
+                  <input
+                    value={policyDesc}
+                    onChange={(e) => setPolicyDesc(e.target.value)}
+                    placeholder={vi ? "Lý do cập nhật..." : "Änderungsgrund..."}
+                    className="ui-input w-full"
+                  />
+                </div>
+              </div>
+
+              <div className="ui-table-scroll">
+                <table className="ui-table">
+                  <thead>
+                    <tr>
+                      <th>{vi ? "Loại phụ cấp" : "Zuschlagsart"}</th>
+                      <th>{vi ? "Tỷ lệ trả (%)" : "Satz (%)"}</th>
+                      <th>{vi ? "Nhóm xếp chồng" : "Gruppe"}</th>
+                      <th>{vi ? "Hành vi" : "Verhalten"}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {policyRates.map((rate, idx) => (
+                      <tr key={rate.allowanceCode}>
+                        <td className="font-mono text-xs font-bold">{rate.allowanceCode}</td>
+                        <td>
+                          <input
+                            type="number"
+                            min={0}
+                            max={200}
+                            step={5}
+                            value={rate.paymentPercent}
+                            onChange={(e) => {
+                              const next = Number(e.target.value || 0);
+                              setPolicyRates((prev) =>
+                                prev.map((r, i) => (i === idx ? { ...r, paymentPercent: next } : r)),
+                              );
+                            }}
+                            className="ui-input w-24 text-center"
+                          />
+                        </td>
+                        <td className="font-mono text-xs">{rate.stackingGroup}</td>
+                        <td>
+                          <select
+                            value={rate.stackingBehavior || "STACKABLE"}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setPolicyRates((prev) =>
+                                prev.map((r, i) => (i === idx ? { ...r, stackingBehavior: val } : r)),
+                              );
+                            }}
+                            className="ui-select"
+                          >
+                            <option value="MAX_PRIORITY">MAX_PRIORITY</option>
+                            <option value="STACKABLE">STACKABLE</option>
+                          </select>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="flex justify-end">
+                <button type="submit" disabled={policyBusy} className="ui-btn ui-btn-primary">
+                  {policyBusy
+                    ? (vi ? "Đang lưu..." : "Speichert...")
+                    : (vi ? "Lưu & ban hành phiên bản" : "Richtlinienversion speichern")}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+
+      {selectedBreakdown && (
+        <Modal
+          open
+          xl
+          title={vi ? `Chi tiết phân đoạn SFN — ${selectedBreakdown.employeeName}` : `SFN-Segmente — ${selectedBreakdown.employeeName}`}
+          description={`${selectedBreakdown.workDate} · ${(selectedBreakdown.workedMinutes / 60).toFixed(2)}h · ${vi ? "Đơn giá cơ sở" : "Grundlohn"}: ${selectedBreakdown.baseWageEur.toFixed(2)} €/h`}
+          onClose={() => setSelectedBreakdown(null)}
+        >
+          <div className="modal-body space-y-4">
+            <KpiStrip columns={4}>
+              <KpiCard label={vi ? "Tổng phụ cấp" : "Ausgezahlt"} value={`${selectedBreakdown.totalPaidAmountEur.toFixed(2)} €`} />
+              <KpiCard label={vi ? "Miễn thuế §3b" : "Steuerfrei"} value={`${selectedBreakdown.totalTaxExemptAmountEur.toFixed(2)} €`} tone="success" />
+              <KpiCard label={vi ? "Chịu thuế" : "Steuerpfl."} value={`${selectedBreakdown.totalTaxableAmountEur.toFixed(2)} €`} tone="warn" />
+              <KpiCard label={vi ? "Miễn BH SvEV" : "SV-frei"} value={`${selectedBreakdown.totalSvExemptAmountEur.toFixed(2)} €`} tone="info" />
+            </KpiStrip>
+
+            <div className="ui-table-card">
+              <div className="ui-table-scroll">
+                <table className="ui-table">
+                  <thead>
+                    <tr>
+                      <th>{vi ? "Khung giờ (Berlin)" : "Zeitraum"}</th>
+                      <th>{vi ? "Loại phân đoạn" : "Segment"}</th>
+                      <th>{vi ? "Phút" : "Min."}</th>
+                      <th>%</th>
+                      <th>{vi ? "Chi trả" : "Brutto"}</th>
+                      <th>{vi ? "Miễn thuế" : "St.-frei"}</th>
+                      <th>{vi ? "Miễn BH" : "SV-frei"}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {selectedBreakdown.segments.map((seg, idx) => (
+                      <tr key={seg.segmentId ?? idx}>
+                        <td className="font-mono text-xs">
+                          {seg.segmentStartBerlin.slice(11, 16)} – {seg.segmentEndBerlin.slice(11, 16)}
+                        </td>
+                        <td>
+                          <StatusBadge tone={seg.isHoliday || seg.isSpecialDay ? "warn" : seg.isSunday ? "violet" : "info"}>
+                            {seg.segmentType}
+                          </StatusBadge>
+                        </td>
+                        <td className="tabular-nums">{seg.payableMinutes}</td>
+                        <td className="tabular-nums font-semibold">{seg.payableRatePercent}%</td>
+                        <td className="tabular-nums font-bold">{seg.paidAmountEur.toFixed(2)} €</td>
+                        <td className="tabular-nums" style={{ color: "var(--ops-accent)" }}>{seg.taxExemptAmountEur.toFixed(2)} €</td>
+                        <td className="tabular-nums" style={{ color: "var(--ops-info)" }}>{seg.socialInsuranceExemptAmountEur.toFixed(2)} €</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+          <div className="modal-footer">
+            <button type="button" onClick={() => setSelectedBreakdown(null)} className="ui-btn ui-btn-secondary">
+              {t("ui.close", "Schließen")}
+            </button>
           </div>
         </Modal>
       )}

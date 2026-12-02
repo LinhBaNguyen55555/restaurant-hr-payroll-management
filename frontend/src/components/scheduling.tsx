@@ -1,171 +1,218 @@
-import { useNotice } from "../lib/notice";
-import { useDraftChanged, useDraftClose } from "./draft-close";
-import { addCalendarDays, berlinDate, berlinInstant, berlinTime } from "../lib/work-time";
-import { useState, useEffect, useRef } from "react";
+import { useEffect, useState, type FormEvent } from "react";
+import { useDraftChanged, useDraftClose } from "../lib/draft-close";
 import {
-  Clock,
-  AlertOctagon,
-  AlertTriangle,
-  CheckCircle2,
+  Calendar,
   ChevronLeft,
   ChevronRight,
   Plus,
   Send,
-  ArrowLeftRight,
-  Building,
-  XCircle,
+  ShieldCheck,
+  Clock,
+  RefreshCw,
   Trash2,
+  CheckCircle2,
+  XCircle,
+  LayoutTemplate,
+  Repeat,
+  History,
+  Pencil,
+  MapPin,
 } from "lucide-react";
 import {
   api,
-  type Shift,
-  type ShiftTemplate,
-  type EmployeeDto,
+  approveClaimRequest,
+  claimOpenShift,
+  createRecurringShifts,
+  createShiftTemplate,
+  deleteShiftWithReason,
+  listClaimRequests,
+  listOpenShifts,
+  listShiftRevisions,
+  rejectClaimRequest,
+  updateShift,
   type Branch,
-  type LaborLawCheckSummary,
+  type EmployeeDto,
+  type Shift,
+  type ShiftClaimRequest,
+  type ShiftRevision,
+  type ShiftTemplate,
   type ShiftSwapRequest,
-  type PublishResult,
+  type LaborLawCheckSummary,
+  type WorkLocation,
 } from "../lib/api";
-import { useI18n } from "../lib/i18n";
-import { Modal } from "./experience";
-
 import { formatPosition } from "../lib/positions";
+import {
+  addCalendarDays,
+  berlinDate,
+  berlinInstant,
+  berlinTime,
+  formatDurationMinutes,
+  getBerlinMonday,
+} from "../lib/work-time";
+import { useI18n } from "../lib/i18n-data";
+import { useNotice } from "../lib/notice";
+import { Modal } from "./experience";
 import { ShiftAgenda } from "./role-home";
-import type { Workspace } from "../lib/api";
+import {
+  EmptyPanel,
+  FilterToolbar,
+  ModalAlert,
+  PageHeroBar,
+  StatusBadge,
+} from "./ui/ops-primitives";
 
-export function SchedulingView({ branches, canManage, selfEmployeeId, selfPostings, selectedBranchId, setSelectedBranchId, initialDay }: {
-  branches: Branch[]; canManage: boolean; selfEmployeeId?: number | null;
-  selfPostings?: Workspace["selfPostings"]; selectedBranchId: string; setSelectedBranchId: (id: string) => void; initialDay?: string;
+const SWAP_STATUS: Record<string, { vi: string; de: string; tone: "warn" | "success" | "danger" | "neutral" }> = {
+  PENDING: { vi: "Chờ quản lý duyệt", de: "Ausstehend", tone: "warn" },
+  APPROVED: { vi: "Đã phê duyệt", de: "Genehmigt", tone: "success" },
+  REJECTED: { vi: "Đã từ chối", de: "Abgelehnt", tone: "danger" },
+  CANCELLED: { vi: "Đã hủy", de: "Storniert", tone: "neutral" },
+};
+
+export function SchedulingView({
+  branches,
+  locations = [],
+  canManage,
+  selfEmployeeId,
+  selfPostings = [],
+  selectedBranchId: externalBranchId,
+  setSelectedBranchId: onBranchChange,
+  initialDay,
+}: {
+  branches: Branch[];
+  locations?: WorkLocation[];
+  canManage: boolean;
+  selfEmployeeId?: number | null;
+  selfPostings?: { branchId: string; branchName: string; positionCode: string | null }[];
+  selectedBranchId?: string;
+  setSelectedBranchId?: (id: string) => void;
+  initialDay?: string;
 }) {
   const { t, lang } = useI18n();
+  const vi = lang === "vi";
   const notify = useNotice();
 
-  // Week calculation (Monday to Sunday)
-  const [currentMonday, setCurrentMonday] = useState(() => {
-    const today = initialDay ?? berlinDate();
-    const weekday = new Date(today + "T12:00:00Z").getUTCDay();
-    return addCalendarDays(today, -((weekday + 6) % 7));
-  });
+  const [localBranchId, setLocalBranchId] = useState<string>(branches[0]?.id ?? selfPostings[0]?.branchId ?? "");
+  const selectedBranchId = externalBranchId && (branches.some((b) => b.id === externalBranchId) || selfPostings.some((p) => p.branchId === externalBranchId))
+    ? externalBranchId
+    : (branches[0]?.id ?? selfPostings[0]?.branchId ?? localBranchId);
 
+  const canManageBranch = canManage && branches.some((b) => b.id === selectedBranchId);
+
+  const [currentMonday, setCurrentMonday] = useState<string>(() => getBerlinMonday(initialDay || berlinDate()));
   const [shifts, setShifts] = useState<Shift[]>([]);
   const [templates, setTemplates] = useState<ShiftTemplate[]>([]);
   const [employees, setEmployees] = useState<EmployeeDto[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [refreshTick, setRefreshTick] = useState(0);
 
-  // Modals
   const [showAddModal, setShowAddModal] = useState(false);
+  const [showTemplatesModal, setShowTemplatesModal] = useState(false);
+  const [showRecurringModal, setShowRecurringModal] = useState(false);
+  const [showRevisionsModal, setShowRevisionsModal] = useState(false);
+  const [shiftToEdit, setShiftToEdit] = useState<Shift | null>(null);
   const [showPublishModal, setShowPublishModal] = useState(false);
+  const [lawCheckSummary, setLawCheckSummary] = useState<LaborLawCheckSummary | null>(null);
+  const [checkingLaw, setCheckingLaw] = useState(false);
+  const [publishReason, setPublishReason] = useState("");
+  const [publishBusy, setPublishBusy] = useState(false);
+  const [publishError, setPublishError] = useState("");
+
   const [showSwapModal, setShowSwapModal] = useState(false);
   const [shiftToDelete, setShiftToDelete] = useState<Shift | null>(null);
-  const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
-  const [scheduleNotice, setScheduleNotice] = useState("");
-  const [checkSummary, setCheckSummary] = useState<LaborLawCheckSummary | null>(null);
-  const [checking, setChecking] = useState(false);
-  const [changeReason, setChangeReason] = useState("");
-  const [publishBusy, setPublishBusy] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
-  // 7 days of the week
-  const weekDays = Array.from({ length: 7 }, (_, i) => new Date(addCalendarDays(currentMonday, i) + "T12:00:00"));
-  const periodStart = berlinInstant(currentMonday, "00:00");
-  const periodEnd = berlinInstant(addCalendarDays(currentMonday, 7), "00:00");
-  const branchQuery = canManage && selectedBranchId ? "branchId=" + encodeURIComponent(selectedBranchId) + "&" : "";
-  const canManageBranch = canManage && Boolean(selectedBranchId);
-  const [loadError, setLoadError] = useState("");
-  const latestLoad = useRef(0);
-
-  const loadData = async () => {
-    const request = ++latestLoad.current;
-    setLoadError("");
-    setShifts([]);
-    setTemplates([]);
-    setEmployees([]);
-    if (!canManageBranch && !selfEmployeeId) { setLoading(false); return; }
-    setLoading(true);
-    try {
-      const [shiftData, tmplData, empData] = await Promise.all([
-        api<Shift[]>(
-          `/scheduling/shifts?${branchQuery}start=${encodeURIComponent(
-            periodStart
-          )}&end=${encodeURIComponent(periodEnd)}`
-        ),
-        canManageBranch ? api<ShiftTemplate[]>(`/scheduling/templates?${branchQuery}`) : Promise.resolve([]),
-        canManageBranch ? api<EmployeeDto[]>(`/workforce/employees?${branchQuery}status=ACTIVE`) : Promise.resolve([]),
-      ]);
-      if (request !== latestLoad.current) return;
-      setShifts(shiftData);
-      setTemplates(tmplData);
-      setEmployees(empData);
-    } catch (e) {
-      if (request === latestLoad.current) setLoadError((e as Error).message);
-    } finally {
-      if (request === latestLoad.current) setLoading(false);
-    }
+  const setBranch = (id: string) => {
+    setLocalBranchId(id);
+    onBranchChange?.(id);
   };
 
   useEffect(() => {
-    setScheduleNotice("");
-    loadData();
-    return () => { latestLoad.current++; };
-  }, [selectedBranchId, currentMonday, selfEmployeeId, canManageBranch]);
+    if (!selectedBranchId && !selfEmployeeId) return;
+    let active = true;
+    const startUtc = berlinInstant(currentMonday, "00:00");
+    const endUtc = berlinInstant(addCalendarDays(currentMonday, 7), "00:00");
 
-  // Navigate Weeks
-  const prevWeek = () => setCurrentMonday(addCalendarDays(currentMonday, -7));
-  const nextWeek = () => setCurrentMonday(addCalendarDays(currentMonday, 7));
-  const gotoToday = () => {
-    const today = berlinDate();
-    const weekday = new Date(today + "T12:00:00Z").getUTCDay();
-    setCurrentMonday(addCalendarDays(today, -((weekday + 6) % 7)));
+    Promise.all([
+      api<Shift[]>(
+        `/scheduling/shifts?${selectedBranchId ? `branchId=${encodeURIComponent(selectedBranchId)}&` : ""}start=${encodeURIComponent(startUtc)}&end=${encodeURIComponent(endUtc)}`,
+      ),
+      canManageBranch ? api<ShiftTemplate[]>(`/scheduling/templates?branchId=${encodeURIComponent(selectedBranchId)}`) : Promise.resolve([]),
+      canManageBranch ? api<EmployeeDto[]>(`/workforce/employees?branchId=${encodeURIComponent(selectedBranchId)}&status=ACTIVE`) : Promise.resolve([]),
+    ])
+      .then(([sData, tData, eData]) => {
+        if (!active) return;
+        setShifts(sData);
+        setTemplates(tData);
+        setEmployees(eData);
+      })
+      .catch((e) => {
+        if (active) notify((e as Error).message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [selectedBranchId, currentMonday, selfEmployeeId, canManageBranch, refreshTick, notify]);
+
+  const reloadAll = () => {
+    setLoading(true);
+    setRefreshTick((n) => n + 1);
   };
 
-  // Run German Labor Law Audit
-  const openPublishModal = async () => {
-    setChecking(true);
+  const handleOpenPublish = async () => {
+    if (!selectedBranchId) return;
     setShowPublishModal(true);
+    setCheckingLaw(true);
+    setPublishError("");
+    setLawCheckSummary(null);
     try {
       const summary = await api<LaborLawCheckSummary>("/scheduling/check", "POST", {
         branchId: selectedBranchId,
-        start: periodStart,
-        end: periodEnd,
+        start: berlinInstant(currentMonday, "00:00"),
+        end: berlinInstant(addCalendarDays(currentMonday, 7), "00:00"),
       });
-      setCheckSummary(summary);
+      setLawCheckSummary(summary);
     } catch (e) {
-      notify((e as Error).message);
+      setPublishError((e as Error).message);
     } finally {
-      setChecking(false);
+      setCheckingLaw(false);
     }
   };
 
   const executePublish = async () => {
     setPublishBusy(true);
+    setPublishError("");
     try {
-      const res = await api<PublishResult>("/scheduling/publish", "POST", {
+      const res = await api<{ messageVi: string; messageDe: string }>("/scheduling/publish", "POST", {
         branchId: selectedBranchId,
-        start: periodStart,
-        end: periodEnd,
-        changeReason: changeReason || "Phát hành lịch tuần chính thức",
+        start: berlinInstant(currentMonday, "00:00"),
+        end: berlinInstant(addCalendarDays(currentMonday, 7), "00:00"),
+        changeReason: publishReason,
       });
-      notify(lang === "vi" ? res.messageVi : res.messageDe);
       setShowPublishModal(false);
-      setChangeReason("");
-      loadData();
+      setPublishReason("");
+      notify(vi ? res.messageVi : res.messageDe);
+      reloadAll();
     } catch (e) {
-      notify((e as Error).message);
+      setPublishError((e as Error).message);
     } finally {
       setPublishBusy(false);
     }
   };
 
   const executeDeleteShift = async () => {
-    if (!shiftToDelete || deleting) return;
-    setDeleteError("");
+    if (!shiftToDelete) return;
     setDeleting(true);
+    setDeleteError("");
     try {
       await api(`/scheduling/shifts/${shiftToDelete.shiftId}`, "DELETE");
-      setShifts((current) => current.filter((shift) => shift.shiftId !== shiftToDelete.shiftId));
-      setScheduleNotice(lang === "vi" ? `Đã xóa ca nháp của ${shiftToDelete.employeeName}.` : `Entwurf für ${shiftToDelete.employeeName} gelöscht.`);
       setShiftToDelete(null);
-      loadData();
+      notify(vi ? "Đã xóa ca nháp." : "Entwurfsschicht gelöscht.");
+      reloadAll();
     } catch (e) {
       setDeleteError((e as Error).message);
     } finally {
@@ -173,329 +220,528 @@ export function SchedulingView({ branches, canManage, selfEmployeeId, selfPostin
     }
   };
 
+  const days = Array.from({ length: 7 }, (_, i) => addCalendarDays(currentMonday, i));
+  const weekToday = berlinDate();
   const draftCount = shifts.filter((s) => s.status === "DRAFT").length;
-  const publishedCount = shifts.filter((s) => s.status === "PUBLISHED").length;
 
   return (
-    <div className="scheduling-page">
-      {scheduleNotice && <p className="schedule-notice" role="status">{scheduleNotice}</p>}
-      {loadError && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{loadError}</p>}
-      {/* Action Toolbar */}
-      <div className="flex items-center justify-end gap-3 mb-4">
-        {(canManageBranch || selfEmployeeId != null) && (        <button
-          onClick={() => setShowSwapModal(true)}
-          className="flex items-center gap-2 px-3.5 py-2 text-sm font-medium rounded-lg border border-slate-200 dark:border-emerald-800/40 bg-white dark:bg-emerald-950/40 text-slate-700 dark:text-emerald-200 hover:bg-slate-50 dark:hover:bg-emerald-900/50 shadow-sm transition"
-        >
-          <ArrowLeftRight size={16} className="text-emerald-500" />
-          <span>{t("sched.swaps")}</span>
-        </button>)}
-        {canManageBranch && employees.length > 0 && (        <button
-          onClick={() => setShowAddModal(true)}
-          className="flex items-center gap-2 px-3.5 py-2 text-sm font-semibold rounded-lg border border-emerald-600 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 transition"
-        >
-          <Plus size={16} />
-          <span>{t("sched.add_shift")}</span>
-        </button>)}
-        {canManageBranch && (        <button
-          onClick={openPublishModal}
-          className="flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition"
-        >
-          <Send size={16} />
-          <span>{t("sched.publish")}</span>
-          {draftCount > 0 && (
-            <span className="px-1.5 py-0.2 bg-emerald-800 text-white text-xs rounded-full">
-              {draftCount} {lang === "vi" ? "nháp" : "Entwürfe"}
-            </span>
-          )}
-        </button>)}
-      </div>
-
-      {/* Week Navigation & Branch Selector Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-4 p-4 rounded-xl border border-slate-200 dark:border-emerald-900/40 bg-white dark:bg-emerald-950/20 shadow-sm my-6">
-        <div className="flex items-center gap-3">
-          {canManageBranch && (          <div className="flex items-center gap-2 text-sm font-semibold text-slate-700 dark:text-slate-300">
-            <Building size={16} className="text-emerald-500" />
-            <select
-              aria-label={lang === "vi" ? "Chi nhánh xếp lịch" : "Niederlassung im Dienstplan"}
-              value={selectedBranchId}
-              onChange={(e) => setSelectedBranchId(e.target.value)}
-              className="px-3 py-1.5 text-sm font-semibold rounded-lg border border-slate-200 dark:border-emerald-800/40 bg-slate-50 dark:bg-emerald-950/40 text-slate-800 dark:text-slate-200"
+    <div className="ui-page scheduling-page">
+      <PageHeroBar
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={() => setShowSwapModal(true)}
+              className="ui-btn ui-btn-secondary ui-btn-sm"
             >
-              {branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name} ({b.city})
-                </option>
-              ))}
-            </select>
-          </div>)}
-        </div>
+              <RefreshCw size={14} />
+              {t("sched.swaps", "Tausch & Anträge")}
+            </button>
+            {canManageBranch && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowTemplatesModal(true)}
+                  className="ui-btn ui-btn-secondary ui-btn-sm"
+                >
+                  <LayoutTemplate size={14} />
+                  {t("sched.templates", "Schichtvorlagen")} ({templates.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowRecurringModal(true)}
+                  className="ui-btn ui-btn-secondary ui-btn-sm"
+                >
+                  <Repeat size={14} />
+                  {vi ? "Tạo ca lặp" : "Serienschichten"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowRevisionsModal(true)}
+                  className="ui-btn ui-btn-secondary ui-btn-sm"
+                >
+                  <History size={14} />
+                  {vi ? "Lịch sử phiên bản" : "Änderungsverlauf"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowAddModal(true)}
+                  className="ui-btn ui-btn-secondary ui-btn-sm"
+                >
+                  <Plus size={14} />
+                  {t("sched.add_shift", "Schicht anlegen")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleOpenPublish()}
+                  className="ui-btn ui-btn-primary ui-btn-sm"
+                >
+                  <Send size={14} />
+                  {t("sched.publish", "Veröffentlichen")}
+                  {draftCount > 0 ? ` (${draftCount})` : ""}
+                </button>
+              </>
+            )}
+          </>
+        }
+      />
 
-        {/* Date Selector */}
-        <div className="flex items-center gap-2">
-          <button
-            onClick={prevWeek}
-            className="p-1.5 rounded-lg border border-slate-200 dark:border-emerald-800/40 hover:bg-slate-100 dark:hover:bg-emerald-900/40 text-slate-600 dark:text-slate-300"
-            title={t("sched.prev_week")}
-          >
-            <ChevronLeft size={18} />
-          </button>
-          <button
-            onClick={gotoToday}
-            className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-emerald-800/40 hover:bg-slate-100 dark:hover:bg-emerald-900/40 text-slate-700 dark:text-slate-300"
-          >
-            {t("sched.today")}
-          </button>
-          <button
-            onClick={nextWeek}
-            className="p-1.5 rounded-lg border border-slate-200 dark:border-emerald-800/40 hover:bg-slate-100 dark:hover:bg-emerald-900/40 text-slate-600 dark:text-slate-300"
-            title={t("sched.next_week")}
-          >
-            <ChevronRight size={18} />
-          </button>
-          <div className="text-sm font-semibold text-slate-800 dark:text-slate-200 ml-2">
-            {weekDays[0].toLocaleDateString(lang === "vi" ? "vi-VN" : "de-DE", { day: "2-digit", month: "2-digit" })} —{" "}
-            {weekDays[6].toLocaleDateString(lang === "vi" ? "vi-VN" : "de-DE", { day: "2-digit", month: "2-digit", year: "numeric" })}
-          </div>
-        </div>
-
-        {/* Status Pills */}
-        <div className="flex items-center gap-3 text-xs">
-          <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 font-medium">
-            <CheckCircle2 size={13} />
-            {publishedCount} {lang === "vi" ? "Đã công bố" : "Veröffentlicht"}
-          </span>
-          <span className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 font-medium">
-            <Clock size={13} />
-            {draftCount} {lang === "vi" ? "Bản nháp" : "Entwürfe"}
-          </span>
-        </div>
-      </div>
-
-      {/* Interactive Weekly Shift Grid */}
-      <div className="rounded-xl border border-slate-200 dark:border-emerald-900/40 bg-white dark:bg-emerald-950/20 overflow-x-auto shadow-sm">
-        {!canManage ? (loading ? <p className="agenda-message" role="status">{lang === "vi" ? "Đang tải lịch…" : "Dienstplan wird geladen…"}</p> : shifts.length ? <ShiftAgenda data={{ branches, selfPostings }} shifts={shifts} /> : <p className="agenda-message">{lang === "vi" ? "Chưa có ca được công bố trong tuần này." : "Für diese Woche sind keine Dienste veröffentlicht."}</p>) : <>
-        <div className="week-grid divide-x divide-slate-200 dark:divide-emerald-900/40 border-b border-slate-200 dark:border-emerald-900/40">
-          {weekDays.map((d, index) => {
-            const isSunday = d.getDay() === 0;
-            const isToday = addCalendarDays(currentMonday, index) === berlinDate();
-            const dayNamesVi = ["Chủ nhật", "Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7"];
-            const dayNamesDe = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
-            return (
-              <div
-                key={index}
-                className={`p-3 text-center ${
-                  isToday
-                    ? "bg-emerald-50/70 dark:bg-emerald-950/60"
-                    : isSunday
-                    ? "bg-amber-50/40 dark:bg-amber-950/20"
-                    : "bg-slate-50/40 dark:bg-emerald-950/30"
-                }`}
+      <FilterToolbar
+        left={
+          <>
+            {branches.length > 0 && (
+              <select
+                value={selectedBranchId}
+                onChange={(e) => {
+                  setLoading(true);
+                  setBranch(e.target.value);
+                }}
+                aria-label={vi ? "Chi nhánh" : "Niederlassung"}
+                className="ui-select"
               >
-                <div
-                  className={`text-[15px] font-semibold ${
-                    isSunday ? "text-amber-600 dark:text-amber-400" : "text-slate-500 dark:text-slate-400"
-                  }`}
-                >
-                  {lang === "vi" ? dayNamesVi[d.getDay()] : dayNamesDe[d.getDay()]}
-                </div>
-                <div
-                  className={`text-base font-bold mt-0.5 ${
-                    isToday ? "text-emerald-600 dark:text-emerald-400" : "text-slate-800 dark:text-slate-100"
-                  }`}
-                >
-                  {d.getDate()}
-                </div>
-                {isSunday && (
-                  <span className="inline-block mt-1 text-[14px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 font-semibold">
-                    ArbZG §11
-                  </span>
-                )}
-              </div>
-            );
-          })}
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            <div className="inline-flex items-center rounded-lg border" style={{ borderColor: "var(--line)", background: "var(--surface)" }}>
+              <button
+                type="button"
+                aria-label={t("sched.prev_week")}
+                onClick={() => {
+                  setLoading(true);
+                  setCurrentMonday(addCalendarDays(currentMonday, -7));
+                }}
+                className="p-2 hover:opacity-75"
+              >
+                <ChevronLeft size={16} />
+              </button>
+              <span className="px-3 text-xs font-semibold font-mono">
+                {days[0]} → {days[6]}
+              </span>
+              <button
+                type="button"
+                aria-label={t("sched.next_week")}
+                onClick={() => {
+                  setLoading(true);
+                  setCurrentMonday(addCalendarDays(currentMonday, 7));
+                }}
+                className="p-2 hover:opacity-75"
+              >
+                <ChevronRight size={16} />
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setLoading(true);
+                setCurrentMonday(getBerlinMonday());
+              }}
+              className="ui-btn ui-btn-secondary ui-btn-sm"
+            >
+              <Calendar size={14} />
+              {t("sched.today", "Heute")}
+            </button>
+          </>
+        }
+        right={
+          <div className="flex items-center gap-2 text-xs">
+            <StatusBadge tone="success">{vi ? "Đã công bố" : "Veröffentlicht"}</StatusBadge>
+            <StatusBadge tone="warn">{vi ? "Bản nháp" : "Entwurf"}</StatusBadge>
+            <StatusBadge tone="info">{vi ? "Ca trống (OPEN)" : "Offene Schicht"}</StatusBadge>
+          </div>
+        }
+      />
+
+      {!canManageBranch ? (
+        <div className="ui-card space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="font-bold text-sm">{vi ? "Lịch trực trong tuần của tôi" : "Mein Wochendienstplan"}</h3>
+            {loading && <span className="text-xs" style={{ color: "var(--muted)" }}>{vi ? "Đang tải…" : "Laden…"}</span>}
+          </div>
+          {shifts.length === 0 ? (
+            <EmptyPanel
+              icon={Calendar}
+              title={vi ? "Tuần này chưa có ca được công bố" : "Keine veröffentlichten Schichten"}
+            />
+          ) : (
+            <ShiftAgenda
+              shifts={shifts}
+              data={{ branches, selfPostings }}
+            />
+          )}
         </div>
+      ) : (
+        <div className="ui-table-card">
+          <div className="ui-table-scroll">
+            <div className="sched-grid">
+              {days.map((dayIso) => {
+                const dateObj = new Date(dayIso + "T12:00:00Z");
+                const isSunday = dateObj.getUTCDay() === 0;
+                const isToday = dayIso === weekToday;
+                const dayName = new Intl.DateTimeFormat(vi ? "vi-VN" : "de-DE", {
+                  weekday: "short",
+                  timeZone: "UTC",
+                }).format(dateObj);
+                const dayShifts = shifts.filter((s) => berlinDate(s.plannedStartUtc) === dayIso);
 
-        {/* Shift Grid Cells */}
-        {loading ? (
-          <div className="py-20 text-center text-slate-400 text-sm">
-            Đang tải dữ liệu ca trực...
-          </div>
-        ) : (
-          <div className="week-grid divide-x divide-slate-200 dark:divide-emerald-900/40 min-h-[460px]">
-            {weekDays.map((_, dayIdx) => {
-              const dayString = addCalendarDays(currentMonday, dayIdx);
-              const dayShifts = shifts.filter((s) => berlinDate(s.plannedStartUtc) === dayString);
-
-              return (
-                <div key={dayIdx} className="p-2.5 space-y-2.5 text-center">
-                  {dayShifts.map((shift) => {
-                    const sTime = berlinTime(shift.plannedStartUtc);
-                    const eTime = berlinTime(shift.plannedEndUtc);
-                    const isDraft = shift.status === "DRAFT";
-
-                    return (
-                      <div
-                        key={shift.shiftId}
-                        className={`group relative p-2.5 rounded-lg border text-[16px] ${
-                          isDraft
-                            ? "border-amber-300/80 bg-amber-50/50 dark:bg-amber-950/30 dark:border-amber-700/50"
-                            : "border-emerald-300/80 bg-emerald-50/50 dark:bg-emerald-950/30 dark:border-emerald-700/50"
-                        }`}
-                      >
-                        <div className="flex flex-wrap items-center justify-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
-                          <span className="flex items-center gap-1 font-mono text-emerald-700 dark:text-emerald-300">
-                            <Clock size={12} />
-                            {sTime} - {eTime}
-                          </span>
-                          <span
-                            className={`text-[14px] px-1.5 rounded font-semibold ${
-                              isDraft
-                                ? "bg-amber-200 text-amber-900 dark:bg-amber-900/60 dark:text-amber-200"
-                                : "bg-emerald-200 text-emerald-900 dark:bg-emerald-900/60 dark:text-emerald-200"
-                            }`}
-                          >
-                            {isDraft ? (lang === "vi" ? "Nháp" : "Entwurf") : (lang === "vi" ? "Đã duyệt" : "Bestätigt")}
-                          </span>
-                        </div>
-
-                        <div className="font-semibold text-slate-900 dark:text-white mt-1.5 break-words">
-                          {shift.employeeName}
-                        </div>
-
-                        <div className="text-[14px] text-slate-600 dark:text-slate-300 flex flex-wrap justify-center gap-x-2 mt-1">
-                          <span>{formatPosition(shift.positionName || shift.templateName, lang)}</span>
-                          <span>{shift.plannedBreakMinutes}m {lang === "vi" ? "nghỉ" : "Pause"}</span>
-                        </div>
-                        {canManageBranch && isDraft && <button className="record-action shift-delete"
-                          aria-label={lang === "vi" ? `Xóa ca nháp của ${shift.employeeName} lúc ${sTime}` : `Entwurf von ${shift.employeeName} um ${sTime} löschen`}
-                          onClick={() => { setDeleteError(""); setShiftToDelete(shift); }}>
-                          <Trash2 size={13} /> {lang === "vi" ? "Xóa ca nháp" : "Entwurf löschen"}
-                        </button>}
+                return (
+                  <div
+                    key={dayIso}
+                    className={`sched-day-col ${isToday ? "is-today" : isSunday ? "is-sunday" : ""}`}
+                  >
+                    <div className={`sched-day-head ${isToday ? "is-today" : isSunday ? "is-sunday" : ""}`}>
+                      <div className="text-xs font-bold uppercase tracking-wider" style={{ color: isSunday ? "var(--ops-warn)" : "var(--muted)" }}>
+                        {dayName}
                       </div>
-                    );
-                  })}
-
-                  {dayShifts.length === 0 && (
-                    <div className="py-4 text-slate-600 dark:text-slate-300 text-[14px]">
-                      {lang === "vi" ? "Trống" : "Frei"}
+                      <div className="text-sm font-bold font-mono mt-0.5">{dayIso.slice(5)}</div>
                     </div>
-                  )}
-                </div>
-              );
-            })}
+                    <div className="sched-day-slots">
+                      {dayShifts.map((s) => {
+                        const overnight = berlinDate(s.plannedStartUtc) !== berlinDate(s.plannedEndUtc);
+                        const isOpen = s.status === "OPEN";
+                        return (
+                          <div key={s.shiftId} className="sched-slot">
+                            <div className={`sched-shift-card ${s.status === "DRAFT" || isOpen ? "is-draft" : "is-published"}`}>
+                              <div className="sched-shift-card-head">
+                                <div className="flex w-full items-center justify-center gap-1">
+                                  <b className="ui-cell-prose text-xs leading-tight flex-1">
+                                    {s.employeeName || (vi ? "CA TRỐNG (OPEN)" : "OFFENE SCHICHT")}
+                                  </b>
+                                  <button
+                                    type="button"
+                                    aria-label={vi ? `Chỉnh sửa ca #${s.shiftId}` : `Schicht #${s.shiftId} bearbeiten`}
+                                    onClick={() => setShiftToEdit(s)}
+                                    className="p-0.5 rounded hover:bg-black/10 shrink-0"
+                                    style={{ color: "var(--muted)" }}
+                                  >
+                                    <Pencil size={12} />
+                                  </button>
+                                  {(s.status === "DRAFT" || isOpen) && (
+                                    <button
+                                      type="button"
+                                      aria-label={vi ? `Xóa ca #${s.shiftId}` : `Schicht #${s.shiftId} löschen`}
+                                      onClick={() => {
+                                        setDeleteError("");
+                                        setShiftToDelete(s);
+                                      }}
+                                      className="p-0.5 rounded hover:bg-red-500/15 shrink-0"
+                                      style={{ color: "var(--ops-danger)" }}
+                                    >
+                                      <Trash2 size={13} />
+                                    </button>
+                                  )}
+                                </div>
+                                <div className="font-mono font-bold text-xs tabular-nums">
+                                  {berlinTime(s.plannedStartUtc)} – {berlinTime(s.plannedEndUtc)}
+                                  {overnight && <sup className="ml-0.5 font-extrabold" style={{ color: "var(--ops-warn)" }}>+1</sup>}
+                                </div>
+                              </div>
+                              <div className="sched-shift-card-body">
+                                <span className="ui-cell-prose text-[11px]" style={{ color: "var(--muted)" }}>
+                                  {s.templateName || formatPosition(s.positionName, lang)} · {s.plannedBreakMinutes}m
+                                </span>
+                                {s.workLocationName && (
+                                  <div className="text-[10px] inline-flex items-center justify-center gap-0.5 mt-0.5" style={{ color: "var(--muted)" }}>
+                                    <MapPin size={10} /> {s.workLocationName}
+                                  </div>
+                                )}
+                              </div>
+                              <div className="sched-shift-card-foot text-[10px]">
+                                <span
+                                  style={{
+                                    color: isOpen
+                                      ? "var(--ops-info)"
+                                      : s.status === "DRAFT"
+                                        ? "var(--ops-warn)"
+                                        : "var(--ops-accent)",
+                                  }}
+                                  className="font-bold"
+                                >
+                                  {isOpen
+                                    ? (vi ? "Ca trống" : "Offen")
+                                    : s.status === "DRAFT"
+                                      ? (vi ? "Nháp" : "Entwurf")
+                                      : (vi ? "Công bố" : "Veröffentlicht")}
+                                </span>
+                                <span style={{ color: "var(--muted)" }}>·</span>
+                                <span style={{ color: "var(--muted)" }}>{formatDurationMinutes(s.durationMinutes - (s.plannedBreakMinutes || 0))}</span>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                      {dayShifts.length === 0 && (
+                        <div className="flex-1 min-h-[120px] flex items-center justify-center text-xs" style={{ color: "var(--muted)" }}>
+                          —
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
-        )}
-        </>}
-      </div>
+        </div>
+      )}
 
-      {/* Modal: Add Shift */}
       {showAddModal && (
         <AddShiftModal
           branchId={selectedBranchId}
           weekStart={currentMonday}
           templates={templates}
           employees={employees}
+          locations={locations.filter((l) => l.branchId === selectedBranchId && l.active)}
           onClose={() => setShowAddModal(false)}
           onSuccess={() => {
             setShowAddModal(false);
-            setScheduleNotice(lang === "vi" ? "Đã thêm ca nháp." : "Schichtentwurf angelegt.");
-            loadData();
+            notify(vi ? "Đã tạo ca làm việc nháp." : "Entwurfsschicht angelegt.");
+            reloadAll();
           }}
         />
       )}
 
-      {/* Modal: German Labor Law Pre-Publishing Audit */}
-      {showPublishModal && (
-        <PublishAuditModal
-          checking={checking}
-          summary={checkSummary}
-          changeReason={changeReason}
-          setChangeReason={setChangeReason}
-          busy={publishBusy}
-          onClose={() => setShowPublishModal(false)}
-          onConfirm={executePublish}
+      {showRecurringModal && (
+        <RecurringShiftsModal
+          branchId={selectedBranchId}
+          weekStart={currentMonday}
+          templates={templates}
+          employees={employees}
+          locations={locations.filter((l) => l.branchId === selectedBranchId && l.active)}
+          onClose={() => setShowRecurringModal(false)}
+          onSuccess={(count) => {
+            setShowRecurringModal(false);
+            notify(vi ? `Đã tạo ${count} ca lặp theo mẫu.` : `${count} Serienschichten erstellt.`);
+            reloadAll();
+          }}
         />
       )}
 
-      {/* Modal: Shift Swap Center */}
+      {showRevisionsModal && (
+        <ShiftRevisionsModal
+          branchId={selectedBranchId}
+          onClose={() => setShowRevisionsModal(false)}
+        />
+      )}
+
+      {shiftToEdit && (
+        <EditShiftModal
+          shift={shiftToEdit}
+          locations={locations.filter((l) => l.branchId === selectedBranchId && l.active)}
+          onClose={() => setShiftToEdit(null)}
+          onSuccess={(msg) => {
+            setShiftToEdit(null);
+            notify(msg);
+            reloadAll();
+          }}
+        />
+      )}
+
+      {showTemplatesModal && (
+        <ShiftTemplatesModal
+          branchId={selectedBranchId}
+          templates={templates}
+          onClose={() => setShowTemplatesModal(false)}
+          onCreated={() => {
+            reloadAll();
+          }}
+        />
+      )}
+
+      {showPublishModal && (
+        <PublishAuditModal
+          checking={checkingLaw}
+          summary={lawCheckSummary}
+          changeReason={publishReason}
+          setChangeReason={setPublishReason}
+          error={publishError}
+          busy={publishBusy}
+          onClose={() => setShowPublishModal(false)}
+          onConfirm={() => void executePublish()}
+        />
+      )}
+
       {showSwapModal && (
         <ShiftSwapCenterModal
           branchId={selectedBranchId}
           shifts={shifts.filter((shift) => shift.employeeId === selfEmployeeId && shift.status === "PUBLISHED")}
-          employees={employees}
+          selfEmployeeId={selfEmployeeId}
           canReview={canManageBranch}
           onClose={() => setShowSwapModal(false)}
           onSuccess={() => {
-            setShowSwapModal(false);
-            loadData();
+            reloadAll();
           }}
         />
       )}
 
-      {/* Modal: Confirm Delete Shift (replaces native window.confirm) */}
       {shiftToDelete && (
         <Modal
-          open={true}
-          title={lang === "vi" ? "Xác nhận xóa ca làm việc" : "Schicht löschen"}
-          description={
-            lang === "vi"
-              ? "Bạn có chắc chắn muốn xóa ca làm việc này không? Ca trực sẽ bị loại bỏ khỏi lịch tuần."
-              : "Möchten Sie diese Schicht wirklich löschen? Diese Aktion entfernt den Einsatz aus dem Dienstplan."
-          }
+          open
+          title={vi ? "Xác nhận xóa ca nháp" : "Entwurfsschicht löschen"}
+          description={vi ? "Ca trực sẽ bị gỡ bỏ khỏi lịch tuần." : "Diese Aktion entfernt die Schicht aus dem Dienstplan."}
           onClose={() => setShiftToDelete(null)}
           busy={deleting}
         >
-          <div className="space-y-5 pt-1">
-            <div className="p-4 rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50/60 dark:bg-red-950/20 text-slate-800 dark:text-slate-200 flex items-start gap-3.5">
-              <div className="p-2.5 rounded-xl bg-red-100 text-red-700 dark:bg-red-900/50 dark:text-red-300 shrink-0 mt-0.5">
-                <Trash2 size={20} />
-              </div>
-              <div className="space-y-1.5 flex-1 text-sm">
-                <div className="font-bold text-base text-red-950 dark:text-red-200">
-                  {shiftToDelete.employeeName}
-                </div>
-                <div className="text-slate-600 dark:text-slate-300 flex flex-wrap items-center gap-2 text-xs">
-                  <span className="font-semibold px-2 py-0.5 rounded bg-white/80 dark:bg-black/30 border border-red-200/60 dark:border-red-900/40 text-red-900 dark:text-red-300">
-                    {formatPosition(shiftToDelete.positionName, lang)}
-                  </span>
-                  <span>•</span>
-                  <span className="font-mono font-semibold">
-                    {berlinDate(shiftToDelete.plannedStartUtc)} ({berlinTime(shiftToDelete.plannedStartUtc)} - {berlinTime(shiftToDelete.plannedEndUtc)})
-                  </span>
-                  <span>•</span>
-                  <span>{shiftToDelete.plannedBreakMinutes}m {lang === "vi" ? "nghỉ" : "Pause"}</span>
-                </div>
+          <div className="modal-body space-y-4">
+            <ModalAlert tone="danger" message={deleteError} />
+            <div className="ui-card space-y-1">
+              <div className="font-bold">{shiftToDelete.employeeName}</div>
+              <div className="text-xs font-mono" style={{ color: "var(--muted)" }}>
+                {berlinDate(shiftToDelete.plannedStartUtc)} · {berlinTime(shiftToDelete.plannedStartUtc)} – {berlinTime(shiftToDelete.plannedEndUtc)} ({shiftToDelete.plannedBreakMinutes}m)
               </div>
             </div>
-
-            {deleteError && <p className="form-error" role="alert">{deleteError}</p>}
-            <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200 dark:border-emerald-900/40">
-              <button
-                type="button"
-                onClick={() => setShiftToDelete(null)}
-                disabled={deleting}
-                className="px-5 py-2.5 rounded-xl border border-slate-300 dark:border-emerald-800 bg-white dark:bg-emerald-950/60 text-slate-700 dark:text-emerald-200 font-semibold text-sm hover:bg-slate-100 dark:hover:bg-emerald-900/40 shadow-xs transition cursor-pointer"
-              >
-                {lang === "vi" ? "Hủy bỏ" : "Abbrechen"}
-              </button>
-              <button
-                type="button"
-                disabled={deleting}
-                onClick={executeDeleteShift}
-                className="px-6 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 active:bg-red-700 text-white font-semibold text-sm shadow-md shadow-red-700/20 hover:shadow-lg transition cursor-pointer flex items-center gap-2 disabled:opacity-50"
-              >
-                <Trash2 size={16} />
-                <span>
-                  {deleting
-                    ? (lang === "vi" ? "Đang xóa..." : "Wird gelöscht...")
-                    : (lang === "vi" ? "Xác nhận xóa ca" : "Schicht löschen")}
-                </span>
-              </button>
-            </div>
+          </div>
+          <div className="modal-footer">
+            <button type="button" onClick={() => setShiftToDelete(null)} disabled={deleting} className="ui-btn ui-btn-secondary">
+              {t("ui.cancel")}
+            </button>
+            <button type="button" onClick={() => void executeDeleteShift()} disabled={deleting} className="ui-btn ui-btn-danger">
+              <Trash2 size={14} />
+              {deleting ? t("ui.saving") : (vi ? "Xóa ca" : "Löschen")}
+            </button>
           </div>
         </Modal>
       )}
     </div>
+  );
+}
+
+function ShiftTemplatesModal({
+  branchId,
+  templates,
+  onClose,
+  onCreated,
+}: {
+  branchId: string;
+  templates: ShiftTemplate[];
+  onClose: () => void;
+  onCreated: () => void;
+}) {
+  const { t, lang } = useI18n();
+  const vi = lang === "vi";
+  const notify = useNotice();
+  const [templateCode, setTemplateCode] = useState("");
+  const [templateName, setTemplateName] = useState("");
+  const [startTime, setStartTime] = useState("10:00");
+  const [endTime, setEndTime] = useState("18:00");
+  const [endsNextDay, setEndsNextDay] = useState(false);
+  const [breakMins, setBreakMins] = useState(30);
+  const [requiredHeadcount, setRequiredHeadcount] = useState(1);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await createShiftTemplate({
+        branchId,
+        templateCode: templateCode.trim().toUpperCase(),
+        templateName: templateName.trim(),
+        localStartTime: startTime.length === 5 ? `${startTime}:00` : startTime,
+        localEndTime: endTime.length === 5 ? `${endTime}:00` : endTime,
+        endsNextDay,
+        defaultBreakMinutes: Number(breakMins),
+        requiredHeadcount: Number(requiredHeadcount) || 1,
+      });
+      setTemplateCode("");
+      setTemplateName("");
+      notify(vi ? "Đã tạo mẫu ca mới." : "Schichtvorlage angelegt.");
+      onCreated();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      open
+      wide
+      busy={busy}
+      title={t("sched.templates", "Schichtvorlagen")}
+      description={vi ? "Quản lý mẫu ca chuẩn để xếp lịch nhanh cho chi nhánh." : "Standard-Schichtvorlagen für schnelle Wochenplanung verwalten."}
+      onClose={onClose}
+    >
+      <div className="modal-body space-y-5">
+        <ModalAlert tone="danger" message={error} onDismiss={() => setError("")} />
+        <form onSubmit={submit} className="ui-card space-y-3" style={{ background: "var(--surface-soft)" }}>
+          <h4 className="text-sm font-bold">{vi ? "Tạo mẫu ca mới" : "Neue Vorlage anlegen"}</h4>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="tmpl-code" className="ui-field-label">{vi ? "Mã mẫu ca *" : "Kürzel *"}</label>
+              <input id="tmpl-code" required value={templateCode} onChange={(e) => setTemplateCode(e.target.value)} placeholder="FRUEH-01" className="ui-input w-full" />
+            </div>
+            <div>
+              <label htmlFor="tmpl-name" className="ui-field-label">{vi ? "Tên mẫu ca *" : "Bezeichnung *"}</label>
+              <input id="tmpl-name" required value={templateName} onChange={(e) => setTemplateName(e.target.value)} placeholder={vi ? "Ca sáng / Ca tối" : "Frühdienst"} className="ui-input w-full" />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label htmlFor="tmpl-start" className="ui-field-label">{vi ? "Giờ bắt đầu *" : "Beginn *"}</label>
+              <input id="tmpl-start" type="time" required value={startTime} onChange={(e) => setStartTime(e.target.value)} className="ui-input w-full" />
+            </div>
+            <div>
+              <label htmlFor="tmpl-end" className="ui-field-label">{vi ? "Giờ kết thúc *" : "Ende *"}</label>
+              <input id="tmpl-end" type="time" required value={endTime} onChange={(e) => {
+                setEndTime(e.target.value);
+                if (e.target.value < startTime) setEndsNextDay(true);
+              }} className="ui-input w-full" />
+            </div>
+            <div>
+              <label htmlFor="tmpl-break" className="ui-field-label">{vi ? "Nghỉ mặc định (phút)" : "Pause (Min.)"}</label>
+              <input id="tmpl-break" type="number" min="0" step="5" value={breakMins} onChange={(e) => setBreakMins(Number(e.target.value))} className="ui-input w-full" />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+            <div>
+              <label htmlFor="tmpl-headcount" className="ui-field-label">{vi ? "Định biên tối thiểu (người/ca)" : "Mindestbesetzung (Pers.)"}</label>
+              <input id="tmpl-headcount" type="number" min="1" max="50" value={requiredHeadcount} onChange={(e) => setRequiredHeadcount(Number(e.target.value))} className="ui-input w-full" />
+            </div>
+            <label className="flex items-center gap-2 text-xs font-medium cursor-pointer sm:pt-5">
+              <input type="checkbox" checked={endsNextDay} onChange={(e) => setEndsNextDay(e.target.checked)} className="w-4 h-4 accent-emerald-700" />
+              <span>{vi ? "Ca qua đêm (kết thúc vào ngày hôm sau)" : "Über Nacht (endet am Folgetag)"}</span>
+            </label>
+          </div>
+          <div className="flex justify-end">
+            <button type="submit" disabled={busy} className="ui-btn ui-btn-primary ui-btn-sm">
+              <Plus size={14} />
+              {vi ? "Lưu mẫu ca" : "Vorlage speichern"}
+            </button>
+          </div>
+        </form>
+
+        <div className="space-y-2">
+          {templates.length === 0 ? (
+            <EmptyPanel icon={Clock} title={vi ? "Chưa có mẫu ca nào" : "Noch keine Schichtvorlagen"} />
+          ) : (
+            templates.map((tmpl) => (
+              <div key={tmpl.templateId} className="ui-card flex items-center justify-between gap-3">
+                <div>
+                  <div className="font-bold text-sm">
+                    {tmpl.templateName} <span className="font-mono text-xs ml-1" style={{ color: "var(--muted)" }}>({tmpl.templateCode})</span>
+                  </div>
+                  <div className="text-xs mt-0.5 font-mono" style={{ color: "var(--muted)" }}>
+                    {tmpl.localStartTime.slice(0, 5)} – {tmpl.localEndTime.slice(0, 5)}
+                    {tmpl.endsNextDay ? " (+1)" : ""} · {tmpl.defaultBreakMinutes}m {vi ? "nghỉ" : "Pause"} · Min. {tmpl.requiredHeadcount ?? 1} {vi ? "người" : "Pers."}
+                  </div>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+      <div className="modal-footer">
+        <button type="button" onClick={onClose} className="ui-btn ui-btn-secondary">
+          {t("ui.close")}
+        </button>
+      </div>
+    </Modal>
   );
 }
 
@@ -504,6 +750,7 @@ function AddShiftModal({
   weekStart,
   templates,
   employees,
+  locations,
   onClose,
   onSuccess,
 }: {
@@ -511,11 +758,14 @@ function AddShiftModal({
   weekStart: string;
   templates: ShiftTemplate[];
   employees: EmployeeDto[];
+  locations: WorkLocation[];
   onClose: () => void;
   onSuccess: () => void;
 }) {
-  const { lang } = useI18n();
+  const { t, lang } = useI18n();
+  const vi = lang === "vi";
   const [employeeId, setEmployeeId] = useState<number>(employees[0]?.employeeId ?? 0);
+  const [workLocationId, setWorkLocationId] = useState<string>(locations[0]?.id ?? "");
   const [templateId, setTemplateId] = useState<number | null>(templates[0]?.templateId || null);
   const [shiftDate, setShiftDate] = useState(() => {
     const today = berlinDate();
@@ -527,12 +777,12 @@ function AddShiftModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  const changed = useDraftChanged([employeeId, templateId, shiftDate, startTime, endTime, breakMinutes]);
+  const changed = useDraftChanged([employeeId, workLocationId, templateId, shiftDate, startTime, endTime, breakMinutes]);
   const { requestClose, confirmation } = useDraftClose(onClose, busy, () => changed);
 
   const handleTemplateSelect = (tId: number) => {
     setTemplateId(tId);
-    const tmpl = templates.find((t) => t.templateId === tId);
+    const tmpl = templates.find((x) => x.templateId === tId);
     if (tmpl) {
       setStartTime(tmpl.localStartTime.slice(0, 5));
       setEndTime(tmpl.localEndTime.slice(0, 5));
@@ -540,25 +790,25 @@ function AddShiftModal({
     }
   };
 
-  const submit = async (e: React.FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
     setError("");
-
     setBusy(true);
     try {
       const startIso = berlinInstant(shiftDate, startTime);
       const endIso = berlinInstant(endTime < startTime ? addCalendarDays(shiftDate, 1) : shiftDate, endTime);
       await api("/scheduling/shifts", "POST", {
         branchId,
-        employeeId,
+        employeeId: employeeId > 0 ? employeeId : null,
+        workLocationId: workLocationId || null,
         templateId: templateId || null,
         start: startIso,
         end: endIso,
         breakMinutes,
       });
       onSuccess();
-    } catch (e) {
-      setError((e as Error).message);
+    } catch (err) {
+      setError((err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -566,150 +816,94 @@ function AddShiftModal({
 
   return (
     <Modal
-      open={true}
-      wide={true}
+      open
+      wide
       busy={busy}
-      title={lang === "vi" ? "Thêm ca làm việc mới" : "Neue Schicht anlegen"}
-      description={
-        lang === "vi"
-          ? "Phân công nhân sự theo mẫu ca hoặc tùy chỉnh thời gian trực ca tuân thủ luật lao động Đức ArbZG."
-          : "Einsatz nach Schichtvorlage oder mit individuellen Arbeitszeiten planen."
-      }
+      title={vi ? "Thêm ca làm việc mới" : "Neue Schicht anlegen"}
+      description={vi ? "Phân công nhân sự theo mẫu ca hoặc giờ tùy chỉnh tuân thủ ArbZG." : "Einsatz nach Schichtvorlage oder individuellen Zeiten planen."}
       onClose={requestClose}
     >
-      <form onSubmit={submit} className="space-y-5 pt-1">
-        {error && (
-          <div role="alert" className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-300 text-sm font-medium flex items-center gap-2">
-            <AlertTriangle size={17} className="shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
+      <form onSubmit={submit}>
+        <div className="modal-body space-y-4">
+          <ModalAlert tone="danger" message={error} onDismiss={() => setError("")} />
 
-        {/* Template Selector */}
-        {templates.length > 0 && (
-          <div className="p-3.5 rounded-xl border border-slate-200 dark:border-emerald-900/40 bg-slate-50/50 dark:bg-emerald-950/20">
-            <label className="text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-2 block">
-              {lang === "vi" ? "Chọn nhanh từ mẫu ca có sẵn" : "Aus Schichtvorlage wählen"}
-            </label>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {templates.map((t) => (
-                <button
-                  type="button"
-                  key={t.templateId}
-                  onClick={() => handleTemplateSelect(t.templateId)}
-                  className={`p-3 rounded-xl border text-left text-xs transition cursor-pointer ${
-                    templateId === t.templateId
-                      ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 font-semibold text-emerald-900 dark:text-emerald-100 ring-2 ring-emerald-500/30"
-                      : "border-slate-200 dark:border-emerald-800/40 bg-white dark:bg-emerald-950/30 hover:bg-slate-50 text-slate-700 dark:text-slate-300"
-                  }`}
-                >
-                  <div className="font-bold text-sm text-slate-900 dark:text-white">{t.templateName}</div>
-                  <div className="text-[12px] text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-1.5">
-                    <Clock size={12} className="text-emerald-500" />
-                    <span>{t.localStartTime.slice(0, 5)} - {t.localEndTime.slice(0, 5)}</span>
-                    <span>•</span>
-                    <span>{t.defaultBreakMinutes}m {lang === "vi" ? "nghỉ" : "Pause"}</span>
-                  </div>
-                </button>
+          {templates.length > 0 && (
+            <div className="space-y-2">
+              <span className="ui-field-label">{vi ? "Chọn nhanh từ mẫu ca" : "Schichtvorlage"}</span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {templates.map((tmpl) => (
+                  <button
+                    type="button"
+                    key={tmpl.templateId}
+                    onClick={() => handleTemplateSelect(tmpl.templateId)}
+                    className={`ui-card text-left transition ${templateId === tmpl.templateId ? "ui-stat-active" : ""}`}
+                    style={{ padding: "0.7rem 0.9rem" }}
+                  >
+                    <div className="font-bold text-sm">{tmpl.templateName}</div>
+                    <div className="text-xs font-mono mt-0.5" style={{ color: "var(--muted)" }}>
+                      {tmpl.localStartTime.slice(0, 5)} – {tmpl.localEndTime.slice(0, 5)} · {tmpl.defaultBreakMinutes}m
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div>
+            <label htmlFor="shift-employeeId" className="ui-field-label">{vi ? "Nhân viên / Ca trống (OPEN)" : "Mitarbeitende Person / Offene Schicht"}</label>
+            <select id="shift-employeeId" value={employeeId} onChange={(e) => setEmployeeId(Number(e.target.value))} className="ui-select w-full">
+              <option value={0}>{vi ? "— Ca trống (OPEN Shift - chờ nhân viên đăng ký) —" : "— Offene Schicht (OPEN Shift) —"}</option>
+              {employees.map((emp) => (
+                <option key={emp.employeeId} value={emp.employeeId}>
+                  {emp.displayName} ({emp.employeeCode}) · {formatPosition(emp.positionNameDe, lang)}
+                </option>
               ))}
+            </select>
+          </div>
+
+          {locations.length > 0 && (
+            <div>
+              <label htmlFor="shift-workLocationId" className="ui-field-label">{vi ? "Địa điểm làm việc (tính ngày lễ theo bang)" : "Arbeitsort (Bundesland-Kalender)"}</label>
+              <select id="shift-workLocationId" value={workLocationId} onChange={(e) => setWorkLocationId(e.target.value)} className="ui-select w-full">
+                {locations.map((loc) => (
+                  <option key={loc.id} value={loc.id}>
+                    {loc.name} ({loc.stateCode})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label htmlFor="shift-shiftDate" className="ui-field-label">{vi ? "Ngày *" : "Datum *"}</label>
+              <input id="shift-shiftDate" type="date" required value={shiftDate} onChange={(e) => setShiftDate(e.target.value)} className="ui-input w-full" />
+            </div>
+            <div>
+              <label htmlFor="shift-startTime" className="ui-field-label">{vi ? "Bắt đầu *" : "Beginn *"}</label>
+              <input id="shift-startTime" type="time" required value={startTime} onChange={(e) => setStartTime(e.target.value)} className="ui-input w-full" />
+            </div>
+            <div>
+              <label htmlFor="shift-endTime" className="ui-field-label">{vi ? "Kết thúc *" : "Ende *"}</label>
+              <input id="shift-endTime" type="time" required value={endTime} onChange={(e) => setEndTime(e.target.value)} className="ui-input w-full" />
             </div>
           </div>
-        )}
 
-        <div>
-          <label htmlFor="shift-employeeId" className="text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-            {lang === "vi" ? "Nhân viên trực ca *" : "Mitarbeitende Person *"}
-          </label>
-          <select id="shift-employeeId"
-            value={employeeId}
-            onChange={(e) => setEmployeeId(Number(e.target.value))}
-            className="w-full h-11 px-3.5 text-sm font-medium rounded-xl border border-slate-300 dark:border-emerald-800/60 bg-white dark:bg-emerald-950/40 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 transition shadow-xs"
-          >
-            {employees.map((emp) => (
-              <option key={emp.employeeId} value={emp.employeeId}>
-                {emp.displayName} ({emp.employeeCode}) • {formatPosition(emp.positionNameDe, lang)}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
-            <label htmlFor="shift-shiftDate" className="text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-              {lang === "vi" ? "Ngày làm việc *" : "Arbeitstag *"}
-            </label>
-            <input id="shift-shiftDate"
-              type="date"
-              required
-              value={shiftDate}
-              onChange={(e) => setShiftDate(e.target.value)}
-              className="w-full h-11 px-3.5 text-sm font-medium rounded-xl border border-slate-300 dark:border-emerald-800/60 bg-white dark:bg-emerald-950/40 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 transition shadow-xs"
-            />
-          </div>
-          <div>
-            <label htmlFor="shift-startTime" className="text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-              {lang === "vi" ? "Giờ bắt đầu *" : "Beginn *"}
-            </label>
-            <input id="shift-startTime"
-              type="time"
-              required
-              value={startTime}
-              onChange={(e) => setStartTime(e.target.value)}
-              className="w-full h-11 px-3.5 text-sm font-medium rounded-xl border border-slate-300 dark:border-emerald-800/60 bg-white dark:bg-emerald-950/40 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 transition shadow-xs"
-            />
-          </div>
-          <div>
-            <label htmlFor="shift-endTime" className="text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-              {lang === "vi" ? "Giờ kết thúc *" : "Ende *"}
-            </label>
-            <input id="shift-endTime"
-              type="time"
-              required
-              value={endTime}
-              onChange={(e) => setEndTime(e.target.value)}
-              className="w-full h-11 px-3.5 text-sm font-medium rounded-xl border border-slate-300 dark:border-emerald-800/60 bg-white dark:bg-emerald-950/40 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 transition shadow-xs"
-            />
+            <label htmlFor="shift-breakMinutes" className="ui-field-label">{vi ? "Nghỉ giải lao (phút)" : "Pause (Minuten)"}</label>
+            <input id="shift-breakMinutes" type="number" min="0" step="5" value={breakMinutes} onChange={(e) => setBreakMinutes(Number(e.target.value))} className="ui-input w-full" />
+            <p className="ui-field-hint">
+              {vi ? "ArbZG §4: >6h nghỉ tối thiểu 30m; >9h nghỉ tối thiểu 45m." : "ArbZG §4: >6 Std. mind. 30 Min., >9 Std. mind. 45 Min. Pause."}
+            </p>
           </div>
         </div>
-
-        <div>
-          <label htmlFor="shift-breakMinutes" className="text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-            {lang === "vi" ? "Thời gian nghỉ giải lao (phút)" : "Ruhepause (Minuten)"}
-          </label>
-          <input id="shift-breakMinutes"
-            type="number"
-            min="0"
-            step="5"
-            value={breakMinutes}
-            onChange={(e) => setBreakMinutes(Number(e.target.value))}
-            className="w-full h-11 px-3.5 text-sm font-medium rounded-xl border border-slate-300 dark:border-emerald-800/60 bg-white dark:bg-emerald-950/40 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 transition shadow-xs"
-          />
-          <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 block">
-            {lang === "vi"
-              ? "Theo ArbZG §4: Ca từ 6-9h nghỉ tối thiểu 30m; ca trên 9h nghỉ tối thiểu 45m."
-              : "Gemäß § 4 ArbZG: Ab 6 Std. mind. 30 Min., ab 9 Std. mind. 45 Min. Pause."}
-          </span>
-        </div>
-
-        <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200 dark:border-emerald-900/40">
-          <button
-            type="button"
-            onClick={requestClose} disabled={busy}
-            className="px-5 py-2.5 rounded-xl border border-slate-300 dark:border-emerald-800 bg-white dark:bg-emerald-950/60 text-slate-700 dark:text-emerald-200 font-semibold text-sm hover:bg-slate-100 dark:hover:bg-emerald-900/40 shadow-xs transition cursor-pointer"
-          >
-            {lang === "vi" ? "Hủy bỏ" : "Abbrechen"}
+        <div className="modal-footer">
+          <button type="button" onClick={requestClose} disabled={busy} className="ui-btn ui-btn-secondary">
+            {t("ui.cancel")}
           </button>
-          <button
-            type="submit"
-            disabled={busy}
-            className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white font-semibold text-sm shadow-md shadow-emerald-700/20 hover:shadow-lg transition cursor-pointer flex items-center gap-2 disabled:opacity-50"
-          >
-            <Plus size={16} />
-            <span>
-              {busy
-                ? (lang === "vi" ? "Đang lưu..." : "Wird gespeichert...")
-                : (lang === "vi" ? "Thêm ca trực" : "Schicht speichern")}
-            </span>
+          <button type="submit" disabled={busy} className="ui-btn ui-btn-primary">
+            <Plus size={15} />
+            {busy ? t("ui.saving") : (employeeId === 0 ? (vi ? "Tạo Ca trống (OPEN)" : "Offene Schicht anlegen") : t("sched.add_shift"))}
           </button>
         </div>
       </form>
@@ -723,6 +917,7 @@ function PublishAuditModal({
   summary,
   changeReason,
   setChangeReason,
+  error,
   busy,
   onClose,
   onConfirm,
@@ -731,160 +926,83 @@ function PublishAuditModal({
   summary: LaborLawCheckSummary | null;
   changeReason: string;
   setChangeReason: (s: string) => void;
+  error: string;
   busy: boolean;
   onClose: () => void;
   onConfirm: () => void;
 }) {
-  const { lang } = useI18n();
-  const hasBlockers = summary && summary.blockerCount > 0;
+  const { t, lang } = useI18n();
+  const vi = lang === "vi";
+  const hasBlockers = Boolean(summary && summary.blockerCount > 0);
 
   return (
     <Modal
-      open={true}
-      wide={true}
-      title={lang === "vi" ? "Kiểm tra Luật Lao động Đức & Công bố lịch" : "ArbZG-Prüfung & Veröffentlichung"}
-      description={
-        lang === "vi"
-          ? "Đảm bảo tuân thủ các quy định bắt buộc về thời giờ làm việc và nghỉ ngơi theo luật Đức (ArbZG / JArbSchG / MuSchG) trước khi phát hành lịch ca."
-          : "Zwingende Ruhezeiten und Höchstarbeitszeiten gemäß ArbZG vor der Veröffentlichung prüfen."
-      }
+      open
+      wide
+      busy={busy}
+      title={t("sched.check_title", "ArbZG-Prüfung & Veröffentlichung")}
+      description={vi ? "Kiểm tra tuân thủ ArbZG / JArbSchG / MuSchG trước khi phát hành." : "Prüfung auf gesetzliche Vorgaben vor der Veröffentlichung."}
       onClose={onClose}
     >
-      <div className="space-y-5 pt-1">
+      <div className="modal-body space-y-4">
+        <ModalAlert tone="danger" message={error} />
         {checking ? (
-          <div className="py-12 text-center text-slate-400 text-sm font-medium">
-            {lang === "vi"
-              ? "Đang chạy bộ kiểm tra luật lao động Đức (ArbZG, JArbSchG, MuSchG)..."
-              : "Prüfe Arbeitszeitgesetz (ArbZG, JArbSchG, MuSchG)..."}
+          <div className="py-10 text-center text-sm" style={{ color: "var(--muted)" }}>
+            {vi ? "Đang kiểm tra toàn bộ ca trực tuần theo luật Đức…" : "Prüfe Arbeitszeitgesetz…"}
           </div>
-        ) : !summary ? (
-          <div className="py-12 text-center text-slate-400 font-medium">
-            {lang === "vi" ? "Không có dữ liệu kiểm tra." : "Keine Prüfdaten vorhanden."}
-          </div>
-        ) : (
+        ) : summary ? (
           <>
-            {/* Status overview */}
-            <div
-              className={`p-4 rounded-xl border flex items-start gap-3.5 ${
-                hasBlockers
-                  ? "bg-red-50 dark:bg-red-950/40 border-red-300 dark:border-red-900/60 text-red-950 dark:text-red-200"
-                  : summary.warningCount > 0
-                  ? "bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-900/60 text-amber-950 dark:text-amber-200"
-                  : "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-900/60 text-emerald-950 dark:text-emerald-200"
-              }`}
-            >
-              {hasBlockers ? (
-                <AlertOctagon size={24} className="text-red-600 shrink-0 mt-0.5" />
-              ) : summary.warningCount > 0 ? (
-                <AlertTriangle size={24} className="text-amber-600 shrink-0 mt-0.5" />
-              ) : (
-                <CheckCircle2 size={24} className="text-emerald-600 shrink-0 mt-0.5" />
-              )}
+            <div className={`ui-alert ${hasBlockers ? "ui-alert-danger" : summary.warningCount > 0 ? "ui-alert-warn" : "ui-alert-success"}`}>
+              <ShieldCheck size={18} className="shrink-0 mt-0.5" />
               <div>
-                <div className="font-bold text-base">
+                <div className="font-bold">
                   {hasBlockers
-                    ? (lang === "vi"
-                        ? `Phát hiện ${summary.blockerCount} vi phạm luật bắt buộc (BLOCKER)!`
-                        : `${summary.blockerCount} zwingende Rechtsverstöße festgestellt (BLOCKER)!`)
-                    : summary.warningCount > 0
-                    ? (lang === "vi"
-                        ? `Lịch hợp lệ với ${summary.warningCount} cảnh báo cần quản lý xác nhận.`
-                        : `Dienstplan gültig mit ${summary.warningCount} Hinweisen zur Bestätigung.`)
-                    : (lang === "vi"
-                        ? "Lịch ca hoàn toàn tuân thủ các quy định Luật Lao động Đức!"
-                        : "Dienstplan entspricht vollständig dem deutschen Arbeitszeitgesetz!")}
+                    ? (vi ? `Phát hiện ${summary.blockerCount} vi phạm bắt buộc (Blocker)` : `${summary.blockerCount} Blocker gefunden`)
+                    : (vi ? "Lịch đủ điều kiện công bố hợp lệ" : "Dienstplan ist zur Veröffentlichung freigegeben")}
                 </div>
-                <div className="text-xs mt-1 text-slate-600 dark:text-slate-300">
-                  {hasBlockers
-                    ? (lang === "vi"
-                        ? "Hệ thống chặn việc công bố lịch theo quy tắc BR14 để tránh vi phạm pháp luật lao động. Bạn phải điều chỉnh lại các ca bị vi phạm."
-                        : "Veröffentlichung gemäß BR14 gesperrt. Bitte korrigieren Sie die betroffenen Schichten.")
-                    : (lang === "vi"
-                        ? "Bạn có thể tiến hành công bố lịch chính thức cho toàn bộ nhân viên chi nhánh."
-                        : "Sie können den Dienstplan nun für alle Mitarbeiter verbindlich veröffentlichen.")}
+                <div className="text-xs mt-0.5">
+                  Blockers: {summary.blockerCount} · Warnings: {summary.warningCount}
                 </div>
               </div>
             </div>
 
-            {/* Violations List */}
             {summary.violations.length > 0 && (
-              <div className="space-y-2.5 max-h-60 overflow-y-auto">
+              <div className="space-y-2 max-h-60 overflow-y-auto">
                 {summary.violations.map((v, i) => (
-                  <div
-                    key={i}
-                    className={`p-3.5 rounded-xl border text-xs ${
-                      v.severity === "BLOCKER"
-                        ? "border-red-300 dark:border-red-900/60 bg-red-50/50 dark:bg-red-950/20 text-red-900 dark:text-red-200"
-                        : "border-amber-300 dark:border-amber-900/60 bg-amber-50/50 dark:bg-amber-950/20 text-amber-900 dark:text-amber-200"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between font-bold">
-                      <span className="flex items-center gap-2">
-                        <span
-                          className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-bold ${
-                            v.severity === "BLOCKER" ? "bg-red-200 text-red-900" : "bg-amber-200 text-amber-900"
-                          }`}
-                        >
-                          {v.severity}
-                        </span>
-                        <span>{v.legalBasis}</span>
-                      </span>
+                  <div key={i} className={`ui-alert ${v.severity === "BLOCKER" ? "ui-alert-danger" : "ui-alert-warn"} flex-col items-stretch`}>
+                    <div className="font-bold text-xs">
+                      [{v.severity}] {v.legalBasis} · #{v.employeeId}
                     </div>
-                    <div className="mt-1.5 font-semibold text-sm">{lang === "vi" ? v.messageVi : v.messageDe}</div>
-                    <div className="text-[12px] text-slate-500 dark:text-slate-400 mt-1 italic">
-                      {lang === "vi" ? v.messageDe : v.messageVi}
-                    </div>
+                    <div className="text-xs">{vi ? v.messageVi : v.messageDe}</div>
                   </div>
                 ))}
               </div>
             )}
 
-            {/* Change Reason Field */}
             {!hasBlockers && (
-              <div className="pt-2">
-                <label className="text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-                  {lang === "vi"
-                    ? "Lý do / Kế hoạch điều chỉnh (sẽ gửi thông báo cho nhân sự):"
-                    : "Änderungsgrund (wird an Mitarbeiter übermittelt):"}
-                </label>
+              <div>
+                <label htmlFor="pub-reason" className="ui-field-label">{t("sched.reason_change")}</label>
                 <input
+                  id="pub-reason"
                   type="text"
-                  placeholder={lang === "vi" ? "Công bố lịch ca tuần mới..." : "Veröffentlichung des neuen Dienstplans..."}
                   value={changeReason}
                   onChange={(e) => setChangeReason(e.target.value)}
-                  className="w-full h-11 px-3.5 text-sm font-medium rounded-xl border border-slate-300 dark:border-emerald-800/60 bg-white dark:bg-emerald-950/40 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 transition shadow-xs"
+                  placeholder={vi ? "VD: Lịch chuẩn tuần mới / Điều chỉnh nhân sự…" : "z. B. Regulärer Wochenplan…"}
+                  className="ui-input w-full"
                 />
               </div>
             )}
-
-            <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200 dark:border-emerald-900/40">
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-5 py-2.5 rounded-xl border border-slate-300 dark:border-emerald-800 bg-white dark:bg-emerald-950/60 text-slate-700 dark:text-emerald-200 font-semibold text-sm hover:bg-slate-100 dark:hover:bg-emerald-900/40 shadow-xs transition cursor-pointer"
-              >
-                {lang === "vi" ? "Đóng" : "Schließen"}
-              </button>
-              <button
-                type="button"
-                disabled={busy || Boolean(hasBlockers)}
-                onClick={onConfirm}
-                className={`px-6 py-2.5 rounded-xl font-semibold text-sm shadow-md transition cursor-pointer flex items-center gap-2 ${
-                  hasBlockers
-                    ? "bg-slate-400 text-white cursor-not-allowed opacity-60"
-                    : "bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white shadow-emerald-700/20 hover:shadow-lg"
-                }`}
-              >
-                <Send size={16} />
-                <span>
-                  {busy
-                    ? (lang === "vi" ? "Đang công bố..." : "Wird veröffentlicht...")
-                    : (lang === "vi" ? "Xác nhận & Phát hành lịch" : "Bestätigen & Veröffentlichen")}
-                </span>
-              </button>
-            </div>
           </>
-        )}
+        ) : null}
+      </div>
+      <div className="modal-footer">
+        <button type="button" onClick={onClose} disabled={busy} className="ui-btn ui-btn-secondary">
+          {t("ui.cancel")}
+        </button>
+        <button type="button" disabled={busy || checking || hasBlockers || !summary} onClick={onConfirm} className="ui-btn ui-btn-primary">
+          <Send size={15} />
+          {busy ? t("ui.saving") : t("sched.publish")}
+        </button>
       </div>
     </Modal>
   );
@@ -893,93 +1011,110 @@ function PublishAuditModal({
 function ShiftSwapCenterModal({
   branchId,
   shifts,
-  employees,
+  selfEmployeeId,
   canReview,
   onClose,
   onSuccess,
 }: {
   branchId: string;
   shifts: Shift[];
-  employees: EmployeeDto[];
+  selfEmployeeId?: number | null;
   canReview: boolean;
   onClose: () => void;
   onSuccess: () => void;
 }) {
-  const { lang } = useI18n();
+  const { t, lang } = useI18n();
+  const vi = lang === "vi";
   const notify = useNotice();
+
   const [requests, setRequests] = useState<ShiftSwapRequest[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<"list" | "create">("list");
-
-  // Create request form
+  const [modalTab, setModalTab] = useState<"swaps" | "open">("swaps");
+  const [openShifts, setOpenShifts] = useState<Shift[]>([]);
+  const [claimRequests, setClaimRequests] = useState<ShiftClaimRequest[]>([]);
+  const [claimNote, setClaimNote] = useState("");
   const [sourceShiftId, setSourceShiftId] = useState<number>(shifts[0]?.shiftId ?? 0);
-  const [targetEmployeeId, setTargetEmployeeId] = useState(0);
-  const [colleagues, setColleagues] = useState<Array<Pick<EmployeeDto, "employeeId" | "displayName">>>([]);
+  const [targetEmployeeId, setTargetEmployeeId] = useState<number>(0);
+  const [colleagues, setColleagues] = useState<Array<{ employeeId: number; displayName: string }>>([]);
   const [reason, setReason] = useState("");
+  const [decisionNotes, setDecisionNotes] = useState<Record<number, string>>({});
   const [busy, setBusy] = useState(false);
-
-  const loadRequests = async () => {
-    setLoading(true);
-    try {
-      const data = await api<ShiftSwapRequest[]>(`/scheduling/swap-requests?${branchId ? "branchId=" + encodeURIComponent(branchId) : ""}`);
-      setRequests(data);
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const [error, setError] = useState("");
+  const [reloadTick, setReloadTick] = useState(0);
 
   useEffect(() => {
-    loadRequests();
-  }, [branchId]);
+    let active = true;
+    const url = branchId
+      ? `/scheduling/swap-requests?branchId=${encodeURIComponent(branchId)}`
+      : "/scheduling/swap-requests";
+    const openStart = berlinInstant(berlinDate(), "00:00");
+    const openEnd = berlinInstant(addCalendarDays(berlinDate(), 21), "00:00");
+    Promise.all([
+      api<ShiftSwapRequest[]>(url),
+      listOpenShifts(openStart, openEnd, branchId || undefined),
+      listClaimRequests(branchId || undefined),
+    ])
+      .then(([res, openRes, claimRes]) => {
+        if (!active) return;
+        setRequests(res);
+        setOpenShifts(openRes);
+        setClaimRequests(claimRes);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [branchId, reloadTick]);
 
   useEffect(() => {
-    let cancelled = false;
-    setColleagues([]);
-    setTargetEmployeeId(0);
-    if (sourceShiftId) api<typeof colleagues>(`/scheduling/shifts/${sourceShiftId}/colleagues`).then((list) => {
-      if (!cancelled) setColleagues(list);
-    }).catch((error: Error) => { if (!cancelled) console.error(error); });
-    return () => { cancelled = true; };
+    if (!sourceShiftId) return;
+    let active = true;
+    api<Array<{ employeeId: number; displayName: string }>>(`/scheduling/shifts/${sourceShiftId}/colleagues`)
+      .then((res) => {
+        if (!active) return;
+        setColleagues(res);
+        setTargetEmployeeId(res[0]?.employeeId ?? 0);
+      })
+      .catch(() => {
+        if (active) {
+          setColleagues([]);
+          setTargetEmployeeId(0);
+        }
+      });
+    return () => {
+      active = false;
+    };
   }, [sourceShiftId]);
 
-  const approve = async (id: number) => {
-    try {
-      await api(`/scheduling/swap-requests/${id}/approve`, "POST", { reason: "Quản lý đã phê duyệt" });
-      notify(lang === "vi" ? "Đã phê duyệt đổi ca thành công!" : "Schichttausch erfolgreich genehmigt!");
-      loadRequests();
-      onSuccess();
-    } catch (e) {
-      notify((e as Error).message);
-    }
-  };
-
-  const reject = async (id: number) => {
-    try {
-      await api(`/scheduling/swap-requests/${id}/reject`, "POST", { reason: "Không phù hợp điều kiện vận hành" });
-      notify(lang === "vi" ? "Đã từ chối yêu cầu đổi ca." : "Schichttausch abgelehnt.");
-      loadRequests();
-    } catch (e) {
-      notify((e as Error).message);
-    }
-  };
-
-  const submitCreate = async (e: React.FormEvent) => {
+  const handleRequestSwap = async (e: FormEvent) => {
     e.preventDefault();
     if (!sourceShiftId || !targetEmployeeId) return;
     setBusy(true);
+    setError("");
     try {
-      await api("/scheduling/swap-requests", "POST", {
-        sourceShiftId,
-        targetEmployeeId,
-        reason,
+      await api("/scheduling/swap-requests", "POST", { sourceShiftId, targetEmployeeId, reason: reason.trim() });
+      setReason("");
+      setReloadTick((n) => n + 1);
+      notify(vi ? "Đã gửi yêu cầu đổi ca." : "Tauschanfrage gesendet.");
+      onSuccess();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDecision = async (reqId: number, approve: boolean) => {
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/scheduling/swap-requests/${reqId}/${approve ? "approve" : "reject"}`, "POST", {
+        reason: decisionNotes[reqId]?.trim() || undefined,
       });
-      notify(lang === "vi" ? "Đã gửi yêu cầu đổi ca tới đồng nghiệp!" : "Tauschanfrage erfolgreich gesendet!");
-      setActiveTab("list");
-      loadRequests();
-    } catch (e) {
-      notify((e as Error).message);
+      setReloadTick((n) => n + 1);
+      notify(approve ? (vi ? "Đã phê duyệt đổi ca." : "Tausch genehmigt.") : (vi ? "Đã từ chối yêu cầu." : "Tausch abgelehnt."));
+      onSuccess();
+    } catch (err) {
+      setError((err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -987,225 +1122,573 @@ function ShiftSwapCenterModal({
 
   return (
     <Modal
-      open={true}
-      wide={true}
-      title={lang === "vi" ? "Sàn đổi ca & Quản lý yêu cầu trực" : "Schichtbörse & Schichttausch"}
-      description={
-        lang === "vi"
-          ? "Nhân viên yêu cầu đổi ca trực hoặc đăng ký nhận ca trống. Quản lý kiểm tra điều kiện và xét duyệt tuân thủ Luật lao động Đức (ArbZG)."
-          : "Mitarbeiter können Schichten tauschen oder freie Einsätze übernehmen. Prüfung gemäß ArbZG."
-      }
+      open
+      wide
+      title={t("sched.swaps")}
+      description={vi ? "Nhân viên đề nghị đổi ca với đồng nghiệp; quản lý phê duyệt dựa trên luật ArbZG." : "Schichttausch beantragen und gemäß Arbeitsrecht prüfen."}
       onClose={onClose}
     >
-      <div className="space-y-5">
-        <div className="flex border-b border-slate-200 dark:border-emerald-800/40 gap-6 text-sm font-semibold">
+      <div className="modal-body space-y-5">
+        <ModalAlert tone="danger" message={error} onDismiss={() => setError("")} />
+
+        <div className="flex gap-2 border-b pb-3" style={{ borderColor: "var(--line)" }}>
           <button
             type="button"
-            className={`pb-3 border-b-2 transition flex items-center gap-2 ${
-              activeTab === "list"
-                ? "border-emerald-500 text-emerald-600 dark:text-emerald-400 font-bold"
-                : "border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-            }`}
-            onClick={() => setActiveTab("list")}
+            onClick={() => setModalTab("swaps")}
+            className={modalTab === "swaps" ? "ui-btn ui-btn-primary ui-btn-sm" : "ui-btn ui-btn-secondary ui-btn-sm"}
           >
-            <Clock size={16} />
-            <span>{lang === "vi" ? "Yêu cầu chờ duyệt" : "Ausstehende Anfragen"}</span>
-            <span className="px-2 py-0.5 rounded-full text-xs bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300">
-              {requests.filter((r) => r.status === "PENDING").length}
-            </span>
+            {vi ? `Đổi ca đồng nghiệp (${requests.length})` : `Schichttausch (${requests.length})`}
           </button>
           <button
             type="button"
-            className={`pb-3 border-b-2 transition flex items-center gap-2 ${
-              activeTab === "create"
-                ? "border-emerald-500 text-emerald-600 dark:text-emerald-400 font-bold"
-                : "border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-            }`}
-            onClick={() => setActiveTab("create")}
-            disabled={!shifts.length}
+            onClick={() => setModalTab("open")}
+            className={modalTab === "open" ? "ui-btn ui-btn-primary ui-btn-sm" : "ui-btn ui-btn-secondary ui-btn-sm"}
           >
-            <ArrowLeftRight size={16} />
-            <span>{lang === "vi" ? "Gửi yêu cầu đổi ca mới" : "Neuen Tausch anfragen"}</span>
+            {vi ? `Sàn ca trống & Duyệt nhận ca (${openShifts.length})` : `Offene Schichten & Anträge (${openShifts.length})`}
           </button>
         </div>
 
-        {activeTab === "list" && (
-          <div className="space-y-3">
-            <div className="max-h-[380px] overflow-y-auto space-y-3 pr-1">
-              {loading ? (
-                <div className="py-12 text-center text-slate-400 font-medium">
-                  {lang === "vi" ? "Đang tải danh sách..." : "Lade Anfragen..."}
-                </div>
-              ) : requests.length === 0 ? (
-                <div className="py-12 text-center text-slate-400 text-sm border-2 border-dashed border-slate-200 dark:border-white/10 rounded-2xl">
-                  {lang === "vi" ? "Hiện không có yêu cầu đổi ca nào cần xử lý." : "Keine offenen Tauschanfragen vorhanden."}
-                </div>
-              ) : (
-                requests.map((r) => {
-                  const targetEmp = employees.find((e) => e.employeeId === r.targetEmployeeId);
-                  const targetName = r.targetEmployeeName ?? targetEmp?.displayName ?? `#${r.targetEmployeeId}`;
-                  const displayReason =
-                    r.reason === "Demo request to exchange a shift"
-                      ? lang === "vi"
-                        ? "Thỏa thuận đổi ca cá nhân"
-                        : "Schichttausch nach Absprache"
-                      : r.reason || (lang === "vi" ? "Thỏa thuận nội bộ" : "Interne Vereinbarung");
+        {modalTab === "open" ? (
+          <div className="space-y-4">
+            {selfEmployeeId != null && (
+              <div className="space-y-2">
+                <h4 className="text-sm font-bold">{vi ? "Ca trống đang mở (đăng ký nhận ca)" : "Verfügbare offene Schichten"}</h4>
+                <input
+                  type="text"
+                  value={claimNote}
+                  onChange={(e) => setClaimNote(e.target.value)}
+                  placeholder={vi ? "Ghi chú đăng ký nhận ca (tùy chọn)..." : "Notiz zur Übernahme (optional)..."}
+                  className="ui-input w-full text-xs"
+                />
+                {openShifts.length === 0 ? (
+                  <EmptyPanel icon={Clock} title={vi ? "Hiện không có ca trống nào" : "Aktuell keine offenen Schichten"} />
+                ) : (
+                  openShifts.map((os) => (
+                    <div key={os.shiftId} className="ui-card flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs space-y-0.5">
+                        <div className="font-bold">
+                          {berlinDate(os.plannedStartUtc)} · {berlinTime(os.plannedStartUtc)}–{berlinTime(os.plannedEndUtc)}
+                        </div>
+                        <div style={{ color: "var(--muted)" }}>
+                          {os.branchId} {os.workLocationName ? `· ${os.workLocationName}` : ""} · {os.plannedBreakMinutes}m
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={async () => {
+                          setBusy(true);
+                          setError("");
+                          try {
+                            await claimOpenShift(os.shiftId, claimNote.trim() || undefined);
+                            notify(vi ? "Đã gửi yêu cầu nhận ca trống (chờ Quản lý duyệt)." : "Übernahmeanfrage gesendet.");
+                            setClaimNote("");
+                            setReloadTick((n) => n + 1);
+                            onSuccess();
+                          } catch (err) {
+                            setError((err as Error).message);
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                        className="ui-btn ui-btn-primary ui-btn-sm"
+                      >
+                        {vi ? "Đăng ký nhận ca" : "Schicht übernehmen"}
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
 
+            <div className="space-y-2">
+              <h4 className="text-sm font-bold">{vi ? "Danh sách yêu cầu nhận ca (D04 / AC06)" : "Übernahmeanfragen"}</h4>
+              {claimRequests.length === 0 ? (
+                <EmptyPanel icon={RefreshCw} title={vi ? "Chưa có yêu cầu nhận ca" : "Keine Übernahmeanfragen"} />
+              ) : (
+                claimRequests.map((cr) => {
+                  const isSelfClaim = selfEmployeeId != null && selfEmployeeId === cr.employeeId;
                   return (
-                    <div
-                      key={r.swapRequestId}
-                      className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm"
-                    >
-                      <div>
-                        <div className="font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
-                          <span className="font-mono text-emerald-600 dark:text-emerald-400 font-semibold">Ca #{r.sourceShiftId}</span>
-                          <ArrowLeftRight size={14} className="text-emerald-500" />
-                          <span>
-                            {lang === "vi" ? "Chuyển cho" : "Übertragen an"}{" "}
-                            <span className="font-semibold text-slate-900 dark:text-white">
-                              {targetName}
-                            </span>
-                          </span>
-                        </div>
-                        <div className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 flex items-center gap-1.5">
-                          <span className="font-medium">{lang === "vi" ? "Lý do: " : "Begründung: "}</span>
-                          <span className="italic font-normal">"{displayReason}"</span>
-                        </div>
+                    <div key={cr.claimId} className="ui-card space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <b className="text-sm">
+                          {cr.employeeName || `#${cr.employeeId}`} → {vi ? `Ca #${cr.shiftId}` : `Schicht #${cr.shiftId}`}
+                        </b>
+                        <StatusBadge tone={cr.status === "APPROVED" ? "success" : cr.status === "REJECTED" ? "danger" : "warn"}>
+                          {cr.status}
+                        </StatusBadge>
                       </div>
-                      <div className="flex items-center gap-2 self-end sm:self-center">
-                        {canReview && r.status === "PENDING" ? (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => approve(r.swapRequestId)}
-                              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs shadow-sm inline-flex items-center gap-1.5 transition"
-                            >
-                              <CheckCircle2 size={14} />
-                              <span>{lang === "vi" ? "Duyệt" : "Genehmigen"}</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => reject(r.swapRequestId)}
-                              className="px-4 py-2 rounded-xl border border-rose-200 dark:border-rose-900/40 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 font-semibold text-xs transition inline-flex items-center gap-1.5"
-                            >
-                              <XCircle size={14} />
-                              <span>{lang === "vi" ? "Từ chối" : "Ablehnen"}</span>
-                            </button>
-                          </>
-                        ) : (
-                          <span
-                            className={`px-3 py-1 rounded-full text-xs font-bold ${
-                              r.status === "APPROVED"
-                                ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300"
-                                : "bg-rose-100 text-rose-800 dark:bg-rose-950/80 dark:text-rose-300"
-                            }`}
+                      {cr.note && <div className="text-xs" style={{ color: "var(--muted)" }}>{cr.note}</div>}
+                      {canReview && cr.status === "PENDING_MANAGER" && !isSelfClaim && (
+                        <div className="flex flex-wrap items-center gap-2 pt-2 border-t" style={{ borderColor: "var(--line)" }}>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={async () => {
+                              setBusy(true);
+                              setError("");
+                              try {
+                                await approveClaimRequest(cr.claimId, vi ? "Đủ điều kiện ArbZG" : "ArbZG geprüft");
+                                notify(vi ? "Đã duyệt nhận ca & tự động từ chối yêu cầu cạnh tranh." : "Übernahme genehmigt.");
+                                setReloadTick((n) => n + 1);
+                                onSuccess();
+                              } catch (err) {
+                                setError((err as Error).message);
+                              } finally {
+                                setBusy(false);
+                              }
+                            }}
+                            className="ui-btn ui-btn-primary ui-btn-sm"
                           >
-                            {r.status === "APPROVED"
-                              ? lang === "vi"
-                                ? "Đã duyệt"
-                                : "Genehmigt"
-                              : lang === "vi"
-                              ? "Đã từ chối"
-                              : "Abgelehnt"}
-                          </span>
-                        )}
-                      </div>
+                            <CheckCircle2 size={14} /> {vi ? "Duyệt giao ca" : "Genehmigen"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={async () => {
+                              setBusy(true);
+                              setError("");
+                              try {
+                                await rejectClaimRequest(cr.claimId, vi ? "Không phù hợp" : "Abgelehnt");
+                                notify(vi ? "Đã từ chối yêu cầu nhận ca." : "Anfrage abgelehnt.");
+                                setReloadTick((n) => n + 1);
+                              } catch (err) {
+                                setError((err as Error).message);
+                              } finally {
+                                setBusy(false);
+                              }
+                            }}
+                            className="ui-btn ui-btn-danger ui-btn-sm"
+                          >
+                            <XCircle size={14} /> {vi ? "Từ chối" : "Ablehnen"}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   );
                 })
               )}
             </div>
-
-            <div className="flex justify-end pt-3 border-t border-slate-200 dark:border-white/10">
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-5 py-2.5 rounded-xl border border-slate-200 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/5 font-semibold text-slate-700 dark:text-slate-300 text-sm transition"
-              >
-                {lang === "vi" ? "Đóng" : "Schließen"}
-              </button>
-            </div>
           </div>
-        )}
-
-        {activeTab === "create" && (
-          <form onSubmit={submitCreate} className="space-y-4">
-            <div>
-              <label className="block text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                {lang === "vi" ? "Ca trực cần chuyển nhượng *" : "Zu tauschende Schicht *"}
-              </label>
-              <select
-                value={sourceShiftId}
-                onChange={(e) => setSourceShiftId(Number(e.target.value))}
-                className="w-full h-11 px-3.5 text-sm rounded-xl border border-slate-300 dark:border-white/10 bg-slate-50 dark:bg-white/5 text-slate-800 dark:text-slate-200 font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 transition"
-              >
-                {shifts.map((s) => (
-                  <option key={s.shiftId} value={s.shiftId} className="dark:bg-slate-900">
-                    Ca #{s.shiftId} • {berlinDate(s.plannedStartUtc)} ({berlinTime(s.plannedStartUtc)} -{" "}
-                    {berlinTime(s.plannedEndUtc)}) • {s.employeeName}
-                  </option>
-                ))}
-              </select>
+        ) : (
+        <>
+        {shifts.length > 0 && (
+          <form onSubmit={handleRequestSwap} className="ui-card space-y-3" style={{ background: "var(--surface-soft)" }}>
+            <h4 className="text-sm font-bold">{t("sched.swap_request")}</h4>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="swap-shift" className="ui-field-label">{vi ? "Ca muốn đổi *" : "Eigene Schicht *"}</label>
+                <select id="swap-shift" value={sourceShiftId} onChange={(e) => setSourceShiftId(Number(e.target.value))} className="ui-select w-full">
+                  {shifts.map((s) => (
+                    <option key={s.shiftId} value={s.shiftId}>
+                      {berlinDate(s.plannedStartUtc)} ({berlinTime(s.plannedStartUtc)}–{berlinTime(s.plannedEndUtc)})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="swap-target" className="ui-field-label">{vi ? "Đồng nghiệp nhận ca *" : "Tauschpartner *"}</label>
+                <select id="swap-target" value={targetEmployeeId} onChange={(e) => setTargetEmployeeId(Number(e.target.value))} className="ui-select w-full">
+                  {colleagues.length === 0 ? (
+                    <option value={0}>{vi ? "Chưa có đồng nghiệp khả dụng" : "Keine Kollegen verfügbar"}</option>
+                  ) : (
+                    colleagues.map((c) => (
+                      <option key={c.employeeId} value={c.employeeId}>{c.displayName}</option>
+                    ))
+                  )}
+                </select>
+              </div>
             </div>
-
             <div>
-              <label className="block text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                {lang === "vi" ? "Đổi sang cho đồng nghiệp *" : "Mit Kollege/in tauschen *"}
-              </label>
-              <select
-                value={targetEmployeeId}
-                onChange={(e) => setTargetEmployeeId(Number(e.target.value))}
-                className="w-full h-11 px-3.5 text-sm rounded-xl border border-slate-300 dark:border-white/10 bg-slate-50 dark:bg-white/5 text-slate-800 dark:text-slate-200 font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 transition"
-              >
-                <option value={0} disabled>{lang === "vi" ? "Chọn đồng nghiệp" : "Kollegen auswählen"}</option>
-                {colleagues.map((emp) => (
-                  <option key={emp.employeeId} value={emp.employeeId} className="dark:bg-slate-900">
-                    {emp.displayName}
-                  </option>
-                ))}
-              </select>
+              <label htmlFor="swap-reason" className="ui-field-label">{vi ? "Lý do đổi ca" : "Begründung"}</label>
+              <input id="swap-reason" type="text" value={reason} onChange={(e) => setReason(e.target.value)} placeholder={vi ? "VD: Bận lịch học / Việc gia đình…" : "Grund…"} className="ui-input w-full" />
             </div>
-
-            <div>
-              <label className="block text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                {lang === "vi" ? "Lý do xin đổi ca (minh bạch nội bộ)" : "Begründung"}
-              </label>
-              <input
-                type="text"
-                placeholder={lang === "vi" ? "Ví dụ: Có việc gia đình bận, đã thỏa thuận trước..." : "Private Gründe / Absprache..."}
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                className="w-full h-11 px-3.5 text-sm rounded-xl border border-slate-300 dark:border-white/10 bg-slate-50 dark:bg-white/5 text-slate-800 dark:text-slate-200 font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500 transition"
-              />
-            </div>
-
-            <div className="flex justify-end gap-3 pt-3 border-t border-slate-200 dark:border-white/10">
-              <button
-                type="button"
-                onClick={() => setActiveTab("list")}
-                className="px-5 py-2.5 rounded-xl border border-slate-200 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/5 font-semibold text-slate-700 dark:text-slate-300 text-sm transition"
-              >
-                {lang === "vi" ? "Hủy bỏ" : "Abbrechen"}
-              </button>
-              <button
-                type="submit"
-                disabled={busy || !sourceShiftId || !targetEmployeeId}
-                className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm shadow-md inline-flex items-center gap-2 transition disabled:opacity-50"
-              >
-                <ArrowLeftRight size={16} />
-                <span>
-                  {busy
-                    ? lang === "vi"
-                      ? "Đang gửi..."
-                      : "Wird gesendet..."
-                    : lang === "vi"
-                    ? "Gửi yêu cầu đổi ca"
-                    : "Anfrage senden"}
-                </span>
+            <div className="flex justify-end">
+              <button type="submit" disabled={busy || !targetEmployeeId} className="ui-btn ui-btn-primary ui-btn-sm">
+                <Send size={14} />
+                {t("sched.swap_request")}
               </button>
             </div>
           </form>
         )}
+
+        <div className="space-y-3">
+          <h4 className="text-sm font-bold">{vi ? "Danh sách yêu cầu đổi ca" : "Tauschanfragen"}</h4>
+          {requests.length === 0 ? (
+            <EmptyPanel icon={RefreshCw} title={vi ? "Chưa có yêu cầu đổi ca nào" : "Keine Tauschanfragen vorhanden"} />
+          ) : (
+            requests.map((r) => {
+              const st = SWAP_STATUS[r.status] ?? { vi: r.status, de: r.status, tone: "neutral" as const };
+              const isSelfInvolved = selfEmployeeId != null && (selfEmployeeId === r.requestedByEmployeeId || selfEmployeeId === r.targetEmployeeId);
+              return (
+                <div key={r.swapRequestId} className="ui-card space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-sm font-bold">
+                      {r.requestedByEmployeeName || `#${r.requestedByEmployeeId}`} → {r.targetEmployeeName || `#${r.targetEmployeeId}`}
+                    </div>
+                    <StatusBadge tone={st.tone}>{st[lang]}</StatusBadge>
+                  </div>
+                  <div className="text-xs" style={{ color: "var(--muted)" }}>
+                    {vi ? `Ca #${r.sourceShiftId}` : `Schicht #${r.sourceShiftId}`} · {r.reason || "—"}
+                  </div>
+
+                  {canReview && r.status === "PENDING" && !isSelfInvolved && (
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t" style={{ borderColor: "var(--line)" }}>
+                      <input
+                        type="text"
+                        value={decisionNotes[r.swapRequestId] ?? ""}
+                        onChange={(e) => setDecisionNotes((prev) => ({ ...prev, [r.swapRequestId]: e.target.value }))}
+                        placeholder={vi ? "Ghi chú quyết định (tùy chọn)…" : "Entscheidungsgrund…"}
+                        className="ui-input flex-1 min-w-[180px]"
+                      />
+                      <button type="button" disabled={busy} onClick={() => void handleDecision(r.swapRequestId, true)} className="ui-btn ui-btn-primary ui-btn-sm">
+                        <CheckCircle2 size={14} /> {t("sched.swap_approve")}
+                      </button>
+                      <button type="button" disabled={busy} onClick={() => void handleDecision(r.swapRequestId, false)} className="ui-btn ui-btn-danger ui-btn-sm">
+                        <XCircle size={14} /> {t("sched.swap_reject")}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+        </>
+        )}
+      </div>
+      <div className="modal-footer">
+        <button type="button" onClick={onClose} className="ui-btn ui-btn-secondary">
+          {t("ui.close")}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+function RecurringShiftsModal({
+  branchId,
+  weekStart,
+  templates,
+  employees,
+  locations,
+  onClose,
+  onSuccess,
+}: {
+  branchId: string;
+  weekStart: string;
+  templates: ShiftTemplate[];
+  employees: EmployeeDto[];
+  locations: WorkLocation[];
+  onClose: () => void;
+  onSuccess: (count: number) => void;
+}) {
+  const { t, lang } = useI18n();
+  const vi = lang === "vi";
+  const [templateId, setTemplateId] = useState<number>(templates[0]?.templateId ?? 0);
+  const [employeeId, setEmployeeId] = useState<number>(employees[0]?.employeeId ?? 0);
+  const [workLocationId, setWorkLocationId] = useState<string>(locations[0]?.id ?? "");
+  const [startDate, setStartDate] = useState(weekStart);
+  const [endDate, setEndDate] = useState(() => addCalendarDays(weekStart, 13));
+  const [daysOfWeek, setDaysOfWeek] = useState<number[]>([1, 3, 5]);
+  const [headcount, setHeadcount] = useState(1);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const dayLabels = vi
+    ? [
+        [1, "T2"], [2, "T3"], [3, "T4"], [4, "T5"], [5, "T6"], [6, "T7"], [7, "CN"],
+      ]
+    : [
+        [1, "Mo"], [2, "Di"], [3, "Mi"], [4, "Do"], [5, "Fr"], [6, "Sa"], [7, "So"],
+      ];
+
+  const toggleDay = (d: number) => {
+    setDaysOfWeek((prev) => (prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d].sort()));
+  };
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!templateId || daysOfWeek.length === 0) return;
+    setBusy(true);
+    setError("");
+    try {
+      const created = await createRecurringShifts({
+        branchId,
+        employeeId: employeeId > 0 ? employeeId : null,
+        templateId,
+        workLocationId: workLocationId || null,
+        startDate,
+        endDate,
+        daysOfWeek,
+        headcount: Math.max(1, Number(headcount) || 1),
+      });
+      onSuccess(created.length);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal open wide busy={busy} title={vi ? "Tạo lịch ca lặp theo mẫu" : "Serienschichten erstellen"} onClose={onClose}>
+      <form onSubmit={submit}>
+        <div className="modal-body space-y-4">
+          <ModalAlert tone="danger" message={error} onDismiss={() => setError("")} />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="ui-field-label">{vi ? "Mẫu ca *" : "Schichtvorlage *"}</label>
+              <select value={templateId} onChange={(e) => setTemplateId(Number(e.target.value))} className="ui-select w-full">
+                {templates.map((tmpl) => (
+                  <option key={tmpl.templateId} value={tmpl.templateId}>
+                    {tmpl.templateName} ({tmpl.localStartTime.slice(0, 5)}–{tmpl.localEndTime.slice(0, 5)})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="ui-field-label">{vi ? "Nhân viên / Ca trống" : "Mitarbeitende Person"}</label>
+              <select value={employeeId} onChange={(e) => setEmployeeId(Number(e.target.value))} className="ui-select w-full">
+                <option value={0}>{vi ? "— Ca trống (OPEN) —" : "— Offene Schicht —"}</option>
+                {employees.map((emp) => (
+                  <option key={emp.employeeId} value={emp.employeeId}>{emp.displayName} ({emp.employeeCode})</option>
+                ))}
+              </select>
+            </div>
+          </div>
+          {locations.length > 0 && (
+            <div>
+              <label className="ui-field-label">{vi ? "Địa điểm làm việc" : "Arbeitsort"}</label>
+              <select value={workLocationId} onChange={(e) => setWorkLocationId(e.target.value)} className="ui-select w-full">
+                {locations.map((loc) => (
+                  <option key={loc.id} value={loc.id}>{loc.name} ({loc.stateCode})</option>
+                ))}
+              </select>
+            </div>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="ui-field-label">{vi ? "Từ ngày" : "Von"}</label>
+              <input type="date" required value={startDate} onChange={(e) => setStartDate(e.target.value)} className="ui-input w-full" />
+            </div>
+            <div>
+              <label className="ui-field-label">{vi ? "Đến ngày" : "Bis"}</label>
+              <input type="date" required min={startDate} value={endDate} onChange={(e) => setEndDate(e.target.value)} className="ui-input w-full" />
+            </div>
+            <div>
+              <label className="ui-field-label">{vi ? "Số suất/ngày (nếu ca trống)" : "Anzahl je Tag"}</label>
+              <input type="number" min={1} max={20} value={headcount} onChange={(e) => setHeadcount(Number(e.target.value))} className="ui-input w-full" />
+            </div>
+          </div>
+          <div>
+            <span className="ui-field-label">{vi ? "Các ngày trong tuần" : "Wochentage"}</span>
+            <div className="flex flex-wrap gap-2 mt-1">
+              {dayLabels.map(([num, lbl]) => {
+                const active = daysOfWeek.includes(Number(num));
+                return (
+                  <button
+                    key={num}
+                    type="button"
+                    onClick={() => toggleDay(Number(num))}
+                    className={active ? "ui-btn ui-btn-primary ui-btn-sm" : "ui-btn ui-btn-secondary ui-btn-sm"}
+                  >
+                    {lbl}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+        <div className="modal-footer">
+          <button type="button" onClick={onClose} className="ui-btn ui-btn-secondary">{t("ui.cancel")}</button>
+          <button type="submit" disabled={busy || !templateId || daysOfWeek.length === 0} className="ui-btn ui-btn-primary">
+            {busy ? t("ui.saving") : (vi ? "Sinh lịch ca lặp" : "Serienschichten anlegen")}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function EditShiftModal({
+  shift,
+  locations,
+  onClose,
+  onSuccess,
+}: {
+  shift: Shift;
+  locations: WorkLocation[];
+  onClose: () => void;
+  onSuccess: (msg: string) => void;
+}) {
+  const { t, lang } = useI18n();
+  const vi = lang === "vi";
+  const [workDate, setWorkDate] = useState(() => berlinDate(shift.plannedStartUtc));
+  const [startTime, setStartTime] = useState(() => berlinTime(shift.plannedStartUtc));
+  const [endTime, setEndTime] = useState(() => berlinTime(shift.plannedEndUtc));
+  const [breakMinutes, setBreakMinutes] = useState(shift.plannedBreakMinutes);
+  const [workLocationId, setWorkLocationId] = useState(shift.workLocationId ?? "");
+  const [changeReason, setChangeReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const isPublished = shift.status === "PUBLISHED";
+
+  const handleSave = async (e: FormEvent) => {
+    e.preventDefault();
+    if (isPublished && changeReason.trim().length < 5) {
+      setError(vi ? "Sửa ca đã công bố bắt buộc nhập lý do >= 5 ký tự." : "Bei veröffentlichten Schichten ist eine Begründung (mind. 5 Zeichen) Pflicht.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const startIso = berlinInstant(workDate, startTime);
+      const endIso = berlinInstant(endTime < startTime ? addCalendarDays(workDate, 1) : workDate, endTime);
+      await updateShift(shift.shiftId, {
+        start: startIso,
+        end: endIso,
+        breakMinutes: Number(breakMinutes),
+        workLocationId: workLocationId || undefined,
+        changeReason: changeReason.trim() || undefined,
+      });
+      onSuccess(vi ? "Đã cập nhật ca làm việc & lưu lịch sử phiên bản." : "Schicht aktualisiert & protokolliert.");
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCancelShift = async () => {
+    if (isPublished && changeReason.trim().length < 5) {
+      setError(vi ? "Hủy ca đã công bố bắt buộc nhập lý do >= 5 ký tự." : "Begründung (mind. 5 Zeichen) für Stornierung erforderlich.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await deleteShiftWithReason(shift.shiftId, changeReason.trim() || undefined);
+      onSuccess(vi ? "Đã hủy ca làm việc & thông báo nhân sự." : "Schicht storniert.");
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal open wide busy={busy} title={`${vi ? "Chỉnh sửa ca" : "Schicht bearbeiten"} #${shift.shiftId}`} onClose={onClose}>
+      <form onSubmit={handleSave}>
+        <div className="modal-body space-y-4">
+          <ModalAlert tone="danger" message={error} onDismiss={() => setError("")} />
+          {isPublished && (
+            <div className="ui-alert ui-alert-warn text-xs">
+              {vi
+                ? "Ca đã công bố: mọi thay đổi hoặc hủy ca phải ghi rõ lý do (>=5 ký tự), lưu vào bảng shift_revisions bất biến và gửi thông báo tới nhân viên."
+                : "Veröffentlichte Schicht: Änderung/Stornierung erfordert Begründung (>=5 Zeichen) und wird revisionssicher gespeichert."}
+            </div>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="ui-field-label">{vi ? "Ngày" : "Datum"}</label>
+              <input type="date" required value={workDate} onChange={(e) => setWorkDate(e.target.value)} className="ui-input w-full" />
+            </div>
+            <div>
+              <label className="ui-field-label">{vi ? "Bắt đầu" : "Beginn"}</label>
+              <input type="time" required value={startTime} onChange={(e) => setStartTime(e.target.value)} className="ui-input w-full" />
+            </div>
+            <div>
+              <label className="ui-field-label">{vi ? "Kết thúc" : "Ende"}</label>
+              <input type="time" required value={endTime} onChange={(e) => setEndTime(e.target.value)} className="ui-input w-full" />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="ui-field-label">{vi ? "Nghỉ giải lao (phút)" : "Pause (Min.)"}</label>
+              <input type="number" min={0} step={5} value={breakMinutes} onChange={(e) => setBreakMinutes(Number(e.target.value))} className="ui-input w-full" />
+            </div>
+            {locations.length > 0 && (
+              <div>
+                <label className="ui-field-label">{vi ? "Địa điểm" : "Arbeitsort"}</label>
+                <select value={workLocationId} onChange={(e) => setWorkLocationId(e.target.value)} className="ui-select w-full">
+                  <option value="">—</option>
+                  {locations.map((loc) => (
+                    <option key={loc.id} value={loc.id}>{loc.name} ({loc.stateCode})</option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+          <div>
+            <label className="ui-field-label">
+              {isPublished ? (vi ? "Lý do thay đổi/hủy *" : "Änderungsgrund *") : (vi ? "Lý do (tùy chọn)" : "Notiz (optional)")}
+            </label>
+            <textarea
+              rows={2}
+              value={changeReason}
+              onChange={(e) => setChangeReason(e.target.value)}
+              placeholder={vi ? "Tối thiểu 5 ký tự khi sửa/hủy ca đã công bố..." : "Mind. 5 Zeichen bei veröffentlichten Schichten..."}
+              className="ui-textarea w-full"
+            />
+          </div>
+        </div>
+        <div className="modal-footer flex-wrap gap-2">
+          <button type="button" onClick={onClose} className="ui-btn ui-btn-secondary">{t("ui.cancel")}</button>
+          <button type="button" disabled={busy} onClick={() => void handleCancelShift()} className="ui-btn ui-btn-danger">
+            {vi ? "Hủy ca này" : "Schicht stornieren"}
+          </button>
+          <button type="submit" disabled={busy} className="ui-btn ui-btn-primary">
+            {busy ? t("ui.saving") : (vi ? "Lưu cập nhật" : "Änderung speichern")}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function ShiftRevisionsModal({ branchId, onClose }: { branchId: string; onClose: () => void }) {
+  const { t, lang } = useI18n();
+  const vi = lang === "vi";
+  const [revs, setRevs] = useState<ShiftRevision[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    listShiftRevisions(branchId)
+      .then((res) => {
+        if (active) setRevs(res);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [branchId]);
+
+  return (
+    <Modal open wide title={vi ? "Lịch sử thay đổi & phiên bản lịch ca" : "Schicht-Änderungshistorie"} onClose={onClose}>
+      <div className="modal-body space-y-2 max-h-96 overflow-y-auto">
+        {loading ? (
+          <p className="text-xs" style={{ color: "var(--muted)" }}>{vi ? "Đang tải..." : "Lädt..."}</p>
+        ) : revs.length === 0 ? (
+          <EmptyPanel icon={History} title={vi ? "Chưa có thay đổi phiên bản nào" : "Keine Änderungen protokolliert"} />
+        ) : (
+          revs.map((rv) => (
+            <div key={rv.revisionId} className="ui-card text-xs space-y-1">
+              <div className="flex justify-between gap-2">
+                <b>#{rv.shiftId} · v{rv.versionNumber} · {rv.actionType}</b>
+                <span className="font-mono" style={{ color: "var(--muted)" }}>{rv.createdAtUtc.slice(0, 19).replace("T", " ")}</span>
+              </div>
+              {rv.changeReason && <p>{rv.changeReason}</p>}
+            </div>
+          ))
+        )}
+      </div>
+      <div className="modal-footer">
+        <button type="button" onClick={onClose} className="ui-btn ui-btn-secondary">{t("ui.close")}</button>
       </div>
     </Modal>
   );

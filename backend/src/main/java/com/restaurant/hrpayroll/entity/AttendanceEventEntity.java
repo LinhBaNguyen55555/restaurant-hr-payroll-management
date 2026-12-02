@@ -36,6 +36,42 @@ public class AttendanceEventEntity {
   @Column(name = "is_offline_sync", nullable = false)
   public Boolean isOfflineSync = false;
 
+  @Column(name = "client_request_id", length = 80)
+  public String clientRequestId;
+
+  @Column(name = "client_event_time_utc")
+  public Instant clientEventTimeUtc;
+
+  @Column(name = "server_received_at_utc")
+  public Instant serverReceivedAtUtc;
+
+  @Column(name = "latitude")
+  public Double latitude;
+
+  @Column(name = "longitude")
+  public Double longitude;
+
+  @Column(name = "gps_accuracy_meters")
+  public Double gpsAccuracyMeters;
+
+  @Column(name = "geofence_distance_meters")
+  public Double geofenceDistanceMeters;
+
+  @Column(name = "geofence_status", length = 30)
+  public String geofenceStatus;
+
+  @Column(name = "face_match_score")
+  public Double faceMatchScore;
+
+  @Column(name = "face_verification_status", length = 30)
+  public String faceVerificationStatus;
+
+  @Column(name = "liveness_verified", nullable = false)
+  public Boolean livenessVerified = false;
+
+  @Column(name = "fallback_reason", length = 500)
+  public String fallbackReason;
+
   @Column(name = "notes", length = 500)
   public String notes;
 

@@ -27,6 +27,8 @@ export type LegalEntity = Row & {
   registrationNumber: string;
   address: string;
   active: boolean;
+  restaurantRestExceptionEnabled?: boolean;
+  minFreeSundaysPerYear?: number;
 };
 export type Branch = Row & {
   code: string;
@@ -38,6 +40,10 @@ export type Branch = Row & {
   timezone: string;
   active: boolean;
   accent: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  geofenceRadiusMeters?: number;
+  geofenceMode?: "WARN_ONLY" | "STRICT" | string;
 };
 export type WorkLocation = Row & {
   branchId: string;
@@ -46,6 +52,10 @@ export type WorkLocation = Row & {
   stateCode: string;
   timezone: string;
   active: boolean;
+  latitude?: number | null;
+  longitude?: number | null;
+  geofenceRadiusMeters?: number;
+  geofenceMode?: "WARN_ONLY" | "STRICT" | string;
 };
 export type Employee = Row & {
   name: string;
@@ -138,9 +148,78 @@ export function translateErrorMessage(message: string): string {
       return false;
     }
   })();
-  if (!isVi || !message) return message;
-
+  if (!message) return message;
   const m = message.trim();
+
+  if (!isVi) {
+    const viToDe: Array<[string, string]> = [
+      ["Quá nhiều lần thử", "Zu viele Anmeldeversuche. Bitte in 15 Minuten erneut versuchen."],
+      ["Bạn đang trong ca làm việc", "Sie sind bereits eingestempelt. Bitte zuerst ausstempeln."],
+      ["Bạn chưa thực hiện Check-in", "Bitte zuerst einstempeln."],
+      ["Bạn phải Check-in vào ca trước khi bấm nghỉ giải lao", "Bitte zuerst zur Schicht einstempeln."],
+      ["Bạn đang trong thời gian nghỉ giải lao", "Eine Pause läuft bereits."],
+      ["Không có phiên nghỉ giải lao nào đang diễn ra", "Keine laufende Pause gefunden."],
+      ["Cần có ca đã công bố khi làm việc tại nhiều chi nhánh", "Bei mehreren Standorten wird eine veröffentlichte Schicht benötigt."],
+      ["Chưa có phân công chi nhánh hiệu lực", "Keine gültige Standortzuweisung gefunden."],
+      ["Kỳ công đến ngày này đã được chốt khóa", "Der Abrechnungszeitraum bis zu diesem Datum ist bereits gesperrt."],
+      ["Khoảng giờ đã có bảng công", "Für diesen Zeitraum existiert bereits ein Stundennachweis."],
+      ["Khoảng giờ đề nghị điều chỉnh trùng với bảng công khác", "Der beantragte Zeitraum überschneidet sich mit einem anderen Nachweis."],
+      ["Giờ mới sau điều chỉnh trùng với bảng công khác", "Die neue Zeit überschneidet sich mit einem anderen Stundennachweis."],
+      ["Bảng công đã có yêu cầu đang chờ xử lý", "Für diesen Nachweis liegt bereits ein offener Änderungsantrag vor."],
+      ["Chưa thay đổi giờ công hoặc giờ nghỉ", "Keine Änderung an Arbeits- oder Pausenzeit festgestellt."],
+      ["Vi phạm quy tắc SoD", "SoD-Verstoß: Eigene Anträge oder Nachweise dürfen nicht selbst genehmigt werden."],
+      ["Vi phạm SoD", "SoD-Verstoß: Eigene Ausnahmen dürfen nicht selbst gelöst werden."],
+      ["quy tắc SoD", "SoD-Verstoß: Sie dürfen eigene Anträge nicht selbst bearbeiten."],
+      ["chênh lệch thời gian > 60 phút", "Abweichung > 60 Minuten erfordert eine Genehmigung durch HR oder Admin."],
+      ["Cần duyệt mọi bảng công của kỳ trước khi khóa", "Alle Nachweise müssen vor der Periodensperre genehmigt sein."],
+      ["Bảng công chưa đủ điều kiện duyệt", "Nachweis ist nicht genehmigungsfähig (offene Ausnahmen oder unvollständig)."],
+      ["Bảng công đang có yêu cầu điều chỉnh chờ duyệt", "Offener Änderungsantrag muss zuerst bearbeitet werden."],
+      ["Vi phạm luật lao động Đức", "Verstoß gegen deutsches Arbeitsrecht (ArbZG/JArbSchG/MuSchG)."],
+      ["Giờ kết thúc ca phải sau giờ bắt đầu", "Schichtende muss nach Schichtbeginn liegen."],
+      ["Nhân viên có lịch nghỉ trùng ca", "Überschneidung mit genehmigtem Urlaub oder Krankmeldung."],
+      ["Nhân viên có ngày nghỉ bù ArbZG trùng ca", "Überschneidung mit gesetzlichem Ersatzruhetag (ArbZG §11)."],
+      ["Chỉ có thể xóa ca nháp", "Nur Entwurfsschichten können gelöscht werden."],
+      ["Không thể công bố lịch do có vi phạm luật lao động Đức", "Veröffentlichung wegen verbindlicher Arbeitsrechtsverstöße (Blocker) blockiert."],
+      ["Bạn chỉ có thể yêu cầu đổi ca của chính mình", "Schichttausch kann nur für eigene veröffentlichte Schichten beantragt werden."],
+      ["Không thể yêu cầu đổi ca đã bắt đầu", "Bereits begonnene oder vergangene Schichten können nicht getauscht werden."],
+      ["Ca làm việc này đã phát sinh dữ liệu chấm công", "Für diese Schicht liegen bereits Zeiterfassungsdaten vor."],
+      ["Không thể phê duyệt đổi ca", "Schichttausch verstößt gegen Arbeitszeit- oder Schutzvorschriften."],
+      ["Không thể tự phê duyệt yêu cầu đổi ca", "Eigene Tauschanfragen können nicht selbst genehmigt werden."],
+      ["Ca làm việc này đang có yêu cầu đổi ca chờ duyệt", "Für diese Schicht liegt bereits eine offene Tauschanfrage vor."],
+      ["Không tìm thấy nhân viên", "Mitarbeitendenprofil nicht gefunden."],
+      ["Không tìm thấy bảng", "Stundennachweis nicht gefunden."],
+      ["Khoảng ngày không có ngày làm việc", "Der Zeitraum enthält keine abrechenbaren Arbeitstage."],
+      ["Số ngày yêu cầu vượt số dư phép hiệu lực", "Beantragte Tage übersteigen das gültige Resturlaubskontingent."],
+      ["Chưa có số dư phép năm đã duyệt", "Kein genehmigtes Jahresurlaubskontingent für dieses Jahr vorhanden."],
+      ["Ngày nghỉ bù phải là ngày làm việc từ Thứ 2 đến Thứ 7", "Ersatzruhetag muss ein Werktag (Mo–Sa) sein, kein Sonntag."],
+      ["Không thể chọn ngày lễ làm ngày nghỉ bù", "Ein Feiertag kann nicht als Ersatzruhetag gewählt werden."],
+      ["Ngày nghỉ bù bị trùng với lịch nghỉ", "Der gewählte Ersatzruhetag überschneidet sich mit einer Abwesenheit."],
+      ["Ngày nghỉ bù phải sau ngày làm việc", "Ersatzruhetag muss nach dem Arbeitstag, innerhalb der Frist und schichtfrei sein."],
+      ["Thu nhập dự kiến vượt quá trần Minijob", "Voraussichtlicher Monatsverdienst überschreitet die Minijob-Grenze."],
+      ["Lương tháng quy đổi giờ thấp hơn lương tối thiểu", "Umgerechneter Stundenlohn liegt unter dem gesetzlichen Mindestlohn (MiLoG)."],
+      ["Chỉ tính phụ cấp cho bảng công đã duyệt và chưa khóa", "SFN-Zuschläge können nur für genehmigte, ungesperrte Nachweise berechnet werden."],
+      ["Thiếu khoảng nghỉ", "Pausenzeitraum nicht erfasst."],
+      ["Thiếu thời điểm bắt đầu hoặc kết thúc nghỉ", "Pausenbeginn/-ende fehlen für die SFN-Segmentierung."],
+      ["Nhân viên không ở trạng thái đang làm việc", "Mitarbeitender ist nicht im aktiven Beschäftigungsstatus."],
+      ["Không tìm thấy chi nhánh", "Standort nicht gefunden."],
+      ["Vị trí GPS hiện tại cách", "Aktueller GPS-Standort liegt außerhalb des zulässigen Geofence-Radius."],
+      ["yêu cầu bật GPS chính xác", "Dieser Standort erfordert ein aktives GPS-Signal (Genauigkeit <= 300 m)."],
+      ["Tọa độ GPS phải có đầy đủ latitude và longitude", "GPS-Koordinaten müssen sowohl Breiten- als auch Längengrad enthalten."],
+      ["Tọa độ GPS không hợp lệ", "Ungültige GPS-Koordinaten."],
+      ["Vui lòng đồng ý điều khoản sinh trắc học", "Bitte zuerst der DSGVO Art. 9 Einwilligung zur Gesichtserfassung zustimmen."],
+      ["Chưa vượt qua kiểm tra thực thể sống", "Liveness-Prüfung nicht bestanden. Bitte blinzeln oder den Kopf leicht bewegen."],
+      ["Cần cung cấp 1–5 mẫu vector", "Bitte 1–5 gültige Gesichtsmerkmalsvektoren (128D) übermitteln."],
+      ["Nhân viên chưa có mẫu khuôn mặt hợp lệ", "Mitarbeitende hat noch kein gültiges, eingewilligtes Gesichtsprofil."],
+      ["Trạng thái hồ sơ sinh trắc học không thể kích hoạt", "Status des Biometrie-Profils erlaubt keine Aktivierung."],
+      ["Vi phạm SoD: Không thể tự phê duyệt hồ sơ khuôn mặt", "SoD-Verstoß: Eigenes Biometrie-Profil darf nicht selbst genehmigt werden."],
+      ["Thời điểm đồng bộ offline không được nằm trong tương lai", "Offline-Zeitstempel darf nicht in der Zukunft liegen."],
+      ["Sự kiện offline quá 7 ngày", "Offline-Buchung ist älter als 7 Tage. Bitte Änderungsantrag über den Abgleich stellen."],
+    ];
+    for (const [prefix, deText] of viToDe) {
+      if (m.includes(prefix)) return deText;
+    }
+    return message;
+  }
 
   if (m.includes("Zu viele Versuche") || m.includes("in 15 Minuten")) {
     return "Quá nhiều lần thử đăng nhập. Vui lòng thử lại sau 15 phút.";
@@ -210,29 +289,58 @@ export function translateErrorMessage(message: string): string {
   return message;
 }
 
+let csrfPromise: Promise<string> | null = null;
+
+async function ensureCsrfToken(forceRefresh = false): Promise<string> {
+  if (forceRefresh) {
+    csrf = "";
+    csrfPromise = null;
+  }
+  if (csrf) return csrf;
+  if (!csrfPromise) {
+    csrfPromise = (async () => {
+      const r = await fetch("/api/v1/auth/csrf", { credentials: "same-origin" });
+      if (!r.ok) {
+        csrfPromise = null;
+        throw new ApiError(translateErrorMessage("Server nicht erreichbar."), r.status);
+      }
+      const data = await r.json();
+      csrf = data.token;
+      csrfPromise = null;
+      return csrf;
+    })();
+  }
+  return csrfPromise;
+}
+
 export async function api<T>(
   path: string,
   method = "GET",
   body?: unknown,
+  retried = false,
 ): Promise<T> {
   try {
-    if (method !== "GET" && !csrf) {
-      const r = await fetch("/api/v1/auth/csrf");
-      if (!r.ok) throw new ApiError(translateErrorMessage("Server nicht erreichbar."), r.status);
-      csrf = (await r.json()).token;
-    }
+    const token = method !== "GET" ? await ensureCsrfToken() : "";
     const r = await fetch(`/api/v1${path}`, {
       method,
       credentials: "same-origin",
       headers: {
         "Content-Type": "application/json",
-        ...(method !== "GET" ? { "X-XSRF-TOKEN": csrf } : {}),
+        ...(method !== "GET" ? { "X-XSRF-TOKEN": token } : {}),
       },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
     const data = await r.json().catch(() => ({}));
     if (!r.ok) {
-      if (r.status === 403) csrf = "";
+      if (r.status === 403) {
+        const rawMsg = String(data.message || "");
+        const likelyCsrf = method !== "GET" && !retried && (!rawMsg || rawMsg.includes("Sicherheitstoken") || rawMsg.includes("CSRF"));
+        if (likelyCsrf) {
+          csrf = "";
+          await ensureCsrfToken(true);
+          return api<T>(path, method, body, true);
+        }
+      }
       const raw = data.message || "Die Anfrage konnte nicht verarbeitet werden.";
       throw new ApiError(
         translateErrorMessage(raw),
@@ -266,15 +374,32 @@ export const activeOn = (
   a: { validFrom: string; validTo: string | null },
   date = today(),
 ) => a.validFrom <= date && (!a.validTo || a.validTo >= date);
-export const dateDE = (s: string | null | undefined) =>
+export const dateDE = (s: string | null | undefined, lang: "vi" | "de" = "de") =>
   s
-    ? new Intl.DateTimeFormat("de-DE", {
+    ? new Intl.DateTimeFormat(lang === "vi" ? "vi-VN" : "de-DE", {
         timeZone: "Europe/Berlin",
         day: "2-digit",
         month: "2-digit",
         year: "numeric",
       }).format(new Date(s.length === 10 ? `${s}T12:00:00Z` : s))
-    : "Unbefristet";
+    : (lang === "vi" ? "Không thời hạn" : "Unbefristet");
+
+const AUDIT_TEXT_VI: Record<string, string> = {
+  "Sitzung gestartet": "Đăng nhập phiên làm việc",
+  "Sitzung beendet": "Đăng xuất phiên làm việc",
+  "Authenticator bestätigt": "Đã xác thực TOTP Authenticator",
+  "Passwort aktualisiert": "Đã cập nhật mật khẩu",
+  "Stammzuordnung": "Phân công mặc định",
+};
+
+export function translateAuditDetail(detail: string | null | undefined, lang: "vi" | "de"): string {
+  if (!detail) return "";
+  if (lang !== "vi") return detail;
+  if (AUDIT_TEXT_VI[detail]) return AUDIT_TEXT_VI[detail];
+  return detail
+    .replace(" · Standort eingerichtet", " · Đã thiết lập chi nhánh")
+    .replace("Atelier Arbeitsbereich eingerichtet", "Đã thiết lập không gian Atelier");
+}
 export const initials = (name: string) =>
   name
     .split(" ")
@@ -373,25 +498,65 @@ export type ShiftTemplate = {
   localEndTime: string;
   endsNextDay: boolean;
   defaultBreakMinutes: number;
+  requiredHeadcount?: number;
 };
 
 export type Shift = {
   shiftId: number;
-  employeeId: number;
+  employeeId: number | null;
   employeeCode: string;
   employeeName: string;
   branchId: string;
+  workLocationId?: string | null;
+  workLocationName?: string | null;
   templateId: number | null;
   templateName: string | null;
   plannedStartUtc: string;
   plannedEndUtc: string;
   plannedBreakMinutes: number;
-  status: "DRAFT" | "PUBLISHED" | "CANCELLED";
+  status: "DRAFT" | "OPEN" | "PUBLISHED" | "CANCELLED" | "LEAVE_APPROVED" | "SICK_LEAVE";
   publishedAtUtc: string | null;
   versionNumber: number;
+  lastChangeReason?: string | null;
   durationMinutes: number;
   isSunday: boolean;
   positionName: string | null;
+};
+
+export type ShiftRevision = {
+  revisionId: number;
+  shiftId: number;
+  branchId: string;
+  versionNumber: number;
+  actionType: string;
+  changedByUserId: string | null;
+  changeReason: string | null;
+  previousStartUtc: string | null;
+  previousEndUtc: string | null;
+  previousEmployeeId: number | null;
+  newStartUtc: string | null;
+  newEndUtc: string | null;
+  newEmployeeId: number | null;
+  createdAtUtc: string;
+};
+
+export type ShiftClaimRequest = {
+  claimId: number;
+  shiftId: number;
+  branchId: string;
+  workLocationName: string | null;
+  plannedStartUtc: string | null;
+  plannedEndUtc: string | null;
+  plannedBreakMinutes: number | null;
+  employeeId: number;
+  employeeCode: string;
+  employeeName: string;
+  status: "PENDING_MANAGER" | "APPROVED" | "REJECTED" | "CANCELLED";
+  note: string | null;
+  reviewedByUserId: string | null;
+  decisionNotes: string | null;
+  reviewedAtUtc: string | null;
+  createdAtUtc: string;
 };
 
 export type LaborLawViolation = {
@@ -453,6 +618,17 @@ export type ImportResult = {
 
 // --- F04 & F05: ATTENDANCE & RECONCILIATION TYPES ---
 
+export type GeofenceTarget = {
+  branchId: string;
+  branchName: string;
+  workLocationId: string | null;
+  locationName: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  radiusMeters: number;
+  mode: "WARN_ONLY" | "STRICT" | string;
+};
+
 export type AttendanceStatus = {
   isCheckedIn: boolean;
   isOnBreak: boolean;
@@ -465,6 +641,8 @@ export type AttendanceStatus = {
   workedMinutes: number;
   currentShiftId: number | null;
   shiftInfo: string | null;
+  geofenceTarget?: GeofenceTarget | null;
+  faceProfileStatus?: string | null;
 };
 
 export type BreakRecord = {
@@ -508,6 +686,22 @@ export type Timesheet = {
   status: "OPEN" | "PENDING_APPROVAL" | "APPROVED" | "REJECTED" | "LOCKED";
   hasException: boolean;
   isLocked: boolean;
+  checkinLatitude?: number | null;
+  checkinLongitude?: number | null;
+  checkinAccuracyMeters?: number | null;
+  checkinDistanceMeters?: number | null;
+  checkinGeofenceStatus?: string | null;
+  checkinFaceStatus?: string | null;
+  checkinFaceScore?: number | null;
+  checkinLivenessVerified?: boolean;
+  checkoutLatitude?: number | null;
+  checkoutLongitude?: number | null;
+  checkoutAccuracyMeters?: number | null;
+  checkoutDistanceMeters?: number | null;
+  checkoutGeofenceStatus?: string | null;
+  checkoutFaceStatus?: string | null;
+  checkoutFaceScore?: number | null;
+  checkoutLivenessVerified?: boolean;
   breaks: BreakRecord[];
   exceptions: AttendanceException[];
 };
@@ -545,6 +739,14 @@ export type ReconciliationItem = {
   hasException: boolean;
   isLocked: boolean;
   recalculationRequired: boolean;
+  checkinDistanceMeters?: number | null;
+  checkinGeofenceStatus?: string | null;
+  checkinFaceStatus?: string | null;
+  checkinFaceScore?: number | null;
+  checkoutDistanceMeters?: number | null;
+  checkoutGeofenceStatus?: string | null;
+  checkoutFaceStatus?: string | null;
+  checkoutFaceScore?: number | null;
   exceptions: AttendanceException[];
 };
 
@@ -593,6 +795,7 @@ export type LeaveBalance = {
   usedDays: number;
   remainingDays: number;
   expiryDate: string | null;
+  approvalStatus?: string;
 };
 
 export type LeaveRequest = {
@@ -606,11 +809,15 @@ export type LeaveRequest = {
   startDate: string;
   endDate: string;
   requestedDays: number;
+  dayFraction?: "FULL_DAY" | "HALF_DAY_AM" | "HALF_DAY_PM";
   reason: string;
-  status: "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED";
+  status: "PENDING" | "APPROVED" | "REJECTED" | "CANCEL_REQUESTED" | "CANCELLED";
   reviewNotes: string | null;
   reviewedByName: string | null;
   reviewedAtUtc: string | null;
+  cancelReason?: string | null;
+  cancelledByUserId?: string | null;
+  cancelledAtUtc?: string | null;
   createdAtUtc: string;
 };
 
@@ -621,11 +828,15 @@ export type SicknessAbsence = {
   employeeCode: string;
   startDate: string;
   endDate: string;
+  durationDays?: number;
   confidentialDocumentRef: string | null;
   hasMedicalCertificate: boolean;
+  certificateDate?: string | null;
   isContinuedPayEligible: boolean;
   isChildSickLeave: boolean;
+  grossPayImpactPercent?: number;
   verificationStatus: string;
+  notes?: string | null;
   createdAtUtc: string;
 };
 
@@ -633,13 +844,27 @@ export type CompensatoryRest = {
   restId: number;
   employeeId: number;
   employeeName: string;
+  employeeCode?: string;
+  branchId?: string;
   relatedWorkDate: string;
-  restKind: "SUNDAY_COMPENSATION" | "HOLIDAY_COMPENSATION";
+  restKind: "SUNDAY_COMPENSATION" | "HOLIDAY_COMPENSATION" | "REST_10H_COMPENSATION";
   deadlineDate: string;
   status: string;
   restDate: string | null;
+  policyReference?: string;
+  notes?: string | null;
   daysUntilDeadline: number;
   isOverdue: boolean;
+};
+
+export type NotificationItem = {
+  notificationId: number;
+  recipientUserId: number;
+  notificationType: string;
+  title: string;
+  message: string;
+  status: string;
+  createdAtUtc: string;
 };
 
 export type PublicHoliday = {
@@ -727,8 +952,18 @@ export const createLeaveRequest = (body: {
   leaveTypeId: number;
   startDate: string;
   endDate: string;
+  dayFraction?: "FULL_DAY" | "HALF_DAY_AM" | "HALF_DAY_PM";
   reason: string;
 }) => api<LeaveRequest>("/leaves/requests", "POST", body);
+
+export const cancelLeaveRequest = (requestId: number, reason?: string) =>
+  api<LeaveRequest>(`/leaves/requests/${requestId}/cancel`, "POST", { reason });
+
+export const approveLeaveCancellation = (requestId: number, notes?: string) =>
+  api<LeaveRequest>(`/leaves/requests/${requestId}/cancel/approve`, "POST", { notes });
+
+export const rejectLeaveCancellation = (requestId: number, notes?: string) =>
+  api<LeaveRequest>(`/leaves/requests/${requestId}/cancel/reject`, "POST", { notes });
 
 export const approveLeaveRequest = (requestId: number, notes?: string) =>
   api<LeaveRequest>(`/leaves/requests/${requestId}/approve`, "POST", { notes });
@@ -762,9 +997,10 @@ export const completeCompensatoryRest = (restId: number, restDate: string) =>
   api<CompensatoryRest>(`/leaves/compensatory-rests/${restId}/fulfill`, "POST", { restDate });
 
 // API calls for Allowance (F07)
-export const getPublicHolidays = (branchId: string, year?: number) => {
+export const getPublicHolidays = (branchId?: string, year?: number, stateCode?: string) => {
   const p = new URLSearchParams();
-  if (branchId) p.set("branchId", String(branchId));
+  if (stateCode) p.set("stateCode", stateCode);
+  else if (branchId) p.set("branchId", String(branchId));
   if (year) p.set("year", String(year));
   return api<PublicHoliday[]>(`/allowances/holidays?${p.toString()}`);
 };
@@ -786,5 +1022,356 @@ export const getBranchAllowanceSummary = (
   if (toDate) p.set("toDate", toDate);
   return api<BranchAllowanceSummary>(`/allowances/branch-summary?${p.toString()}`);
 };
+
+export const addContractRevision = (
+  employeeId: number,
+  body: {
+    contractNumber?: string;
+    contractType: string;
+    payType: string;
+    startDate: string;
+    endDate?: string | null;
+    standardWeeklyMinutes: number;
+    collectiveAgreementReference?: string;
+  },
+) => api<void>(`/workforce/employees/${employeeId}/contracts`, "POST", body);
+
+export const addWageRevision = (
+  contractId: number,
+  body: {
+    validFrom: string;
+    validTo?: string | null;
+    grossHourlyEur?: number | null;
+    grossMonthlyEur?: number | null;
+    sfnApprovedHourlyBaseEur?: number | null;
+    currencyCode?: string;
+  },
+) => api<void>(`/workforce/contracts/${contractId}/wages`, "POST", body);
+
+export const addWorkRestriction = (
+  employeeId: number,
+  body: {
+    restrictionType: string;
+    validFrom: string;
+    validTo?: string | null;
+    maxDailyMinutes?: number | null;
+    maxWeeklyMinutes?: number | null;
+    allowNightShift: boolean;
+    allowSunday: boolean;
+    schedulingRuleSummary: string;
+    confidentialNotes?: string | null;
+  },
+) => api<void>(`/workforce/employees/${employeeId}/restrictions`, "POST", body);
+
+export const getMyNotifications = () => api<NotificationItem[]>("/workforce/notifications");
+export const getMyChangeRequests = () => api<AttendanceChangeRequest[]>("/reconciliation/my-change-requests");
+export const resolveAttendanceException = (exceptionId: number, notes?: string) =>
+  api<{ success: boolean; message: string }>(`/reconciliation/exceptions/${exceptionId}/resolve`, "POST", { notes });
+export const createShiftTemplate = (body: {
+  branchId: string;
+  templateCode: string;
+  templateName: string;
+  localStartTime: string;
+  localEndTime: string;
+  endsNextDay: boolean;
+  defaultBreakMinutes: number;
+  requiredHeadcount?: number;
+}) => api<ShiftTemplate>("/scheduling/templates", "POST", body);
+export const approveLeaveBalance = (body: {
+  employeeId: number;
+  year: number;
+  entitledDays: number;
+  carriedDays: number;
+}) => api<LeaveBalance>("/leaves/balances", "POST", body);
+
+// F03 Gaps: Recurring, Edit/Cancel Published, Revisions & Open Shift Claims
+export const createRecurringShifts = (body: {
+  branchId: string;
+  employeeId?: number | null;
+  templateId: number;
+  workLocationId?: string | null;
+  startDate: string;
+  endDate: string;
+  daysOfWeek: number[];
+  headcount?: number;
+}) => api<Shift[]>("/scheduling/shifts/recurring", "POST", body);
+
+export const updateShift = (shiftId: number, body: {
+  start?: string;
+  end?: string;
+  breakMinutes?: number;
+  workLocationId?: string;
+  changeReason?: string;
+}) => api<Shift>(`/scheduling/shifts/${shiftId}`, "PUT", body);
+
+export const deleteShiftWithReason = (shiftId: number, reason?: string) =>
+  api<void>(`/scheduling/shifts/${shiftId}${reason ? `?reason=${encodeURIComponent(reason)}` : ""}`, "DELETE");
+
+export const listShiftRevisions = (branchId: string) =>
+  api<ShiftRevision[]>(`/scheduling/revisions?branchId=${encodeURIComponent(branchId)}`);
+
+export const listOpenShifts = (start: string, end: string, branchId?: string) => {
+  const p = new URLSearchParams({ start, end });
+  if (branchId) p.set("branchId", branchId);
+  return api<Shift[]>(`/scheduling/open-shifts?${p.toString()}`);
+};
+
+export const claimOpenShift = (shiftId: number, note?: string) =>
+  api<ShiftClaimRequest>(`/scheduling/open-shifts/${shiftId}/claim`, "POST", { note });
+
+export const listClaimRequests = (branchId?: string) =>
+  api<ShiftClaimRequest[]>(`/scheduling/claim-requests${branchId ? `?branchId=${encodeURIComponent(branchId)}` : ""}`);
+
+export const approveClaimRequest = (claimId: number, reason?: string) =>
+  api<ShiftClaimRequest>(`/scheduling/claim-requests/${claimId}/approve`, "POST", { reason });
+
+export const rejectClaimRequest = (claimId: number, reason?: string) =>
+  api<ShiftClaimRequest>(`/scheduling/claim-requests/${claimId}/reject`, "POST", { reason });
+
+// F04 Gap: Missing Check-out Scan
+export const scanMissingCheckouts = (branchId: string) =>
+  api<{ success: boolean; flaggedCount: number }>(`/attendance/scan-missing-checkouts?branchId=${encodeURIComponent(branchId)}`, "POST");
+
+// F07 & F14.01: Allowance Policies & Versioning
+export type AllowanceRateConfig = {
+  allowanceRateId?: number;
+  allowanceCode: string;
+  paymentPercent: number;
+  stackingGroup?: string;
+  stackingBehavior?: string;
+};
+
+export type AllowancePolicy = {
+  policyId: number;
+  legalEntityId: string;
+  policyCode: string;
+  validFrom: string;
+  validTo: string | null;
+  approvalStatus: string;
+  approvedByUserId: string | null;
+  referenceDocument: string;
+  stackingMode: "ADDITIVE" | "PRIORITY_MAX";
+  versionNumber: number;
+  description: string | null;
+  rates: AllowanceRateConfig[];
+};
+
+export const getAllowancePolicies = (legalEntityId?: string) =>
+  api<AllowancePolicy[]>(`/allowances/policies${legalEntityId ? `?legalEntityId=${encodeURIComponent(legalEntityId)}` : ""}`);
+
+export const saveAllowancePolicy = (body: {
+  legalEntityId: string;
+  policyCode: string;
+  validFrom: string;
+  validTo?: string | null;
+  stackingMode: "ADDITIVE" | "PRIORITY_MAX";
+  referenceDocument?: string;
+  description?: string;
+  rates: AllowanceRateConfig[];
+}) => api<AllowancePolicy>("/allowances/policies", "POST", body);
+
+// F08: Compliance Monitoring Types & API
+export type ComplianceIncident = {
+  incidentId: number;
+  employeeId: number;
+  employeeName: string;
+  employeeCode: string;
+  branchId: string;
+  branchName: string;
+  shiftId: number | null;
+  timesheetId: number | null;
+  sourcePhase: "PLANNED" | "ACTUAL";
+  ruleCode: string;
+  legalReference: string | null;
+  ruleVersion: string;
+  employeeGroup: "ADULT" | "YOUTH" | "MATERNITY" | "RESTRICTED" | "PROTECTED_GROUP";
+  workDate: string | null;
+  severity: "INFO" | "WARNING" | "BLOCKER";
+  status: "OPEN" | "ACKNOWLEDGED" | "IN_REVIEW" | "RESOLVED_JUSTIFIED" | "REMEDIATED" | "ESCALATED_HR";
+  detailsVi: string;
+  detailsDe: string;
+  justificationNotes: string | null;
+  evidenceUrl: string | null;
+  resolutionOutcome: string | null;
+  requiresHrSignoff: boolean;
+  resolvedByUserId: string | null;
+  resolvedAtUtc: string | null;
+  createdAtUtc: string;
+};
+
+export type ComplianceHistoryEntry = {
+  historyId: number;
+  incidentId: number;
+  actionType: string;
+  previousStatus: string | null;
+  newStatus: string;
+  actorUserId: string;
+  actorRole: string | null;
+  justificationNotes: string | null;
+  evidenceUrl: string | null;
+  createdAtUtc: string;
+};
+
+export type EmployeeComplianceMonitoring = {
+  employeeId: number;
+  employeeName: string;
+  employeeCode: string;
+  branchId: string;
+  branchName: string;
+  employeeGroup: string;
+  avgWindowStart: string;
+  avgWindowEnd: string;
+  avgWindowMinutes: number;
+  avgHoursPerWorkday: number;
+  avgMaxAllowedMinutes: number;
+  exceedsAverage8h: boolean;
+  workedSundaysYear: number;
+  freeSundaysRemaining: number;
+  minRequiredFreeSundays: number;
+  freeSundayRisk: boolean;
+  openCompensatoryRestCount: number;
+  overdueCompensatoryRestCount: number;
+};
+
+export type ComplianceRule = {
+  complianceRuleId: number;
+  ruleCode: string;
+  validFrom: string;
+  validTo: string | null;
+  legalReference: string;
+  reviewStatus: string;
+  titleVi: string | null;
+  titleDe: string | null;
+  defaultSeverity: string;
+  ruleVersion: string;
+};
+
+export type ComplianceDashboard = {
+  kpis: {
+    totalIncidents: number;
+    openCount: number;
+    inReviewCount: number;
+    blockerCount: number;
+    warningCount: number;
+    resolvedCount: number;
+    overdueRestCount: number;
+    avgWindowBreaches: number;
+    freeSundayAlerts: number;
+  };
+  incidents: ComplianceIncident[];
+  employeeMonitoring: EmployeeComplianceMonitoring[];
+  rules: ComplianceRule[];
+  restaurantRestExceptionEnabled: boolean;
+  minFreeSundaysPerYear: number;
+};
+
+export const getComplianceDashboard = (params: {
+  branchId?: string;
+  fromDate?: string;
+  toDate?: string;
+  severity?: string;
+  sourcePhase?: string;
+  employeeGroup?: string;
+  status?: string;
+}) => {
+  const p = new URLSearchParams();
+  if (params.branchId) p.set("branchId", params.branchId);
+  if (params.fromDate) p.set("fromDate", params.fromDate);
+  if (params.toDate) p.set("toDate", params.toDate);
+  if (params.severity) p.set("severity", params.severity);
+  if (params.sourcePhase) p.set("sourcePhase", params.sourcePhase);
+  if (params.employeeGroup) p.set("employeeGroup", params.employeeGroup);
+  if (params.status) p.set("status", params.status);
+  return api<ComplianceDashboard>(`/compliance/dashboard?${p.toString()}`);
+};
+
+export const scanCompliance = (branchId?: string, fromDate?: string, toDate?: string) => {
+  const p = new URLSearchParams();
+  if (branchId) p.set("branchId", branchId);
+  if (fromDate) p.set("fromDate", fromDate);
+  if (toDate) p.set("toDate", toDate);
+  return api<{ success: boolean; scannedBranches: number }>(`/compliance/scan?${p.toString()}`, "POST");
+};
+
+export const getComplianceIncidentHistory = (incidentId: number) =>
+  api<ComplianceHistoryEntry[]>(`/compliance/incidents/${incidentId}/history`);
+
+export const acknowledgeComplianceIncident = (incidentId: number, notes?: string) =>
+  api<{ success: boolean; status: string }>(`/compliance/incidents/${incidentId}/acknowledge`, "POST", { notes });
+
+export const justifyComplianceIncident = (incidentId: number, body: {
+  justificationNotes: string;
+  evidenceUrl?: string;
+  outcome?: string;
+  closeIncident: boolean;
+}) => api<{ success: boolean; status: string }>(`/compliance/incidents/${incidentId}/justify`, "POST", body);
+
+export const signOffComplianceIncident = (incidentId: number, body: {
+  approve: boolean;
+  notes?: string;
+  outcome?: string;
+}) => api<{ success: boolean; status: string }>(`/compliance/incidents/${incidentId}/signoff`, "POST", body);
+
+export const getComplianceExportUrl = (params: {
+  branchId?: string;
+  fromDate?: string;
+  toDate?: string;
+  severity?: string;
+  sourcePhase?: string;
+  employeeGroup?: string;
+  status?: string;
+}) => {
+  const p = new URLSearchParams();
+  if (params.branchId) p.set("branchId", params.branchId);
+  if (params.fromDate) p.set("fromDate", params.fromDate);
+  if (params.toDate) p.set("toDate", params.toDate);
+  if (params.severity) p.set("severity", params.severity);
+  if (params.sourcePhase) p.set("sourcePhase", params.sourcePhase);
+  if (params.employeeGroup) p.set("employeeGroup", params.employeeGroup);
+  if (params.status) p.set("status", params.status);
+  return `/api/v1/compliance/export?${p.toString()}`;
+};
+
+// Employee PWA: Face Biometrics (DSGVO Art. 9) & GPS Attendance API
+export type FaceProfile = {
+  employeeId: number;
+  employeeName: string;
+  employeeCode: string;
+  branchId: string | null;
+  branchName: string | null;
+  status: "NOT_ENROLLED" | "PENDING_APPROVAL" | "ACTIVE" | "REJECTED" | "REVOKED";
+  consentGranted: boolean;
+  consentVersion: string | null;
+  consentGrantedAtUtc: string | null;
+  consentRevokedAtUtc: string | null;
+  sampleCount: number;
+  enrolledAtUtc: string | null;
+  reviewedByUserId: string | null;
+  reviewedAtUtc: string | null;
+  reviewNotes: string | null;
+};
+
+export const getMyBiometricProfile = () => api<FaceProfile>("/attendance/biometrics/me");
+
+export const updateBiometricConsent = (granted: boolean, consentVersion = "DSGVO_ART9_2026_V1") =>
+  api<FaceProfile>("/attendance/biometrics/consent", "POST", { granted, consentVersion });
+
+export const enrollFaceSamples = (samples: number[][], livenessVerified: boolean) =>
+  api<FaceProfile>("/attendance/biometrics/enroll", "POST", { samples, livenessVerified });
+
+export const eraseMyBiometrics = () => api<FaceProfile>("/attendance/biometrics/me", "DELETE");
+
+export const listBiometricProfiles = (branchId?: string) =>
+  api<FaceProfile[]>(`/attendance/biometrics/profiles${branchId ? `?branchId=${encodeURIComponent(branchId)}` : ""}`);
+
+export const approveBiometricProfile = (employeeId: number, notes?: string) =>
+  api<FaceProfile>(`/attendance/biometrics/profiles/${employeeId}/approve`, "POST", { notes });
+
+export const rejectBiometricProfile = (employeeId: number, notes?: string) =>
+  api<FaceProfile>(`/attendance/biometrics/profiles/${employeeId}/reject`, "POST", { notes });
+
+export const revokeBiometricProfile = (employeeId: number, notes?: string) =>
+  api<FaceProfile>(`/attendance/biometrics/profiles/${employeeId}/revoke`, "POST", { notes });
+
 
 

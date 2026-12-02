@@ -2,10 +2,16 @@ package com.restaurant.hrpayroll.controller;
 
 import com.restaurant.hrpayroll.service.Access;
 import com.restaurant.hrpayroll.service.AuthService;
+import com.restaurant.hrpayroll.service.HolidayAllowanceService;
+import com.restaurant.hrpayroll.service.WorkbenchSyncService;
+import com.restaurant.hrpayroll.entity.PositionEntity;
+import com.restaurant.hrpayroll.entity.PublicHolidayEntity;
 import com.restaurant.hrpayroll.repository.Store;
 
 import static com.restaurant.hrpayroll.entity.Domain.*;
 
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import jakarta.servlet.http.*;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
@@ -27,11 +33,21 @@ public class PlatformController {
   final Store db;
   final AuthService auth;
   final Access access;
+  final WorkbenchSyncService workbenchSync;
 
-  public PlatformController(Store db, AuthService auth, Access access) {
+  @PersistenceContext
+  EntityManager em;
+
+  public PlatformController(
+    Store db,
+    AuthService auth,
+    Access access,
+    WorkbenchSyncService workbenchSync
+  ) {
     this.db = db;
     this.auth = auth;
     this.access = access;
+    this.workbenchSync = workbenchSync;
   }
 
   record Login(
@@ -57,7 +73,9 @@ public class PlatformController {
     @NotBlank @Size(max = 100) String registrationNumber,
     @NotBlank @Size(max = 240) String address,
     boolean active,
-    long version
+    long version,
+    Boolean restaurantRestExceptionEnabled,
+    Integer minFreeSundaysPerYear
   ) {}
 
   record BranchInput(
@@ -69,7 +87,11 @@ public class PlatformController {
     @NotBlank String stateCode,
     @NotBlank String timezone,
     boolean active,
-    long version
+    long version,
+    Double latitude,
+    Double longitude,
+    Integer geofenceRadiusMeters,
+    String geofenceMode
   ) {}
 
   record LocationInput(
@@ -79,7 +101,11 @@ public class PlatformController {
     @NotBlank String stateCode,
     @NotBlank String timezone,
     boolean active,
-    long version
+    long version,
+    Double latitude,
+    Double longitude,
+    Integer geofenceRadiusMeters,
+    String geofenceMode
   ) {}
 
   record ManagerInput(
@@ -162,9 +188,11 @@ public class PlatformController {
     List<HolidayInfo> list = new ArrayList<>();
     list.add(new HolidayInfo("Neujahr", "Tết Dương lịch", LocalDate.of(year, 1, 1), true, List.of()));
     list.add(new HolidayInfo("Karfreitag", "Thứ Sáu Tuần Thánh", easter.minusDays(2), true, List.of()));
+    list.add(new HolidayInfo("Ostersonntag", "Chủ nhật Phục Sinh", easter, false, List.of("BB")));
     list.add(new HolidayInfo("Ostermontag", "Thứ Hai Phục Sinh", easter.plusDays(1), true, List.of()));
     list.add(new HolidayInfo("Tag der Arbeit", "Ngày Quốc tế Lao động", LocalDate.of(year, 5, 1), true, List.of()));
     list.add(new HolidayInfo("Christi Himmelfahrt", "Lễ Thăng Thiên", easter.plusDays(39), true, List.of()));
+    list.add(new HolidayInfo("Pfingstsonntag", "Chủ nhật Lễ Hiện Xuống", easter.plusDays(49), false, List.of("BB")));
     list.add(new HolidayInfo("Pfingstmontag", "Thứ Hai Lễ Hiện Xuống", easter.plusDays(50), true, List.of()));
     list.add(new HolidayInfo("Tag der Deutschen Einheit", "Ngày Thống nhất Đức", LocalDate.of(year, 10, 3), true, List.of()));
     list.add(new HolidayInfo("1. Weihnachtstag", "Giáng sinh (Ngày 1)", LocalDate.of(year, 12, 25), true, List.of()));
@@ -233,8 +261,60 @@ public class PlatformController {
     access.require(permission);
   }
 
+  Map<String, String> loadStates() {
+    Map<String, String> fromDb = workbenchSync.loadStatesFromDb();
+    return fromDb != null ? fromDb : STATES;
+  }
+
+  List<HolidayInfo> holidaysForYear(int year) {
+    List<PublicHolidayEntity> rows = em.createQuery("""
+      select h from PublicHolidayEntity h
+      where h.holidayDate between :start and :end
+        and h.isStatutory = true
+        and h.verificationStatus = 'VERIFIED'
+        and h.municipalityCode is null
+      order by h.holidayDate asc, h.stateCode asc, h.holidayId asc
+      """, PublicHolidayEntity.class)
+      .setParameter("start", LocalDate.of(year, 1, 1))
+      .setParameter("end", LocalDate.of(year, 12, 31))
+      .getResultList();
+    if (rows.isEmpty()) {
+      return getGermanHolidays(year);
+    }
+
+    int allStateCount = loadStates().size();
+    Map<String, List<PublicHolidayEntity>> grouped = new LinkedHashMap<>();
+    for (PublicHolidayEntity h : rows) {
+      String key = h.holidayDate + "|" + h.holidayNameDe;
+      grouped.computeIfAbsent(key, k -> new ArrayList<>()).add(h);
+    }
+
+    List<HolidayInfo> out = new ArrayList<>();
+    for (List<PublicHolidayEntity> group : grouped.values()) {
+      PublicHolidayEntity first = group.getFirst();
+      List<String> stateList = group.stream()
+        .map(x -> x.stateCode)
+        .filter(Objects::nonNull)
+        .distinct()
+        .sorted()
+        .toList();
+      boolean nationwide = stateList.size() >= Math.max(16, allStateCount);
+      String rawVi = HolidayAllowanceService.holidayNameVi(first);
+      int paren = rawVi != null ? rawVi.indexOf(" (") : -1;
+      String conciseVi = paren > 0 ? rawVi.substring(0, paren) : (rawVi != null ? rawVi : first.holidayNameDe);
+      out.add(new HolidayInfo(
+        first.holidayNameDe,
+        conciseVi,
+        first.holidayDate,
+        nationwide,
+        nationwide ? List.of() : stateList
+      ));
+    }
+    return out;
+  }
+
   void state(String code, String timezone) {
-    if (!STATES.containsKey(code)) AuthService.bad(
+    if (!loadStates().containsKey(code)) AuthService.bad(
       "Bitte ein gültiges Bundesland wählen."
     );
     if (!"Europe/Berlin".equals(timezone)) AuthService.bad(
@@ -265,19 +345,20 @@ public class PlatformController {
   @Transactional(noRollbackFor = ResponseStatusException.class)
   public Map<String, Object> login(
     @Valid @RequestBody Login input,
-    HttpServletRequest req
+    HttpServletRequest req,
+    HttpServletResponse res
   ) {
-    return auth.login(input.email, input.password, req);
+    return auth.login(input.email, input.password, req, res);
   }
 
   @GetMapping("/auth/me")
   public Map<String, Object> me(HttpServletRequest req) {
-    return auth.view(auth.current(), req.getSession());
+    return auth.view(auth.current(), req);
   }
 
   @PostMapping("/auth/logout")
-  public Map<String, Boolean> logout(HttpServletRequest req) {
-    auth.logout(req);
+  public Map<String, Boolean> logout(HttpServletRequest req, HttpServletResponse res) {
+    auth.logout(req, res);
     return Map.of("ok", true);
   }
 
@@ -299,9 +380,10 @@ public class PlatformController {
   @Transactional(noRollbackFor = ResponseStatusException.class)
   public Map<String, Object> verify(
     @Valid @RequestBody Otp input,
-    HttpServletRequest req
+    HttpServletRequest req,
+    HttpServletResponse res
   ) {
-    return auth.verify(input.code, input.enroll, req);
+    return auth.verify(input.code, input.enroll, req, res);
   }
 
   @PostMapping("/auth/reset")
@@ -408,9 +490,10 @@ public class PlatformController {
         .stream()
         .filter(
           a ->
-            csv(a.branchIds).stream().anyMatch(branchIds::contains) ||
-            csv(a.legalEntityIds).stream().anyMatch(entityIds::contains) ||
-            managers.stream().anyMatch(m -> m.managerId.equals(a.id))
+            !csv(a.roles).contains("SYSTEM_ADMIN") &&
+            (csv(a.branchIds).stream().anyMatch(branchIds::contains) ||
+              csv(a.legalEntityIds).stream().anyMatch(entityIds::contains) ||
+              managers.stream().anyMatch(m -> m.managerId.equals(a.id)))
         )
         .map(a -> a.id)
         .toList()
@@ -424,8 +507,9 @@ public class PlatformController {
               access.global(u) ||
               (a.branchId != null && branchIds.contains(a.branchId)) ||
               (a.branchId == null &&
-                ((a.target != null && entityIds.contains(a.target)) ||
-                  (a.actorId != null && visibleUserIds.contains(a.actorId))))
+                ((a.target != null && (entityIds.contains(a.target) || visibleUserIds.contains(a.target))) ||
+                  (a.actorId != null && visibleUserIds.contains(a.actorId) &&
+                    a.detail != null && !a.detail.contains("legalEntity"))))
           )
           .sorted(
             Comparator.comparing((AuditEvent a) -> a.createdAt).reversed()
@@ -434,7 +518,7 @@ public class PlatformController {
           .toList()
       : List.of();
     Map<String, Object> result = new LinkedHashMap<>();
-    result.put("user", auth.view(u, req.getSession()));
+    result.put("user", auth.view(u, req));
     result.put("permissions", perms);
     Long selfEmployee = access.selfEmployee();
     result.put("selfEmployeeId", selfEmployee);
@@ -454,7 +538,7 @@ public class PlatformController {
     result.put("managerAssignments", managers);
     result.put("managerOptions", managerOptions);
     result.put("audit", events);
-    result.put("states", STATES);
+    result.put("states", loadStates());
     result.put(
       "users",
       perms.contains("iam.read")
@@ -464,7 +548,7 @@ public class PlatformController {
     result.put("sodRules", SOD_RULES);
     result.put(
       "holidays",
-      getGermanHolidays(LocalDate.now(ZoneId.of("Europe/Berlin")).getYear())
+      holidaysForYear(LocalDate.now(ZoneId.of("Europe/Berlin")).getYear())
     );
     return result;
   }
@@ -508,7 +592,8 @@ public class PlatformController {
       year != null
         ? year
         : LocalDate.now(ZoneId.of("Europe/Berlin")).getYear();
-    List<HolidayInfo> all = getGermanHolidays(targetYear);
+    List<HolidayInfo> all = holidaysForYear(targetYear);
+    Map<String, String> allStates = loadStates();
     List<HolidayInfo> filtered =
       stateCode == null || stateCode.isBlank()
         ? all
@@ -529,8 +614,8 @@ public class PlatformController {
     res.put(
       "stateName",
       stateCode != null &&
-        STATES.containsKey(stateCode.toUpperCase(Locale.ROOT))
-        ? STATES.get(stateCode.toUpperCase(Locale.ROOT))
+        allStates.containsKey(stateCode.toUpperCase(Locale.ROOT))
+        ? allStates.get(stateCode.toUpperCase(Locale.ROOT))
         : "Deutschland"
     );
     res.put("count", filtered.size());
@@ -596,6 +681,15 @@ public class PlatformController {
     e.registrationNumber = in.registrationNumber.trim();
     e.address = in.address.trim();
     e.active = in.active;
+    if (in.restaurantRestExceptionEnabled != null) {
+      e.restaurantRestExceptionEnabled = in.restaurantRestExceptionEnabled;
+    }
+    if (in.minFreeSundaysPerYear != null) {
+      if (in.minFreeSundaysPerYear < 0 || in.minFreeSundaysPerYear > 52) {
+        AuthService.bad("Số Chủ nhật nghỉ tối thiểu phải trong khoảng 0–52.");
+      }
+      e.minFreeSundaysPerYear = in.minFreeSundaysPerYear;
+    }
   }
 
   @PostMapping("/org/branches")
@@ -613,6 +707,10 @@ public class PlatformController {
     l.name = "Hauptstandort";
     l.address = b.address;
     l.stateCode = b.stateCode;
+    l.latitude = b.latitude;
+    l.longitude = b.longitude;
+    l.geofenceRadiusMeters = b.geofenceRadiusMeters;
+    l.geofenceMode = b.geofenceMode;
     db.save(l);
     audit("BRANCH_CREATED", b.id, b.id, b.code + " · " + b.name);
     return b;
@@ -650,6 +748,31 @@ public class PlatformController {
     b.stateCode = in.stateCode;
     b.timezone = in.timezone;
     b.active = in.active;
+    GeofenceParams geo = validateGeofence(in.latitude, in.longitude, in.geofenceRadiusMeters, in.geofenceMode);
+    b.latitude = geo.lat();
+    b.longitude = geo.lng();
+    b.geofenceRadiusMeters = geo.radius();
+    b.geofenceMode = geo.mode();
+  }
+
+  private record GeofenceParams(Double lat, Double lng, int radius, String mode) {}
+
+  private GeofenceParams validateGeofence(Double lat, Double lng, Integer radius, String mode) {
+    if ((lat == null) != (lng == null)) {
+      AuthService.bad("Vui lòng nhập đầy đủ cả vĩ độ (latitude) và kinh độ (longitude).");
+    }
+    if (lat != null && (lat < -90 || lat > 90 || lng < -180 || lng > 180)) {
+      AuthService.bad("Tọa độ GPS không hợp lệ (lat [-90..90], lng [-180..180]).");
+    }
+    int r = radius != null ? radius : 150;
+    if (r < 20 || r > 5000) {
+      AuthService.bad("Bán kính Geofence phải nằm trong khoảng 20–5000 mét.");
+    }
+    String normalizedMode = mode == null || mode.isBlank() ? "WARN_ONLY" : mode.trim().toUpperCase(Locale.ROOT);
+    if (!"WARN_ONLY".equals(normalizedMode) && !"STRICT".equals(normalizedMode)) {
+      AuthService.bad("Chế độ Geofence phải là WARN_ONLY hoặc STRICT.");
+    }
+    return new GeofenceParams(lat, lng, r, normalizedMode);
   }
 
   @PostMapping("/org/locations")
@@ -696,6 +819,11 @@ public class PlatformController {
     l.stateCode = in.stateCode;
     l.timezone = in.timezone;
     l.active = in.active;
+    GeofenceParams geo = validateGeofence(in.latitude, in.longitude, in.geofenceRadiusMeters, in.geofenceMode);
+    l.latitude = geo.lat();
+    l.longitude = geo.lng();
+    l.geofenceRadiusMeters = geo.radius();
+    l.geofenceMode = geo.mode();
   }
 
   @PostMapping("/org/managers")
@@ -788,6 +916,18 @@ public class PlatformController {
     a.timezone = l.timezone;
     a.addressSnapshot = l.address;
     db.save(a);
+    LocalDate todayBerlin = LocalDate.now(ZoneId.of("Europe/Berlin"));
+    if (
+      "HOME".equals(a.kind) &&
+      !a.validFrom.isAfter(todayBerlin) &&
+      (a.validTo == null || !a.validTo.isBefore(todayBerlin))
+    ) {
+      e.homeBranchId = b.id;
+      if (a.positionId != null) {
+        PositionEntity pos = em.find(PositionEntity.class, a.positionId);
+        if (pos != null) e.position = pos.positionNameDe;
+      }
+    }
     audit(
       "EMPLOYEE_ASSIGNED",
       a.id,
@@ -850,6 +990,8 @@ public class PlatformController {
     setUser(u, in);
     u.passwordHash = auth.hash(in.password);
     db.save(u);
+    db.flush();
+    auth.syncUserToWorkbench(u, false);
     audit("ACCOUNT_CREATED", u.id, null, u.email + " · " + u.roles);
     return userView(u);
   }
@@ -861,23 +1003,31 @@ public class PlatformController {
     HttpServletRequest req
   ) {
     guard("iam.write", req);
+    UserAccount caller = auth.current();
     UserAccount u = db.get(UserAccount.class, id);
     Store.checkVersion(u, in.version);
+    boolean isSelf = u.id.equals(caller.id);
     if (
-      u.id.equals(auth.current().id) &&
+      isSelf &&
       (!in.active || !in.roles.contains(Role.SYSTEM_ADMIN))
     ) AuthService.bad(
       "Das eigene Administratorkonto darf hier nicht gesperrt oder herabgestuft werden."
     );
     setUser(u, in);
     u.authVersion++;
+    if (isSelf && u.active) {
+      req.getSession().setAttribute("authVersion", u.authVersion);
+    } else if (!u.active) {
+      db.revokeUserSessions(u.id, null);
+    }
+    db.flush();
+    auth.syncUserToWorkbench(u, !u.active);
     audit(
       "ACCOUNT_UPDATED",
       id,
       null,
       u.email + " · " + u.roles + " · active=" + u.active
     );
-    db.flush();
     return userView(u);
   }
 
@@ -949,6 +1099,17 @@ public class PlatformController {
       OptimisticLockingFailureException.class,
     })
     public ResponseEntity<Map<String, String>> conflict(Exception e) {
+      String msg = e.getMessage() == null ? "" : e.getMessage().toLowerCase(Locale.ROOT);
+      Throwable cause = e.getCause();
+      while (cause != null) {
+        if (cause.getMessage() != null) msg += " " + cause.getMessage().toLowerCase(Locale.ROOT);
+        cause = cause.getCause();
+      }
+      if (msg.contains("data truncation") || msg.contains("data too long") || msg.contains("cannot be null")) {
+        return ResponseEntity.badRequest().body(
+          Map.of("message", "Dữ liệu vượt quá độ dài cho phép hoặc thiếu trường bắt buộc (Daten ungültig / zu lang).")
+        );
+      }
       return ResponseEntity.status(409).body(
         Map.of(
           "message",

@@ -71,6 +71,7 @@ public class MfaService {
   public String decrypt(String encrypted) {
     try {
       byte[] all = Base64.getDecoder().decode(encrypted);
+      if (all.length < 28) throw new IllegalStateException("Invalid encrypted MFA payload");
       Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
       c.init(
         Cipher.DECRYPT_MODE,

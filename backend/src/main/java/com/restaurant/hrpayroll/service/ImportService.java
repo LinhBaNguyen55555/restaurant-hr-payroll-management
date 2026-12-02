@@ -53,15 +53,17 @@ public class ImportService {
 
     Set<String> seenCodesInFile = new HashSet<>();
     Set<String> seenEmailsInFile = new HashSet<>();
+    int failedRows = 0;
 
-    int lineNum = 0;
-    try (BufferedReader reader = new BufferedReader(new StringReader(csvContent))) {
-      String line;
+    try {
+      String cleaned = csvContent == null ? "" : csvContent.replaceFirst("^\\uFEFF", "");
+      List<String> records = splitCsvRecords(cleaned);
+      int lineNum = 0;
       boolean isHeader = true;
       Character detectedDelimiter = null;
-      while ((line = reader.readLine()) != null) {
+      for (String record : records) {
         lineNum++;
-        line = line.trim();
+        String line = record.trim();
         if (line.isEmpty() || line.startsWith("#")) continue;
 
         if (detectedDelimiter == null) {
@@ -70,8 +72,8 @@ public class ImportService {
 
         if (isHeader) {
           isHeader = false;
-          // check or skip header
-          if (line.toLowerCase().contains("employee_code") || line.toLowerCase().contains("mã nv")) {
+          String lowerHeader = line.toLowerCase(Locale.ROOT);
+          if (lowerHeader.contains("employee_code") || lowerHeader.contains("mitarbeitercode") || lowerHeader.contains("mã nv")) {
             continue;
           }
         }
@@ -79,13 +81,14 @@ public class ImportService {
         // RFC-style CSV parsing preserving delimiters inside quotes
         String[] cols = parseCsvLine(line, detectedDelimiter);
 
-        if (cols.length < 5) {
+        if (cols.length < 7) {
           errors.add(new ImportErrorDto(
             lineNum, "row",
-            "Dòng không đủ số cột dữ liệu bắt buộc (tối thiểu 5 cột: Mã NV, Họ, Tên, Ngày sinh, Ngày tuyển dụng).",
+            "Dòng không đủ số cột dữ liệu bắt buộc (cần tối thiểu đến cột branch_id).",
             "Zeile hat unzureichende Spaltenanzahl.",
-            line
+            trunc(line, 255)
           ));
+          failedRows++;
           continue;
         }
 
@@ -97,9 +100,9 @@ public class ImportService {
         String hireStr = cols.length > 5 ? cols[5] : "";
         String branchIdStr = cols.length > 6 ? cols[6] : "";
         String posIdStr = cols.length > 7 ? cols[7] : "";
-        String contractType = cols.length > 8 && !cols[8].isEmpty() ? cols[8].toUpperCase() : "UNLIMITED";
-        String payType = cols.length > 9 && !cols[9].isEmpty() ? cols[9].toUpperCase() : "HOURLY";
-        String weeklyHoursStr = cols.length > 10 ? cols[10] : "40";
+        String contractType = cols.length > 8 && !cols[8].isBlank() ? cols[8].trim().toUpperCase(Locale.ROOT) : "UNLIMITED";
+        String payType = cols.length > 9 && !cols[9].isBlank() ? cols[9].trim().toUpperCase(Locale.ROOT) : "HOURLY";
+        String weeklyHoursStr = cols.length > 10 && !cols[10].isBlank() ? cols[10] : ("MINIJOB".equals(contractType) ? "10" : "40");
         String hourlyWageStr = cols.length > 11 ? cols[11] : "";
         String monthlyWageStr = cols.length > 12 ? cols[12] : "";
 
@@ -109,18 +112,15 @@ public class ImportService {
         if (code.isEmpty()) {
           errors.add(new ImportErrorDto(lineNum, "employee_code", "Mã nhân viên không được để trống.", "Mitarbeitercode darf nicht leer sein.", code));
           lineHasError = true;
-        } else if (seenCodesInFile.contains(code)) {
+        } else if (!seenCodesInFile.add(code.toLowerCase(Locale.ROOT))) {
           errors.add(new ImportErrorDto(lineNum, "employee_code", "Mã nhân viên bị trùng lặp ngay trong tệp tải lên.", "Mitarbeitercode ist innerhalb der Datei doppelt vorhanden.", code));
           lineHasError = true;
         } else {
-          // Check DB duplicate
-          Long count = em.createQuery("SELECT COUNT(e) FROM EmployeeEntity e WHERE e.employeeCode = :c", Long.class)
-            .setParameter("c", code).getSingleResult();
+          Long count = em.createQuery("SELECT COUNT(e) FROM EmployeeEntity e WHERE LOWER(e.employeeCode) = :c", Long.class)
+            .setParameter("c", code.toLowerCase(Locale.ROOT)).getSingleResult();
           if (count > 0) {
             errors.add(new ImportErrorDto(lineNum, "employee_code", "Mã nhân viên đã tồn tại trong cơ sở dữ liệu.", "Mitarbeitercode existiert bereits in der Datenbank.", code));
             lineHasError = true;
-          } else {
-            seenCodesInFile.add(code);
           }
         }
 
@@ -249,7 +249,44 @@ public class ImportService {
           lineHasError = true;
         }
 
-        if (!lineHasError && branch != null) {
+        if (!List.of("UNLIMITED", "FIXED_TERM", "PROBATION", "MINIJOB").contains(contractType)) {
+          errors.add(new ImportErrorDto(lineNum, "contract_type", "Loại hợp đồng không hợp lệ.", "Ungültige Vertragsart.", contractType));
+          lineHasError = true;
+        }
+        if (!List.of("HOURLY", "MONTHLY").contains(payType)) {
+          errors.add(new ImportErrorDto(lineNum, "pay_type", "Hình thức trả lương không hợp lệ.", "Ungültiges Vergütungsmodell.", payType));
+          lineHasError = true;
+        }
+        if ("HOURLY".equals(payType) && hourly == null && hourlyWageStr.isEmpty()) {
+          errors.add(new ImportErrorDto(lineNum, "hourly_wage", "Hợp đồng theo giờ phải có mức lương giờ.", "Stundenlohn erforderlich.", hourlyWageStr));
+          lineHasError = true;
+        }
+        if ("MONTHLY".equals(payType) && monthly == null && monthlyWageStr.isEmpty()) {
+          errors.add(new ImportErrorDto(lineNum, "monthly_wage", "Hợp đồng theo tháng phải có lương tháng.", "Monatsgehalt erforderlich.", monthlyWageStr));
+          lineHasError = true;
+        }
+        if (hireDateValid && weeklyMinutes > 0) {
+          try {
+            if ("MINIJOB".equals(contractType) && "HOURLY".equals(payType) && hourly != null
+              && EmployeeService.impliedMonthlyFromHourly(hourly, weeklyMinutes).compareTo(EmployeeService.minijobLimit(hireDate)) > 0) {
+              errors.add(new ImportErrorDto(lineNum, "hourly_wage",
+                "Thu nhập Minijob dự kiến vượt quá trần " + EmployeeService.minijobLimit(hireDate) + "€/tháng.",
+                "Minijob-Stundenverdienst überschreitet Monatsgrenze.", hourlyWageStr));
+              lineHasError = true;
+            }
+            if ("MONTHLY".equals(payType) && monthly != null
+              && EmployeeService.impliedHourlyFromMonthly(monthly, weeklyMinutes).compareTo(EmployeeService.minimumWage(hireDate)) < 0) {
+              errors.add(new ImportErrorDto(lineNum, "monthly_wage",
+                "Lương tháng quy đổi giờ thấp hơn MiLoG (" + EmployeeService.minimumWage(hireDate) + "€/h).",
+                "Umgerechneter Stundenlohn unterschreitet Mindestlohn.", monthlyWageStr));
+              lineHasError = true;
+            }
+          } catch (ResponseStatusException ignored) { /* already reported on hire_date above */ }
+        }
+
+        if (lineHasError) {
+          failedRows++;
+        } else if (branch != null) {
           validRecords.add(new EmployeeService.EmployeeInput(
             code, branch.legalEntityId, branch.id, positionId, firstName, lastName, dob, email, hireDate,
             contractType, payType, weeklyMinutes, hourly, monthly
@@ -257,12 +294,13 @@ public class ImportService {
         }
       }
     } catch (Exception e) {
-      errors.add(new ImportErrorDto(0, "file", "Không thể đọc nội dung tệp: " + e.getMessage(), "Datei konnte nicht gelesen werden.", ""));
+      errors.add(new ImportErrorDto(0, "file", trunc("Không thể đọc nội dung tệp: " + e.getMessage(), 255), "Datei konnte nicht gelesen werden.", ""));
+      failedRows++;
     }
 
-    int total = validRecords.size() + errors.size();
+    int total = validRecords.size() + failedRows;
     int success = validRecords.size();
-    int errCount = errors.size();
+    int errCount = failedRows;
 
     Long jobId = null;
     if (!dryRun) {
@@ -275,7 +313,7 @@ public class ImportService {
       job.errorRows = errCount;
       job.status = errCount == 0 ? "COMPLETED" : (success > 0 ? "COMPLETED_WITH_WARNINGS" : "FAILED");
       job.createdByUserId = currentUserId;
-      job.summaryReport = "Nhập thành công " + success + "/" + total + " nhân viên. Số lỗi: " + errCount;
+      job.summaryReport = "Nhập thành công " + success + "/" + total + " nhân viên. Số lỗi: " + errors.size();
       em.persist(job);
       em.flush();
       jobId = job.jobId;
@@ -285,10 +323,10 @@ public class ImportService {
         ImportErrorEntity errEntity = new ImportErrorEntity();
         errEntity.jobId = job.jobId;
         errEntity.lineNumber = err.lineNumber();
-        errEntity.fieldName = err.fieldName();
-        errEntity.errorMessageVi = err.errorMessageVi();
-        errEntity.errorMessageDe = err.errorMessageDe();
-        errEntity.rawValue = err.rawValue();
+        errEntity.fieldName = trunc(err.fieldName(), 100);
+        errEntity.errorMessageVi = trunc(err.errorMessageVi(), 255);
+        errEntity.errorMessageDe = trunc(err.errorMessageDe(), 255);
+        errEntity.rawValue = trunc(err.rawValue(), 255);
         em.persist(errEntity);
       }
 
@@ -346,5 +384,31 @@ public class ImportService {
     }
     fields.add(current.toString().trim());
     return fields.toArray(new String[0]);
+  }
+
+  private static String trunc(String s, int max) {
+    if (s == null) return "";
+    return s.length() <= max ? s : s.substring(0, max);
+  }
+
+  private static List<String> splitCsvRecords(String content) {
+    List<String> rows = new ArrayList<>();
+    StringBuilder current = new StringBuilder();
+    boolean inQuotes = false;
+    for (int i = 0; i < content.length(); i++) {
+      char c = content.charAt(i);
+      if (c == '"') {
+        inQuotes = !inQuotes;
+        current.append(c);
+      } else if ((c == '\n' || c == '\r') && !inQuotes) {
+        if (c == '\r' && i + 1 < content.length() && content.charAt(i + 1) == '\n') i++;
+        rows.add(current.toString());
+        current.setLength(0);
+      } else {
+        current.append(c);
+      }
+    }
+    if (current.length() > 0) rows.add(current.toString());
+    return rows;
   }
 }

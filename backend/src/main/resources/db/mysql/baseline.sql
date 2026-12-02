@@ -4,7 +4,8 @@
 
 CREATE TABLE legal_entities (
  id VARCHAR(255) PRIMARY KEY, version BIGINT NOT NULL, created_at DATETIME(6),
- code VARCHAR(255) NOT NULL UNIQUE, name VARCHAR(255), registration_number VARCHAR(255), address VARCHAR(255), active BIT NOT NULL
+ code VARCHAR(255) NOT NULL UNIQUE, name VARCHAR(255), registration_number VARCHAR(255), address VARCHAR(255), active BIT NOT NULL,
+ restaurant_rest_exception_enabled BIT NOT NULL DEFAULT 0, min_free_sundays_per_year INT NOT NULL DEFAULT 15
 ) engine=InnoDB;
 CREATE TABLE user_accounts (
  id VARCHAR(255) PRIMARY KEY, version BIGINT NOT NULL, created_at DATETIME(6),
@@ -17,11 +18,13 @@ CREATE TABLE branches (
  id VARCHAR(255) PRIMARY KEY, version BIGINT NOT NULL, created_at DATETIME(6), code VARCHAR(255) NOT NULL UNIQUE,
  name VARCHAR(255), legal_entity_id VARCHAR(255), city VARCHAR(255), address VARCHAR(255), state_code VARCHAR(255),
  timezone VARCHAR(255), active BIT NOT NULL, accent VARCHAR(255),
+ latitude DOUBLE NULL, longitude DOUBLE NULL, geofence_radius_meters INT NOT NULL DEFAULT 150, geofence_mode VARCHAR(20) NOT NULL DEFAULT 'WARN_ONLY',
  CONSTRAINT fk_branch_entity FOREIGN KEY(legal_entity_id) REFERENCES legal_entities(id)
 ) engine=InnoDB;
 CREATE TABLE work_locations (
  id VARCHAR(255) PRIMARY KEY, version BIGINT NOT NULL, created_at DATETIME(6), branch_id VARCHAR(255), name VARCHAR(255),
  address VARCHAR(255), state_code VARCHAR(255), timezone VARCHAR(255), active BIT NOT NULL,
+ latitude DOUBLE NULL, longitude DOUBLE NULL, geofence_radius_meters INT NOT NULL DEFAULT 150, geofence_mode VARCHAR(20) NOT NULL DEFAULT 'WARN_ONLY',
  CONSTRAINT fk_location_branch FOREIGN KEY(branch_id) REFERENCES branches(id)
 ) engine=InnoDB;
 CREATE TABLE employee_refs (
@@ -54,7 +57,14 @@ CREATE TABLE account_resets (
 CREATE TABLE account_sessions (
  id VARCHAR(255) PRIMARY KEY, version BIGINT NOT NULL, created_at DATETIME(6), user_id VARCHAR(255), session_hash VARCHAR(255),
  agent VARCHAR(255), revoked BIT NOT NULL, expires_at DATETIME(6),
- CONSTRAINT fk_session_user FOREIGN KEY(user_id) REFERENCES user_accounts(id), INDEX idx_session_user(user_id)
+ auth_version INT NOT NULL DEFAULT 0, mfa_verified BIT NOT NULL DEFAULT 0,
+ pending_mfa_secret VARCHAR(1024), pending_mfa_expiry DATETIME(6), pending_mfa_rotation BIT NOT NULL DEFAULT 0,
+ CONSTRAINT fk_session_user FOREIGN KEY(user_id) REFERENCES user_accounts(id), INDEX idx_session_user(user_id), INDEX idx_session_hash(session_hash)
+) engine=InnoDB;
+CREATE TABLE auth_attempts (
+ attempt_key VARCHAR(255) PRIMARY KEY,
+ attempt_count INT NOT NULL DEFAULT 0,
+ since_utc DATETIME(6) NOT NULL
 ) engine=InnoDB;
 
 ALTER TABLE employee_assignments ADD COLUMN position_id BIGINT NULL;
@@ -103,11 +113,14 @@ create table allowance_policies (
     policy_id bigint not null auto_increment,
     approval_status varchar(25) not null,
     approved_by_user_id varchar(255),
+    description varchar(300),
     legal_entity_id varchar(255) not null,
     policy_code varchar(40) not null,
     reference_document varchar(180),
+    stacking_mode varchar(30) not null default 'ADDITIVE',
     valid_from date not null,
     valid_to date,
+    version_number integer not null default 1,
     primary key (policy_id)
 ) engine=InnoDB;
 
@@ -159,14 +172,26 @@ create table attendance_change_requests (
 
 create table attendance_events (
     event_id bigint not null auto_increment,
+    client_event_time_utc datetime(6),
+    client_request_id varchar(80),
     created_at_utc datetime(6) not null,
     device_info varchar(255),
     employee_id bigint not null,
     event_time_utc datetime(6) not null,
     event_type varchar(30) not null,
+    face_match_score double,
+    face_verification_status varchar(30),
+    fallback_reason varchar(500),
+    geofence_distance_meters double,
+    geofence_status varchar(30),
+    gps_accuracy_meters double,
     ip_address varchar(45),
     is_offline_sync bit not null,
+    latitude double,
+    liveness_verified bit not null default 0,
+    longitude double,
     notes varchar(500),
+    server_received_at_utc datetime(6),
     shift_id bigint,
     source varchar(50) not null,
     primary key (event_id)
@@ -196,6 +221,22 @@ create table attendance_timesheets (
     approved_at_utc datetime(6),
     approved_by_user_id varchar(255),
     branch_id varchar(255) not null,
+    checkin_accuracy_meters double,
+    checkin_distance_meters double,
+    checkin_face_score double,
+    checkin_face_status varchar(30),
+    checkin_geofence_status varchar(30),
+    checkin_latitude double,
+    checkin_liveness_verified bit not null default 0,
+    checkin_longitude double,
+    checkout_accuracy_meters double,
+    checkout_distance_meters double,
+    checkout_face_score double,
+    checkout_face_status varchar(30),
+    checkout_geofence_status varchar(30),
+    checkout_latitude double,
+    checkout_liveness_verified bit not null default 0,
+    checkout_longitude double,
     created_at_utc datetime(6) not null,
     early_departure_minutes integer not null,
     employee_id bigint not null,
@@ -211,6 +252,7 @@ create table attendance_timesheets (
     status varchar(30) not null,
     updated_at_utc datetime(6) not null,
     work_date date not null,
+    work_location_id varchar(255),
     worked_minutes integer not null,
     primary key (timesheet_id)
 ) engine=InnoDB;
@@ -314,7 +356,11 @@ create table leave_balances (
 
 create table leave_requests (
     leave_request_id bigint not null auto_increment,
+    cancel_reason varchar(500),
+    cancelled_at_utc datetime(6),
+    cancelled_by_user_id varchar(255),
     created_at_utc datetime(6) not null,
+    day_fraction varchar(20) not null default 'FULL_DAY',
     employee_id bigint not null,
     end_date date not null,
     leave_type_id integer not null,
@@ -375,7 +421,8 @@ create table public_holidays (
 create table shift_schedules (
     shift_id bigint not null auto_increment,
     branch_id varchar(255) not null,
-    employee_id bigint not null,
+    employee_id bigint,
+    last_change_reason varchar(500),
     planned_break_minutes integer not null,
     planned_end_utc datetime(6) not null,
     planned_start_utc datetime(6) not null,
@@ -383,6 +430,7 @@ create table shift_schedules (
     status varchar(25) not null,
     template_id bigint,
     version_number integer not null,
+    work_location_id varchar(255),
     primary key (shift_id)
 ) engine=InnoDB;
 
@@ -405,6 +453,7 @@ create table shift_templates (
     ends_next_day bit not null,
     local_end_time time(0) not null,
     local_start_time time(0) not null,
+    required_headcount integer not null default 1,
     template_code varchar(40) not null,
     template_name varchar(100) not null,
     primary key (template_id)
@@ -499,3 +548,122 @@ INSERT INTO leave_types (leave_code, name_de, name_vi, pay_treatment, counts_aga
   ('CHILD_SICK', 'Kind krank', 'Nghỉ chăm con ốm', 'REVIEW_REQUIRED', FALSE),
   ('COMP_REST', 'Ersatzruhetag', 'Nghỉ bù', 'PAID', FALSE),
   ('UNPAID', 'Unbezahlter Urlaub', 'Nghỉ không lương', 'UNPAID', FALSE);
+
+create table shift_revisions (
+    revision_id bigint not null auto_increment,
+    action_type varchar(40) not null,
+    branch_id varchar(255) not null,
+    change_reason varchar(500),
+    changed_by_user_id varchar(255),
+    created_at_utc datetime(6) not null,
+    new_employee_id bigint,
+    new_end_utc datetime(6),
+    new_start_utc datetime(6),
+    previous_employee_id bigint,
+    previous_end_utc datetime(6),
+    previous_start_utc datetime(6),
+    shift_id bigint not null,
+    version_number integer not null,
+    primary key (revision_id)
+) engine=InnoDB;
+
+create table shift_claim_requests (
+    claim_id bigint not null auto_increment,
+    branch_id varchar(255) not null,
+    created_at_utc datetime(6) not null,
+    decision_notes varchar(500),
+    employee_id bigint not null,
+    note varchar(500),
+    reviewed_at_utc datetime(6),
+    reviewed_by_user_id varchar(255),
+    shift_id bigint not null,
+    status varchar(30) not null,
+    primary key (claim_id)
+) engine=InnoDB;
+
+create table attendance_idempotency_keys (
+    idempotency_key varchar(120) not null,
+    action_type varchar(40) not null,
+    created_at_utc datetime(6) not null,
+    employee_id bigint not null,
+    target_id bigint not null,
+    primary key (idempotency_key)
+) engine=InnoDB;
+
+create table compliance_rules (
+    compliance_rule_id bigint not null auto_increment,
+    default_severity varchar(20) not null default 'WARNING',
+    legal_entity_id varchar(255),
+    legal_reference varchar(180) not null,
+    parameters_json json,
+    review_status varchar(30) not null,
+    rule_code varchar(60) not null,
+    rule_version varchar(40) not null default 'ARBZG_2026_V1',
+    title_de varchar(180),
+    title_vi varchar(180),
+    valid_from date not null,
+    valid_to date,
+    primary key (compliance_rule_id)
+) engine=InnoDB;
+
+create table compliance_incidents (
+    incident_id bigint not null auto_increment,
+    attendance_id bigint,
+    branch_id varchar(255) not null,
+    compliance_rule_id bigint,
+    created_at_utc datetime(6) not null,
+    details varchar(800) not null,
+    details_de varchar(800),
+    employee_group varchar(40) not null,
+    employee_id bigint not null,
+    evidence_url varchar(255),
+    justification_notes varchar(1000),
+    legal_reference varchar(180),
+    requires_hr_signoff bit not null,
+    resolution_outcome varchar(80),
+    resolved_at_utc datetime(6),
+    resolved_by_user_id varchar(255),
+    rule_code varchar(60) not null,
+    rule_version varchar(40) not null,
+    severity varchar(20) not null,
+    shift_id bigint,
+    source_phase varchar(20) not null,
+    status varchar(25) not null,
+    timesheet_id bigint,
+    work_date date,
+    primary key (incident_id)
+) engine=InnoDB;
+
+create table compliance_resolution_history (
+    history_id bigint not null auto_increment,
+    action_type varchar(40) not null,
+    actor_role varchar(100),
+    actor_user_id varchar(255) not null,
+    created_at_utc datetime(6) not null,
+    evidence_url varchar(255),
+    incident_id bigint not null,
+    justification_notes varchar(1000),
+    new_status varchar(25) not null,
+    previous_status varchar(25),
+    primary key (history_id)
+) engine=InnoDB;
+
+create table employee_face_profiles (
+    profile_id bigint not null auto_increment,
+    consent_granted bit not null default 0,
+    consent_granted_at_utc datetime(6),
+    consent_ip varchar(45),
+    consent_revoked_at_utc datetime(6),
+    consent_version varchar(40),
+    created_at_utc datetime(6) not null,
+    embedding_json varchar(4000),
+    employee_id bigint not null unique,
+    enrolled_at_utc datetime(6),
+    review_notes varchar(500),
+    reviewed_at_utc datetime(6),
+    reviewed_by_user_id varchar(255),
+    sample_count integer not null default 0,
+    status varchar(30) not null default 'NOT_ENROLLED',
+    updated_at_utc datetime(6) not null,
+    primary key (profile_id)
+) engine=InnoDB;

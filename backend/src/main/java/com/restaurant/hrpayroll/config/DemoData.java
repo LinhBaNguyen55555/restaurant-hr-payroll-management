@@ -157,12 +157,27 @@ public class DemoData implements CommandLineRunner {
       b.stateCode = v[4];
       b.accent = v[5];
       b.legalEntityId = entity.id;
+      double[][] coords = {
+        { 48.7784, 9.1800 },
+        { 49.4122, 8.6956 },
+        { 47.9977, 7.8522 },
+        { 49.0094, 8.4040 },
+        { 48.1558, 11.5844 },
+      };
+      b.latitude = coords[i][0];
+      b.longitude = coords[i][1];
+      b.geofenceRadiusMeters = 150;
+      b.geofenceMode = "WARN_ONLY";
       db.save(b);
       WorkLocation l = new WorkLocation();
       l.branchId = b.id;
       l.name = "Restaurant & Terrasse";
       l.address = b.address;
       l.stateCode = b.stateCode;
+      l.latitude = coords[i][0];
+      l.longitude = coords[i][1];
+      l.geofenceRadiusMeters = 150;
+      l.geofenceMode = "WARN_ONLY";
       db.save(l);
       for (int j = 0; j < 4; j++) {
         int index = i * 4 + j;
@@ -217,16 +232,22 @@ public class DemoData implements CommandLineRunner {
   }
 
   private void seedReferenceData(LegalEntity entity) {
+    Set<String> existingPositions = db.all(PositionEntity.class).stream()
+      .map(p -> p.positionCode).collect(java.util.stream.Collectors.toSet());
     for (String[] labels : new String[][] {
       {"SERVICE", "Service", "Service"}, {"KITCHEN", "Küche", "Kitchen"},
       {"LEAD", "Serviceleitung", "Service lead"}, {"BAR", "Bar", "Bar"}
     }) {
+      if (existingPositions.contains(labels[0])) continue;
       var position = new PositionEntity();
       position.positionCode = labels[0];
       position.positionNameDe = labels[1];
       position.positionNameEn = labels[2];
       db.save(position);
     }
+
+    Set<String> existingLeaveTypes = db.all(LeaveTypeEntity.class).stream()
+      .map(t -> t.leaveCode).collect(java.util.stream.Collectors.toSet());
     for (String[] labels : new String[][] {
       {"ANNUAL", "Urlaub", "Nghỉ phép năm", "PAID"},
       {"SICK", "Krankheit", "Nghỉ ốm", "REVIEW_REQUIRED"},
@@ -234,6 +255,7 @@ public class DemoData implements CommandLineRunner {
       {"COMP_REST", "Ersatzruhetag", "Nghỉ bù", "PAID"},
       {"UNPAID", "Unbezahlter Urlaub", "Nghỉ không lương", "UNPAID"}
     }) {
+      if (existingLeaveTypes.contains(labels[0])) continue;
       var type = new LeaveTypeEntity();
       type.leaveCode = labels[0];
       type.nameDe = labels[1];
@@ -243,40 +265,95 @@ public class DemoData implements CommandLineRunner {
       db.save(type);
     }
 
-    for (int year = 2025; year <= 2027; year++) {
+    List<String> allStates = List.of("BW", "BY", "BE", "BB", "HB", "HH", "HE", "MV", "NI", "NW", "RP", "SL", "SN", "ST", "SH", "TH");
+    Set<String> existingHolidays = db.all(PublicHolidayEntity.class).stream()
+      .map(h -> h.stateCode + "|" + h.holidayDate + "|" + (h.municipalityCode == null ? "" : h.municipalityCode))
+      .collect(java.util.stream.Collectors.toSet());
+    for (int year = 2025; year <= 2028; year++) {
       for (var holiday : PlatformController.getGermanHolidays(year)) {
-        for (String state : List.of("BW", "BY")) {
+        String code = canonicalHolidayCode(holiday.name());
+        for (String state : allStates) {
           if ((!holiday.nationwide() && !holiday.states().contains(state))
-            || ("BY".equals(state) && holiday.name().equals("Mariä Himmelfahrt"))) continue;
+            || ("BY".equals(state) && "Mariä Himmelfahrt".equals(holiday.name()))) continue;
+          if (existingHolidays.contains(state + "|" + holiday.date() + "|")) continue;
           var row = new PublicHolidayEntity();
           row.stateCode = state;
           row.holidayDate = holiday.date();
-          row.holidayCode = "DE-" + holiday.date();
+          row.holidayCode = code;
           row.holidayNameDe = holiday.name();
           db.save(row);
         }
       }
     }
 
-    var policy = new AllowancePolicyEntity();
-    policy.legalEntityId = entity.id;
-    policy.policyCode = "DEMO_SFN";
-    policy.referenceDocument = "Atelier Demodaten";
-    policy.validFrom = LocalDate.of(2025, 1, 1);
-    db.save(policy);
-    for (String[] config : new String[][] {
-      {"NIGHT", "25", "NIGHT"}, {"DEEP_NIGHT", "40", "NIGHT"}, {"SUNDAY", "50", "DAY"},
-      {"HOLIDAY", "100", "DAY"}, {"SPECIAL_HOLIDAY", "150", "DAY"},
-      {"CHRISTMAS_EVE", "150", "DAY"}, {"NEW_YEAR_EVE", "125", "DAY"}
-    }) {
-      var rate = new AllowanceRateEntity();
-      rate.policyId = policy.policyId;
-      rate.allowanceCode = config[0];
-      rate.paymentPercent = new BigDecimal(config[1]);
-      rate.stackingGroup = config[2];
-      rate.stackingBehavior = "DAY".equals(config[2]) ? "MAX_OF_DAY" : "ADD";
-      db.save(rate);
+    if (db.all(AllowancePolicyEntity.class).isEmpty()) {
+      var policy = new AllowancePolicyEntity();
+      policy.legalEntityId = entity.id;
+      policy.policyCode = "DEMO_SFN";
+      policy.referenceDocument = "Atelier Demodaten";
+      policy.validFrom = LocalDate.of(2025, 1, 1);
+      db.save(policy);
+      for (String[] config : new String[][] {
+        {"NIGHT", "25", "NIGHT"}, {"DEEP_NIGHT", "40", "NIGHT"}, {"SUNDAY", "50", "DAY"},
+        {"HOLIDAY", "100", "DAY"}, {"SPECIAL_HOLIDAY", "150", "DAY"},
+        {"CHRISTMAS_EVE", "150", "DAY"}, {"NEW_YEAR_EVE", "125", "DAY"}
+      }) {
+        var rate = new AllowanceRateEntity();
+        rate.policyId = policy.policyId;
+        rate.allowanceCode = config[0];
+        rate.paymentPercent = new BigDecimal(config[1]);
+        rate.stackingGroup = config[2];
+        rate.stackingBehavior = "DAY".equals(config[2]) ? "MAX_OF_DAY" : "ADD";
+        db.save(rate);
+      }
     }
+
+    if (db.all(ComplianceRuleEntity.class).isEmpty()) {
+      for (String[] ruleCfg : new String[][] {
+        {"BREAK_MINIMUM", "ArbZG §4 / JArbSchG §11", "Nghỉ giải lao tối thiểu trong ca", "Gesetzliche Ruhepausen", "WARNING"},
+        {"REST_BETWEEN_SHIFTS", "ArbZG §5", "Thời gian nghỉ tối thiểu giữa hai ca (11h / 10h ngoại lệ nhà hàng)", "Ununterbrochene Ruhezeit zwischen Schichten", "BLOCKER"},
+        {"MAX_DAILY_WORK", "ArbZG §3", "Giới hạn giờ làm theo ngày (8h cảnh báo / 10h trần)", "Tägliche Höchstarbeitszeit", "WARNING"},
+        {"SUNDAY_COMP_REST", "ArbZG §11", "Chủ nhật, ngày lễ, nghỉ bù & tối thiểu 15 Chủ nhật nghỉ/năm", "Sonntags-/Feiertagsruhe & Ersatzruhetag", "WARNING"},
+        {"SPECIAL_GROUP_RESTRICTION", "JArbSchG §8,§14 / MuSchG §4,§5", "Bảo vệ nhóm lao động đặc biệt", "Schutzvorschriften für besondere Gruppen", "BLOCKER"},
+        {"AVERAGING_WINDOW_48H", "ArbZG §3 Satz 2", "Bình quân 8h/ngày (48h/tuần) trong 24 tuần", "24-Wochen-Ausgleichszeitraum (ArbZG §3)", "WARNING"}
+      }) {
+        var r = new ComplianceRuleEntity();
+        r.ruleCode = ruleCfg[0];
+        r.validFrom = LocalDate.of(2026, 1, 1);
+        r.legalReference = ruleCfg[1];
+        r.titleVi = ruleCfg[2];
+        r.titleDe = ruleCfg[3];
+        r.defaultSeverity = ruleCfg[4];
+        r.reviewStatus = "APPROVED";
+        db.save(r);
+      }
+    }
+  }
+
+  private static String canonicalHolidayCode(String germanName) {
+    if (germanName == null) return "HOLIDAY";
+    return switch (germanName) {
+      case "Neujahr" -> "NEW_YEAR";
+      case "Heilige Drei Könige" -> "EPIPHANY";
+      case "Internationaler Frauentag" -> "WOMEN_DAY";
+      case "Karfreitag" -> "GOOD_FRIDAY";
+      case "Ostersonntag" -> "EASTER_SUNDAY";
+      case "Ostermontag" -> "EASTER_MONDAY";
+      case "Tag der Arbeit" -> "LABOUR_DAY";
+      case "Christi Himmelfahrt" -> "ASCENSION";
+      case "Pfingstsonntag" -> "WHIT_SUNDAY";
+      case "Pfingstmontag" -> "WHIT_MONDAY";
+      case "Fronleichnam" -> "CORPUS_CHRISTI";
+      case "Mariä Himmelfahrt" -> "ASSUMPTION";
+      case "Weltkindertag" -> "CHILDREN_DAY";
+      case "Tag der Deutschen Einheit" -> "UNITY_DAY";
+      case "Reformationstag" -> "REFORMATION_DAY";
+      case "Allerheiligen" -> "ALL_SAINTS";
+      case "Buß- und Bettag" -> "REPENTANCE_DAY";
+      case "1. Weihnachtstag" -> "CHRISTMAS_DAY";
+      case "2. Weihnachtstag" -> "BOXING_DAY";
+      default -> "HOLIDAY";
+    };
   }
 
   UserAccount user(String email, String name, String role, String password) {

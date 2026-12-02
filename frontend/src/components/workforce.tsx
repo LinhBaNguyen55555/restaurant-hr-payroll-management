@@ -1,588 +1,948 @@
-import { useNotice } from "../lib/notice";
-import { useDraftChanged, useDraftClose } from "./draft-close";
-import { useState, useEffect } from "react";
+import { useState, useEffect, type FormEvent } from "react";
+import { useDraftChanged, useDraftClose } from "../lib/draft-close";
 import {
   Users,
   UserPlus,
-  FileSpreadsheet,
-  CheckCircle2,
-  AlertTriangle,
+  Upload,
   Search,
   Building,
+  ShieldAlert,
   Euro,
-  Shield,
+  Briefcase,
+  FileText,
   ChevronRight,
-  Filter,
+  CheckCircle2,
+  XCircle,
+  AlertTriangle,
+  Plus,
 } from "lucide-react";
 import {
   api,
+  addContractRevision,
+  addWageRevision,
+  addWorkRestriction,
+  type Branch,
   type EmployeeDto,
   type EmployeeDetailDto,
   type PositionItem,
-  type Branch,
   type ImportResult,
 } from "../lib/api";
-import { useI18n } from "../lib/i18n";
-import { Modal } from "./experience";
 import { formatPosition } from "../lib/positions";
+import { berlinDate } from "../lib/work-time";
+import { useI18n } from "../lib/i18n-data";
+import { useNotice } from "../lib/notice";
+import { Modal } from "./experience";
+import {
+  EmptyPanel,
+  FilterToolbar,
+  KpiCard,
+  KpiStrip,
+  ModalAlert,
+  PageHeroBar,
+  SegmentedTabs,
+  StatusBadge,
+} from "./ui/ops-primitives";
 
-export function WorkforceView({ branches, canEdit }: { branches: Branch[]; canEdit: boolean }) {
+const STATUS_BADGES: Record<string, { vi: string; de: string; tone: "success" | "warn" | "danger" | "neutral" }> = {
+  ACTIVE: { vi: "Đang làm việc", de: "Aktiv", tone: "success" },
+  ON_LEAVE: { vi: "Nghỉ dài hạn", de: "Beurlaubt", tone: "warn" },
+  TERMINATED: { vi: "Đã nghỉ việc", de: "Ausgeschieden", tone: "danger" },
+};
+
+const CONTRACT_LABELS: Record<string, { vi: string; de: string }> = {
+  UNLIMITED: { vi: "Không xác định thời hạn", de: "Unbefristet" },
+  FIXED_TERM: { vi: "Có thời hạn", de: "Befristet" },
+  PROBATION: { vi: "Thử việc", de: "Probezeit" },
+  MINIJOB: { vi: "Minijob (§ 8 SGB IV)", de: "Minijob (§ 8 SGB IV)" },
+};
+
+const RESTRICTION_LABELS: Record<string, { vi: string; de: string }> = {
+  YOUTH_PROTECTION: { vi: "Bảo vệ vị thành niên (JArbSchG)", de: "Jugendarbeitsschutz (JArbSchG)" },
+  MATERNITY_PROTECTION: { vi: "Bảo vệ thai sản (MuSchG)", de: "Mutterschutz (MuSchG)" },
+  MEDICAL_LIMIT: { vi: "Hạn chế y tế / Giờ làm", de: "Gesundheitliche Einschränkung" },
+};
+
+const APPROVAL_BADGES: Record<string, { vi: string; de: string }> = {
+  APPROVED: { vi: "Đã duyệt", de: "Genehmigt" },
+  PENDING: { vi: "Chờ duyệt", de: "Ausstehend" },
+  REJECTED: { vi: "Từ chối", de: "Abgelehnt" },
+};
+
+export function WorkforceView({
+  branches,
+  canEdit,
+  onChanged,
+}: {
+  branches: Branch[];
+  canEdit: boolean;
+  onChanged?: () => Promise<void> | void;
+}) {
   const { t, lang } = useI18n();
+  const vi = lang === "vi";
   const notify = useNotice();
   const [employees, setEmployees] = useState<EmployeeDto[]>([]);
   const [positions, setPositions] = useState<PositionItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState("");
-  const [selectedBranch, setSelectedBranch] = useState<string>("ALL");
-  const [selectedStatus, setSelectedStatus] = useState<string>("ALL");
+  const [searchTerm, setSearchTerm] = useState("");
+  const [selectedBranch, setSelectedBranch] = useState<string>("");
+  const [selectedStatus, setSelectedStatus] = useState<string>("ACTIVE");
+  const [refreshTick, setRefreshTick] = useState(0);
 
-  // Modals state
-  const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | null>(null);
-  const [detailData, setDetailData] = useState<EmployeeDetailDto | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailTab, setDetailTab] = useState<"profile" | "contracts" | "wages" | "restrictions">("profile");
+  const [selectedEmployee, setSelectedEmployee] = useState<EmployeeDetailDto | null>(null);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [activeTab, setActiveTab] = useState<"profile" | "contracts" | "wages" | "restrictions">("profile");
 
   const [showAddModal, setShowAddModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
 
-  // Load employees
-  const loadEmployees = async () => {
-    setLoading(true);
-    try {
-      const bId = selectedBranch !== "ALL" ? encodeURIComponent(selectedBranch) : undefined;
-      const data = await api<EmployeeDto[]>(
-        `/workforce/employees?${bId ? `branchId=${bId}&` : ""}${search ? `search=${encodeURIComponent(search)}&` : ""}status=${selectedStatus}`
-      );
-      setEmployees(data);
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const loadPositions = async () => {
-    try {
-      const data = await api<PositionItem[]>("/workforce/positions");
-      setPositions(data);
-    } catch (e) {
-      console.error(e);
-    }
+  const triggerReload = async () => {
+    setRefreshTick((n) => n + 1);
+    await onChanged?.();
   };
 
   useEffect(() => {
-    loadPositions();
+    let active = true;
+    api<PositionItem[]>("/workforce/positions")
+      .then((res) => {
+        if (active) setPositions(res);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
-    loadEmployees();
-  }, [selectedBranch, selectedStatus]);
+    let active = true;
+    const params = new URLSearchParams();
+    if (selectedBranch) params.set("branchId", selectedBranch);
+    if (searchTerm.trim()) params.set("search", searchTerm.trim());
+    params.set("status", selectedStatus);
 
-  // Open Employee Detail
+    api<EmployeeDto[]>(`/workforce/employees?${params.toString()}`)
+      .then((res) => {
+        if (active) setEmployees(res);
+      })
+      .catch((e) => {
+        if (active) notify((e as Error).message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedBranch, selectedStatus, searchTerm, refreshTick, notify]);
+
   const openDetail = async (id: number) => {
     if (!canEdit) return;
-    setSelectedEmployeeId(id);
-    setDetailLoading(true);
-    setDetailTab("profile");
+    setLoadingDetail(true);
     try {
-      const data = await api<EmployeeDetailDto>(`/workforce/employees/${id}`);
-      setDetailData(data);
+      const detail = await api<EmployeeDetailDto>(`/workforce/employees/${id}`);
+      setSelectedEmployee(detail);
+      setActiveTab("profile");
     } catch (e) {
       notify((e as Error).message);
-      setSelectedEmployeeId(null);
     } finally {
-      setDetailLoading(false);
+      setLoadingDetail(false);
     }
   };
 
-  // KPI Calculations
-  const totalCount = employees.length;
-  const activeCount = employees.filter((e) => e.employmentStatus === "ACTIVE").length;
+  const refreshDetail = async (id: number) => {
+    const detail = await api<EmployeeDetailDto>(`/workforce/employees/${id}`);
+    setSelectedEmployee(detail);
+    await triggerReload();
+  };
+
   const minijobCount = employees.filter((e) => e.contractType === "MINIJOB").length;
   const protectedCount = employees.filter((e) => e.activeRestrictions && e.activeRestrictions.length > 0).length;
+  const activeCount = employees.filter((e) => e.employmentStatus === "ACTIVE").length;
+
+  const RESTRICTION_SHORT: Record<string, { vi: string; de: string }> = {
+    YOUTH_PROTECTION: { vi: "Vị thành niên", de: "JArbSchG" },
+    MATERNITY_PROTECTION: { vi: "Thai sản", de: "MuSchG" },
+    MEDICAL_LIMIT: { vi: "Y tế", de: "Medizinisch" },
+  };
+
+  const summarizeRestriction = (raw: string) => {
+    const low = raw.toLowerCase();
+    if (low.includes("muschg") || low.includes("thai")) return vi ? "Thai sản (MuSchG)" : "MuSchG";
+    if (low.includes("jarb") || low.includes("niên") || low.includes("jugend")) return vi ? "Vị thành niên (JArbSchG)" : "JArbSchG";
+    if (low.includes("medical") || low.includes("y tế") || low.includes("gesund")) return vi ? "Y tế" : "Medizinisch";
+    const key = RESTRICTION_SHORT[raw]?.[lang];
+    if (key) return key;
+    return raw.length > 26 ? `${raw.slice(0, 24)}…` : raw;
+  };
 
   return (
-    <div className="workforce-page">
-      {/* Header & Actions */}
-      {canEdit && <div className="flex items-center justify-end gap-3 mb-4">
-        <button
-          onClick={() => setShowImportModal(true)}
-          className="flex items-center gap-2 px-3.5 py-2 text-sm font-medium rounded-lg border border-slate-200 dark:border-emerald-800/40 bg-white dark:bg-emerald-950/40 text-slate-700 dark:text-emerald-200 hover:bg-slate-50 dark:hover:bg-emerald-900/50 shadow-sm transition"
-        >
-          <FileSpreadsheet size={16} className="text-emerald-500" />
-          <span>{t("wf.import_csv")}</span>
-        </button>
-        <button
-          onClick={() => setShowAddModal(true)}
-          className="flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition"
-        >
-          <UserPlus size={16} />
-          <span>{t("wf.add_employee")}</span>
-        </button>
-      </div>}
+    <div className="ui-page workforce-page">
+      {canEdit && (
+        <PageHeroBar
+          actions={
+            <>
+              <button
+                type="button"
+                onClick={() => setShowImportModal(true)}
+                className="ui-btn ui-btn-secondary"
+              >
+                <Upload size={15} />
+                {t("wf.import_csv", "CSV-Import")}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAddModal(true)}
+                className="ui-btn ui-btn-primary"
+              >
+                <UserPlus size={15} />
+                {t("wf.add_employee", "Mitarbeiter anlegen")}
+              </button>
+            </>
+          }
+        />
+      )}
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 my-6">
-        <div className="stat-card">
-          <div className="stat-top">
-            <span>{t("wf.total_employees")}</span>
-            <Users size={18} className="text-emerald-500" />
-          </div>
-          <div className="stat-number">{totalCount}</div>
-          <small>{t("ui.active")}</small>
-        </div>
-        <div className="stat-card">
-          <div className="stat-top">
-            <span>{t("wf.active_employees")}</span>
-            <CheckCircle2 size={18} className="text-emerald-400" />
-          </div>
-          <div className="stat-number">{activeCount}</div>
-          <small>Hợp đồng có hiệu lực</small>
-        </div>
-        <div className="stat-card">
-          <div className="stat-top">
-            <span>{t("wf.minijob_count")}</span>
-            <Euro size={18} className="text-amber-500" />
-          </div>
-          <div className="stat-number">{minijobCount}</div>
-          <small>{t("wf.minijob_notice")}</small>
-        </div>
-        <div className="stat-card">
-          <div className="stat-top">
-            <span>{t("wf.protected_count")}</span>
-            <Shield size={18} className="text-purple-400" />
-          </div>
-          <div className="stat-number">{protectedCount}</div>
-          <small>JArbSchG / MuSchG</small>
-        </div>
-      </div>
+      <KpiStrip columns={4}>
+        <KpiCard
+          label={t("wf.total_employees", "Gesamtbelegschaft")}
+          value={employees.length}
+          icon={Users}
+          tone="brand"
+        />
+        <KpiCard
+          label={t("wf.active_employees", "Aktiv beschäftigt")}
+          value={activeCount}
+          icon={CheckCircle2}
+          tone="success"
+        />
+        <KpiCard
+          label={t("wf.minijob_count", "Minijobber")}
+          value={canEdit ? minijobCount : "—"}
+          hint={canEdit ? (vi ? "Trần 603 €/tháng" : "Grenze 603 €/Monat") : (vi ? "Chỉ HR/Admin xem" : "Vertraulich")}
+          icon={Briefcase}
+          tone="info"
+        />
+        <KpiCard
+          label={t("wf.protected_count", "Besondere Schutzfälle")}
+          value={protectedCount}
+          icon={ShieldAlert}
+          tone={protectedCount > 0 ? "warn" : "neutral"}
+        />
+      </KpiStrip>
 
-      {/* Search and Filters */}
-      <div className="flex flex-wrap items-center justify-between gap-4 p-4 rounded-xl border border-slate-200 dark:border-emerald-900/40 bg-white dark:bg-emerald-950/20 shadow-sm mb-6">
-        <div className="flex items-center gap-3 grow basis-72 min-w-0">
-          <div className="relative flex-1 max-w-md">
-            <Search size={16} className="absolute left-3 top-3 text-slate-400" />
-            <input
-              type="text"
-              placeholder="Tìm theo tên, mã nhân viên (E-0001), email..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && loadEmployees()}
-              className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-emerald-800/40 bg-slate-50 dark:bg-emerald-950/40 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-            />
-          </div>
-          <button
-            onClick={loadEmployees}
-            className="px-3.5 py-2 text-sm font-medium rounded-lg bg-emerald-600 text-white hover:bg-emerald-500 transition"
-          >
-            {t("ui.search")}
-          </button>
-        </div>
+      <FilterToolbar
+        left={
+          <>
+            <div className="relative flex items-center">
+              <Search size={15} className="absolute left-3 pointer-events-none" style={{ color: "var(--muted)" }} />
+              <input
+                type="search"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder={vi ? "Tìm theo tên, mã NV, email…" : "Name, Nr. oder E-Mail suchen…"}
+                aria-label={t("ui.search", "Suchen …")}
+                className="ui-input pl-9 w-64 max-w-full"
+              />
+            </div>
 
-        <div className="flex flex-wrap items-center gap-3 min-w-0">
-          <div className="flex items-center gap-2 text-sm">
-            <Building size={16} className="text-slate-400" />
             <select
-              aria-label={lang === "vi" ? "Lọc theo chi nhánh" : "Nach Niederlassung filtern"}
               value={selectedBranch}
               onChange={(e) => setSelectedBranch(e.target.value)}
-              className="px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-emerald-800/40 bg-white dark:bg-emerald-950/40 text-slate-800 dark:text-slate-200"
+              aria-label={t("wf.branch", "Stammniederlassung")}
+              className="ui-select"
             >
-              <option value="ALL">Tất cả chi nhánh</option>
+              <option value="">{vi ? "Tất cả chi nhánh" : "Alle Niederlassungen"}</option>
               {branches.map((b) => (
                 <option key={b.id} value={b.id}>
-                  {b.name} ({b.code})
+                  {b.name}
                 </option>
               ))}
             </select>
-          </div>
 
-          <div className="flex items-center gap-2 text-sm">
-            <Filter size={16} className="text-slate-400" />
             <select
-              aria-label={lang === "vi" ? "Lọc theo trạng thái nhân viên" : "Nach Personalstatus filtern"}
               value={selectedStatus}
               onChange={(e) => setSelectedStatus(e.target.value)}
-              className="px-3 py-1.5 text-sm rounded-lg border border-slate-200 dark:border-emerald-800/40 bg-white dark:bg-emerald-950/40 text-slate-800 dark:text-slate-200"
+              aria-label={t("wf.status", "Status")}
+              className="ui-select"
             >
-              <option value="ALL">Tất cả trạng thái</option>
-              <option value="ACTIVE">Đang làm việc (ACTIVE)</option>
-              <option value="PROBATION">Thử việc (PROBATION)</option>
-              <option value="TERMINATED">Đã nghỉ việc (TERMINATED)</option>
+              <option value="ACTIVE">{t("ui.active", "Aktiv")}</option>
+              <option value="ON_LEAVE">{vi ? "Nghỉ dài hạn" : "Beurlaubt"}</option>
+              <option value="TERMINATED">{vi ? "Đã nghỉ việc" : "Ausgeschieden"}</option>
+              <option value="ALL">{t("ui.filter_all", "Alle")}</option>
             </select>
-          </div>
+          </>
+        }
+        right={
+          <span className="text-xs font-medium" style={{ color: "var(--muted)" }}>
+            {vi ? `${employees.length} hồ sơ hiển thị` : `${employees.length} Datensätze`}
+          </span>
+        }
+      />
+
+      <div className="ui-table-card">
+        <div className="ui-table-scroll">
+          <table className="ui-table">
+            <thead>
+              <tr>
+                <th>{t("wf.name", "Name")}</th>
+                <th>{t("wf.position", "Position")} · {t("wf.branch", "Standort")}</th>
+                <th>{t("wf.contract", "Vertragsart")}</th>
+                <th>{t("wf.wage", "Vergütung")}</th>
+                <th>{t("wf.status", "Status")} & {t("wf.restrictions", "Schutz")}</th>
+                {canEdit && <th className="w-10" aria-label={t("ui.details", "Details")} />}
+              </tr>
+            </thead>
+            <tbody>
+              {loading && employees.length === 0 ? (
+                <tr>
+                  <td colSpan={canEdit ? 6 : 5} className="text-center py-10" style={{ color: "var(--muted)" }}>
+                    {vi ? "Đang tải danh sách nhân sự…" : "Personaldaten werden geladen…"}
+                  </td>
+                </tr>
+              ) : employees.length === 0 ? (
+                <tr>
+                  <td colSpan={canEdit ? 6 : 5} className="text-center py-10" style={{ color: "var(--muted)" }}>
+                    {vi ? "Chưa tìm thấy hồ sơ nhân sự phù hợp." : "Keine passenden Mitarbeitenden gefunden."}
+                  </td>
+                </tr>
+              ) : (
+                employees.map((emp) => {
+                  const st = STATUS_BADGES[emp.employmentStatus] ?? { vi: emp.employmentStatus, de: emp.employmentStatus, tone: "neutral" as const };
+                  return (
+                    <tr
+                      key={emp.employeeId}
+                      onClick={() => canEdit && void openDetail(emp.employeeId)}
+                      className={canEdit ? "ui-row-clickable" : ""}
+                    >
+                      <td>
+                        {canEdit ? (
+                          <button
+                            type="button"
+                            className="font-semibold hover:underline"
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              void openDetail(emp.employeeId);
+                            }}
+                          >
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span>{emp.displayName}</span>
+                              <span className="font-mono text-xs font-normal" style={{ color: "var(--muted)" }}>{emp.employeeCode}</span>
+                            </div>
+                            {emp.email && (
+                              <div className="text-xs font-normal" style={{ color: "var(--muted)" }}>
+                                {emp.email}
+                              </div>
+                            )}
+                          </button>
+                        ) : (
+                          <div>
+                            <div className="flex items-center gap-1.5 flex-wrap font-semibold">
+                              <span>{emp.displayName}</span>
+                              <span className="font-mono text-xs font-normal" style={{ color: "var(--muted)" }}>{emp.employeeCode}</span>
+                            </div>
+                            {emp.email && (
+                              <div className="text-xs" style={{ color: "var(--muted)" }}>
+                                {emp.email}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        <div className="font-medium">{formatPosition(emp.positionNameDe, lang)}</div>
+                        <div className="text-xs" style={{ color: "var(--muted)" }}>{emp.branchName || emp.branchId || "—"}</div>
+                      </td>
+                      <td>
+                        {canEdit ? (
+                          emp.contractType ? (
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <StatusBadge tone={emp.contractType === "MINIJOB" ? "info" : "neutral"}>
+                                {CONTRACT_LABELS[emp.contractType]?.[lang] ?? emp.contractType}
+                              </StatusBadge>
+                              {emp.weeklyHours != null && (
+                                <span className="text-xs" style={{ color: "var(--muted)" }}>
+                                  {emp.weeklyHours}h/{vi ? "tuần" : "Wo."}
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span style={{ color: "var(--muted)" }}>—</span>
+                          )
+                        ) : (
+                          <StatusBadge tone="neutral">{vi ? "Bảo mật" : "Vertraulich"}</StatusBadge>
+                        )}
+                      </td>
+                      <td className="font-medium tabular-nums">
+                        {!canEdit ? (
+                          <span style={{ color: "var(--muted)" }}>—</span>
+                        ) : emp.currentHourlyWage != null ? (
+                          <span>{emp.currentHourlyWage.toFixed(2)} €/h</span>
+                        ) : emp.currentMonthlyWage != null ? (
+                          <span>
+                            {emp.currentMonthlyWage.toFixed(2)} €/{vi ? "th" : "Mo."}
+                          </span>
+                        ) : (
+                          <span style={{ color: "var(--muted)" }}>—</span>
+                        )}
+                      </td>
+                      <td>
+                        <div className="flex flex-wrap gap-1">
+                          <StatusBadge tone={st.tone}>{st[lang]}</StatusBadge>
+                          {emp.activeRestrictions?.map((r) => (
+                            <span key={r} title={r}>
+                              <StatusBadge tone="warn" icon={ShieldAlert}>
+                                {summarizeRestriction(r)}
+                              </StatusBadge>
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+                      {canEdit && (
+                        <td>
+                          <ChevronRight size={16} aria-hidden="true" style={{ color: "var(--muted)" }} />
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
 
-      {/* Employees Table */}
-      <div className="rounded-xl border border-slate-200 dark:border-emerald-900/40 bg-white dark:bg-emerald-950/20 overflow-x-auto shadow-sm"
-        role="region" aria-label={lang === "vi" ? "Danh sách nhân viên" : "Mitarbeiterliste"} tabIndex={0}>
-        <table className="w-full border-collapse">
-          <thead>
-            <tr className="border-b border-slate-200 dark:border-emerald-900/40 bg-slate-50/50 dark:bg-emerald-950/40 text-slate-600 dark:text-slate-400 font-medium">
-              <th scope="col" className="py-3 px-4">{t("wf.emp_code")}</th>
-              <th scope="col" className="py-3 px-4">{t("wf.name")}</th>
-              <th scope="col" className="py-3 px-4">{t("wf.position")}</th>
-              <th scope="col" className="py-3 px-4">{t("wf.branch")}</th>
-              <th scope="col" className="py-3 px-4">{t("wf.contract")}</th>
-              <th scope="col" className="py-3 px-4">{t("wf.wage")}</th>
-              <th scope="col" className="py-3 px-4">{t("wf.restrictions")}</th>
-              <th scope="col" className="py-3 px-4">{t("ui.actions")}</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100 dark:divide-emerald-900/30">
-            {loading ? (
-              <tr>
-                <td colSpan={8} className="py-12 text-slate-400">
-                  Đang tải danh sách nhân sự...
-                </td>
-              </tr>
-            ) : employees.length === 0 ? (
-              <tr>
-                <td colSpan={8} className="py-12 text-slate-400">
-                  Không tìm thấy nhân viên phù hợp.
-                </td>
-              </tr>
-            ) : (
-              employees.map((emp) => (
-                <tr
-                  key={emp.employeeId}
-                  className="hover:bg-slate-50/80 dark:hover:bg-emerald-900/20 transition cursor-pointer"
-                  onClick={() => openDetail(emp.employeeId)}
-                >
-                  <td className="py-3.5 px-4 font-semibold text-emerald-600 dark:text-emerald-400">
-                    {emp.employeeCode}
-                  </td>
-                  <td className="py-3.5 px-4">
-                    <div className="table-prose font-semibold text-slate-900 dark:text-white">
-                      {emp.displayName}
-                    </div>
-                    <div className="table-prose text-slate-400">{emp.email}</div>
-                  </td>
-                  <td className="py-3.5 px-4">
-                    <span className="inline-flex items-center px-2 py-0.5 rounded font-medium bg-slate-100 dark:bg-emerald-950/60 text-slate-700 dark:text-emerald-300">
-                      {formatPosition(emp.positionNameDe || emp.positionNameEn || emp.positionCode, lang)}
-                    </span>
-                  </td>
-                  <td className="py-3.5 px-4 text-slate-600 dark:text-slate-300">
-                    <span className="table-prose">{emp.branchName || "Chi nhánh chính"}</span>
-                  </td>
-                  <td className="py-3.5 px-4">
-                    <span
-                      className={`inline-flex items-center px-2 py-0.5 rounded table-tag font-semibold ${
-                        emp.contractType === "MINIJOB"
-                          ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
-                          : emp.contractType === "UNLIMITED"
-                          ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
-                          : "bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300"
-                      }`}
-                    >
-                      {emp.contractType || "UNLIMITED"} ({emp.weeklyHours || 40}h)
-                    </span>
-                  </td>
-                  <td className="py-3.5 px-4 font-medium text-slate-800 dark:text-slate-200">
-                    {emp.currentHourlyWage ? (
-                      <span>{Number(emp.currentHourlyWage).toFixed(2)} €/h</span>
-                    ) : emp.currentMonthlyWage ? (
-                      <span>{Number(emp.currentMonthlyWage).toFixed(2)} €/tháng</span>
-                    ) : (
-                      <span className="text-slate-400">—</span>
-                    )}
-                  </td>
-                  <td className="py-3.5 px-4">
-                    {emp.activeRestrictions && emp.activeRestrictions.length> 0 ? (
-                      <div className="flex flex-col gap-1">
-                        {emp.activeRestrictions.map((r, i) => (
-                          <span
-                            key={i}
-                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300 font-medium"
-                          >
-                            <Shield size={12} />
-                            <span className="table-prose">{r}</span>
-                          </span>
-                        ))}
-                      </div>
-                    ) : (
-                      <span className="text-slate-400">Tiêu chuẩn</span>
-                    )}
-                  </td>
-                  <td className="py-3.5 px-4">
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        openDetail(emp.employeeId);
-                      }}
-                      className="p-1 rounded hover:bg-slate-200 dark:hover:bg-emerald-800/40 text-slate-400 hover:text-slate-700 dark:hover:text-slate-100"
-                    >
-                      <ChevronRight size={18} />
-                    </button>
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
-
-      {/* Modal: Employee Details & Timelines */}
-      {selectedEmployeeId && (
-        <Modal
-          open={true}
-          wide={true}
-          title={detailData?.profile?.displayName || "Hồ sơ nhân viên"}
-          description={
-            lang === "vi"
-              ? "Chi tiết thông tin nhân sự, dòng thời gian hợp đồng và các điều kiện bảo vệ theo luật Đức."
-              : "Mitarbeiterdaten, Vertragshistorie und Schutzbestimmungen gemäß deutschem Arbeitsrecht."
-          }
-          onClose={() => {
-            setSelectedEmployeeId(null);
-            setDetailData(null);
-          }}
-        >
-          {detailLoading || !detailData ? (
-            <div className="py-12 text-center text-slate-400 font-medium">
-              {lang === "vi" ? "Đang tải chi tiết hồ sơ..." : "Lade Profildaten..."}
-            </div>
-          ) : (
-            <div className="space-y-6">
-              {/* Profile Card Header */}
-              <div className="flex items-center justify-between p-4 rounded-xl bg-slate-50 dark:bg-emerald-950/40 border border-slate-200 dark:border-emerald-800/40">
-                <div className="flex items-center gap-3">
-                  <div className="w-12 h-12 rounded-full bg-emerald-600 text-white font-bold text-lg flex items-center justify-center">
-                    {detailData.profile?.firstName?.[0]}
-                    {detailData.profile?.lastName?.[0]}
-                  </div>
-                  <div>
-                    <div className="font-bold text-lg text-slate-900 dark:text-white">
-                      {detailData.profile?.displayName}
-                    </div>
-                    <div className="text-xs text-slate-400 flex items-center gap-2">
-                      <span className="font-mono text-emerald-500 font-semibold">{detailData.profile?.employeeCode}</span>
-                      <span>•</span>
-                      <span>{detailData.profile?.email}</span>
-                    </div>
-                  </div>
-                </div>
-                <div className="text-right">
-                  <span className="inline-block px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-                    {detailData.profile?.employmentStatus}
-                  </span>
-                </div>
-              </div>
-
-              {/* Tabs */}
-              <div className="flex border-b border-slate-200 dark:border-emerald-800/40 gap-4 text-sm font-medium">
-                <button
-                  className={`pb-2 border-b-2 transition ${
-                    detailTab === "profile"
-                      ? "border-emerald-500 text-emerald-600 dark:text-emerald-400"
-                      : "border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-                  }`}
-                  onClick={() => setDetailTab("profile")}
-                >
-                  {t("wf.tab_profile")}
-                </button>
-                <button
-                  className={`pb-2 border-b-2 transition ${
-                    detailTab === "contracts"
-                      ? "border-emerald-500 text-emerald-600 dark:text-emerald-400"
-                      : "border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-                  }`}
-                  onClick={() => setDetailTab("contracts")}
-                >
-                  {t("wf.tab_contracts")} ({detailData.contracts.length})
-                </button>
-                <button
-                  className={`pb-2 border-b-2 transition ${
-                    detailTab === "wages"
-                      ? "border-emerald-500 text-emerald-600 dark:text-emerald-400"
-                      : "border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-                  }`}
-                  onClick={() => setDetailTab("wages")}
-                >
-                  {t("wf.tab_wages")} ({detailData.wageRates.length})
-                </button>
-                <button
-                  className={`pb-2 border-b-2 transition ${
-                    detailTab === "restrictions"
-                      ? "border-emerald-500 text-emerald-600 dark:text-emerald-400"
-                      : "border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-                  }`}
-                  onClick={() => setDetailTab("restrictions")}
-                >
-                  {t("wf.tab_restrictions")} ({detailData.restrictions.length})
-                </button>
-              </div>
-
-              {/* Tab Content */}
-              {detailTab === "profile" && (
-                <div className="grid grid-cols-2 gap-4 text-sm">
-                  <div>
-                    <span className="text-slate-400 block text-xs">Ngày sinh:</span>
-                    <span className="font-medium text-slate-800 dark:text-slate-200">
-                      {detailData.profile?.dateOfBirth || "Chưa cập nhật"}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-xs">Ngày tuyển dụng:</span>
-                    <span className="font-medium text-slate-800 dark:text-slate-200">
-                      {detailData.profile?.hireDate}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-xs">Chi nhánh chính:</span>
-                    <span className="font-medium text-slate-800 dark:text-slate-200">
-                      {detailData.profile?.branchName || "Chi nhánh 1"}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-xs">Vị trí đảm nhiệm:</span>
-                    <span className="font-medium text-slate-800 dark:text-slate-200">
-                      {formatPosition(detailData.profile?.positionNameDe || detailData.profile?.positionNameEn, lang)}
-                      {detailData.profile?.positionNameDe ? ` (${detailData.profile.positionNameDe})` : ""}
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {detailTab === "contracts" && (
-                <div className="space-y-3">
-                  <div className="text-xs text-slate-400">
-                    Lịch sử hợp đồng không bao giờ bị xóa. Mỗi lần gia hạn tạo ra một giai đoạn hiệu lực mới.
-                  </div>
-                  {detailData.contracts.map((c) => (
-                    <div
-                      key={c.contractId}
-                      className="p-3.5 rounded-lg border border-slate-200 dark:border-emerald-800/40 bg-slate-50/50 dark:bg-emerald-950/20 flex items-center justify-between"
-                    >
-                      <div>
-                        <div className="font-semibold text-slate-800 dark:text-slate-200">
-                          {c.contractNumber} • {c.contractType}
-                        </div>
-                        <div className="text-xs text-slate-400 mt-0.5">
-                          Thời hạn: {c.startDate} → {c.endDate || "Vô thời hạn (Unbefristet)"}
-                        </div>
-                        <div className="text-xs text-emerald-600 dark:text-emerald-400 font-medium">
-                          Thời giờ chuẩn: {c.standardWeeklyMinutes / 60} giờ/tuần
-                        </div>
-                      </div>
-                      <div>
-                        <span
-                          className={`text-xs px-2 py-0.5 rounded font-semibold ${
-                            c.status === "ACTIVE"
-                              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
-                              : "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-400"
-                          }`}
-                        >
-                          {c.status}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {detailTab === "wages" && (
-                <div className="space-y-3">
-                  <div className="p-3 rounded-lg bg-emerald-50/60 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/40 text-xs text-emerald-800 dark:text-emerald-300">
-                    {t("wf.milog_notice")} Mọi mức lương lưu theo dòng thời gian phục vụ tính lương và truy toán (AC04).
-                  </div>
-                  {detailData.wageRates.map((w) => (
-                    <div
-                      key={w.wageRateId}
-                      className="p-3 rounded-lg border border-slate-200 dark:border-emerald-800/40 flex items-center justify-between text-sm"
-                    >
-                      <div>
-                        <div className="font-semibold text-slate-800 dark:text-slate-200">
-                          {w.grossHourlyEur
-                            ? `${Number(w.grossHourlyEur).toFixed(2)} €/giờ (Brutto)`
-                            : `${Number(w.grossMonthlyEur).toFixed(2)} €/tháng (Brutto)`}
-                        </div>
-                        <div className="text-xs text-slate-400">
-                          Hiệu lực: {w.validFrom} → {w.validTo || "Hiện hành"}
-                        </div>
-                      </div>
-                      <span className="text-xs font-semibold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
-                        {w.approvalStatus}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {detailTab === "restrictions" && (
-                <div className="space-y-3">
-                  <div className="p-3 rounded-lg bg-purple-50/60 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800/40 text-xs text-purple-800 dark:text-purple-300">
-                    Bảo vệ dữ liệu y tế & sức khỏe theo GDPR/BDSG: Người quản lý chỉ nhìn thấy quy tắc xếp lịch áp dụng.
-                  </div>
-                  {detailData.restrictions.length === 0 ? (
-                    <div className="py-6 text-center text-slate-400 text-sm">
-                      Không có điều kiện hạn chế đặc biệt. Nhân viên tuân theo luật lao động thông thường.
-                    </div>
-                  ) : (
-                    detailData.restrictions.map((r) => (
-                      <div
-                        key={r.restrictionId}
-                        className="p-3.5 rounded-lg border border-purple-200 dark:border-purple-800/40 bg-purple-50/20 dark:bg-purple-950/20"
-                      >
-                        <div className="font-semibold text-purple-900 dark:text-purple-200 flex items-center gap-1.5">
-                          <Shield size={16} />
-                          {r.restrictionType}
-                        </div>
-                        <div className="text-xs font-medium text-slate-700 dark:text-slate-300 mt-1">
-                          {r.schedulingRuleSummary}
-                        </div>
-                        <div className="text-xs text-slate-400 mt-0.5">
-                          Hiệu lực: {r.validFrom} → {r.validTo || "Vô thời hạn"}
-                          {r.maxDailyMinutes ? ` • Tối đa ${r.maxDailyMinutes / 60}h/ngày` : ""}
-                          {r.allowNightShift ? " • Được phép làm đêm" : " • Cấm làm ca đêm"}
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              )}
-
-              <div className="flex justify-end pt-4 border-t border-slate-200 dark:border-white/10">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedEmployeeId(null);
-                    setDetailData(null);
-                  }}
-                  className="px-5 py-2.5 rounded-xl border border-slate-200 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/5 font-semibold text-slate-700 dark:text-slate-300 text-sm transition"
-                >
-                  {lang === "vi" ? "Đóng" : "Schließen"}
-                </button>
-              </div>
-            </div>
-          )}
-        </Modal>
+      {selectedEmployee && selectedEmployee.profile && (
+        <EmployeeDetailModal
+          detail={selectedEmployee}
+          loading={loadingDetail}
+          activeTab={activeTab}
+          setActiveTab={setActiveTab}
+          onClose={() => setSelectedEmployee(null)}
+          onRefresh={() => refreshDetail(selectedEmployee.profile!.employeeId)}
+        />
       )}
 
-      {/* Modal: Add Employee */}
       {showAddModal && (
         <AddEmployeeModal
           positions={positions}
           branches={branches}
           onClose={() => setShowAddModal(false)}
-          onSuccess={() => {
+          onSuccess={async () => {
             setShowAddModal(false);
-            loadEmployees();
+            notify(vi ? "Đã tạo hồ sơ nhân viên mới." : "Mitarbeitendenprofil angelegt.");
+            await triggerReload();
           }}
         />
       )}
 
-      {/* Modal: Import CSV */}
       {showImportModal && (
         <ImportCsvModal
           exampleBranchId={branches[0]?.id ?? ""}
           onClose={() => setShowImportModal(false)}
-          onSuccess={loadEmployees}
+          onSuccess={async () => {
+            await triggerReload();
+          }}
         />
       )}
     </div>
+  );
+}
+
+function EmployeeDetailModal({
+  detail,
+  loading,
+  activeTab,
+  setActiveTab,
+  onClose,
+  onRefresh,
+}: {
+  detail: EmployeeDetailDto;
+  loading: boolean;
+  activeTab: "profile" | "contracts" | "wages" | "restrictions";
+  setActiveTab: (tab: "profile" | "contracts" | "wages" | "restrictions") => void;
+  onClose: () => void;
+  onRefresh: () => Promise<void>;
+}) {
+  const { t, lang } = useI18n();
+  const vi = lang === "vi";
+  const notify = useNotice();
+  const profile = detail.profile!;
+
+  const [showContractForm, setShowContractForm] = useState(false);
+  const [contractType, setContractType] = useState("FIXED_TERM");
+  const [payType, setPayType] = useState("HOURLY");
+  const [cStartDate, setCStartDate] = useState(berlinDate);
+  const [cEndDate, setCEndDate] = useState("");
+  const [weeklyHours, setWeeklyHours] = useState("40");
+  const [agreementRef, setAgreementRef] = useState("");
+
+  const [showWageForm, setShowWageForm] = useState(false);
+  const [wageContractId, setWageContractId] = useState<number>(detail.contracts[0]?.contractId ?? 0);
+  const [wValidFrom, setWValidFrom] = useState(berlinDate);
+  const [wValidTo, setWValidTo] = useState("");
+  const [wHourly, setWHourly] = useState("15.00");
+  const [wMonthly, setWMonthly] = useState("");
+  const [wSfnBase, setWSfnBase] = useState("");
+
+  const [showRestrForm, setShowRestrForm] = useState(false);
+  const [rType, setRType] = useState("MEDICAL_LIMIT");
+  const [rValidFrom, setRValidFrom] = useState(berlinDate);
+  const [rValidTo, setRValidTo] = useState("");
+  const [rMaxDaily, setRMaxDaily] = useState("480");
+  const [rMaxWeekly, setRMaxWeekly] = useState("2400");
+  const [rAllowNight, setRAllowNight] = useState(false);
+  const [rAllowSunday, setRAllowSunday] = useState(false);
+  const [rSummary, setRSummary] = useState("");
+  const [rNotes, setRNotes] = useState("");
+
+  const [subBusy, setSubBusy] = useState(false);
+  const [subError, setSubError] = useState("");
+
+  const selectedContractForWage = detail.contracts.find((c) => c.contractId === wageContractId) ?? detail.contracts[0];
+
+  const handleAddContract = async (e: FormEvent) => {
+    e.preventDefault();
+    setSubBusy(true);
+    setSubError("");
+    try {
+      await addContractRevision(profile.employeeId, {
+        contractType,
+        payType,
+        startDate: cStartDate,
+        endDate: cEndDate || null,
+        standardWeeklyMinutes: Math.round(Number(weeklyHours || 0) * 60),
+        collectiveAgreementReference: agreementRef.trim() || undefined,
+      });
+      notify(vi ? "Đã lưu sửa đổi hợp đồng." : "Vertragsänderung gespeichert.");
+      setShowContractForm(false);
+      await onRefresh();
+    } catch (err) {
+      setSubError((err as Error).message);
+    } finally {
+      setSubBusy(false);
+    }
+  };
+
+  const handleAddWage = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!selectedContractForWage) return;
+    setSubBusy(true);
+    setSubError("");
+    try {
+      await addWageRevision(selectedContractForWage.contractId, {
+        validFrom: wValidFrom,
+        validTo: wValidTo || null,
+        grossHourlyEur: selectedContractForWage.payType === "HOURLY" ? Number(wHourly) : null,
+        grossMonthlyEur: selectedContractForWage.payType === "MONTHLY" ? Number(wMonthly) : null,
+        sfnApprovedHourlyBaseEur: wSfnBase ? Number(wSfnBase) : null,
+        currencyCode: "EUR",
+      });
+      notify(vi ? "Đã cập nhật bậc lương mới." : "Entgeltstufe aktualisiert.");
+      setShowWageForm(false);
+      await onRefresh();
+    } catch (err) {
+      setSubError((err as Error).message);
+    } finally {
+      setSubBusy(false);
+    }
+  };
+
+  const handleAddRestriction = async (e: FormEvent) => {
+    e.preventDefault();
+    setSubBusy(true);
+    setSubError("");
+    try {
+      await addWorkRestriction(profile.employeeId, {
+        restrictionType: rType,
+        validFrom: rValidFrom,
+        validTo: rValidTo || null,
+        maxDailyMinutes: rMaxDaily ? Number(rMaxDaily) : null,
+        maxWeeklyMinutes: rMaxWeekly ? Number(rMaxWeekly) : null,
+        allowNightShift: rAllowNight,
+        allowSunday: rAllowSunday,
+        schedulingRuleSummary: rSummary.trim(),
+        confidentialNotes: rNotes.trim() || null,
+      });
+      notify(vi ? "Đã ghi nhận điều kiện bảo vệ lao động." : "Schutzbedingung gespeichert.");
+      setShowRestrForm(false);
+      setRSummary("");
+      setRNotes("");
+      await onRefresh();
+    } catch (err) {
+      setSubError((err as Error).message);
+    } finally {
+      setSubBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      open
+      xl
+      title={profile.displayName}
+      description={`${profile.employeeCode} · ${formatPosition(profile.positionNameDe, lang)} · ${profile.branchName || ""}`}
+      onClose={onClose}
+    >
+      <div className="modal-body space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <SegmentedTabs
+            ariaLabel={vi ? "Danh mục hồ sơ nhân viên" : "Mitarbeiterakte"}
+            value={activeTab}
+            onChange={(tab) => {
+              setActiveTab(tab);
+              setSubError("");
+            }}
+            tabs={[
+              { id: "profile", label: t("wf.tab_profile", "Stammdaten") },
+              { id: "contracts", label: t("wf.tab_contracts", "Vertragsverlauf"), badge: detail.contracts.length },
+              { id: "wages", label: t("wf.tab_wages", "Entgeltstufen"), badge: detail.wageRates.length },
+              { id: "restrictions", label: t("wf.tab_restrictions", "Schutzbedingungen"), badge: detail.restrictions.length },
+            ]}
+          />
+        </div>
+
+        <ModalAlert tone="danger" message={subError} onDismiss={() => setSubError("")} />
+
+        {loading ? (
+          <div className="py-8 text-center text-sm" style={{ color: "var(--muted)" }}>
+            {vi ? "Đang tải chi tiết…" : "Lade Details…"}
+          </div>
+        ) : (
+          <>
+            {activeTab === "profile" && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                <div className="ui-card">
+                  <div className="text-xs font-semibold" style={{ color: "var(--muted)" }}>
+                    {vi ? "Ngày sinh" : "Geburtsdatum"}
+                  </div>
+                  <div className="font-semibold mt-1">{profile.dateOfBirth || "—"}</div>
+                </div>
+                <div className="ui-card">
+                  <div className="text-xs font-semibold" style={{ color: "var(--muted)" }}>
+                    {vi ? "Ngày tuyển dụng" : "Eintrittsdatum"}
+                  </div>
+                  <div className="font-semibold mt-1">{profile.hireDate}</div>
+                </div>
+                <div className="ui-card">
+                  <div className="text-xs font-semibold" style={{ color: "var(--muted)" }}>
+                    {t("wf.branch", "Stammniederlassung")}
+                  </div>
+                  <div className="font-semibold mt-1">{profile.branchName || "—"}</div>
+                </div>
+                <div className="ui-card">
+                  <div className="text-xs font-semibold" style={{ color: "var(--muted)" }}>
+                    {t("wf.position", "Position")}
+                  </div>
+                  <div className="font-semibold mt-1">{formatPosition(profile.positionNameDe, lang)}</div>
+                </div>
+              </div>
+            )}
+
+            {activeTab === "contracts" && (
+              <div className="space-y-4">
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowContractForm((v) => !v);
+                      setSubError("");
+                    }}
+                    className="ui-btn ui-btn-secondary ui-btn-sm"
+                  >
+                    <Plus size={14} />
+                    {t("wf.add_contract_btn", "Neuer Vertrag / Verlängerung")}
+                  </button>
+                </div>
+
+                {showContractForm && (
+                  <form onSubmit={handleAddContract} className="ui-card space-y-3" style={{ background: "var(--surface-soft)" }}>
+                    <h4 className="text-sm font-bold">{t("wf.add_contract_btn")}</h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label htmlFor="rev-c-type" className="ui-field-label">{t("wf.contract", "Vertragsart")}</label>
+                        <select id="rev-c-type" value={contractType} onChange={(e) => {
+                          setContractType(e.target.value);
+                          if (e.target.value === "MINIJOB") {
+                            setPayType("HOURLY");
+                            setWeeklyHours("10");
+                          }
+                        }} className="ui-select w-full">
+                          <option value="UNLIMITED">{CONTRACT_LABELS.UNLIMITED[lang]}</option>
+                          <option value="FIXED_TERM">{CONTRACT_LABELS.FIXED_TERM[lang]}</option>
+                          <option value="PROBATION">{CONTRACT_LABELS.PROBATION[lang]}</option>
+                          <option value="MINIJOB">Minijob</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label htmlFor="rev-c-pay" className="ui-field-label">{vi ? "Hình thức trả lương" : "Entgeltart"}</label>
+                        <select id="rev-c-pay" value={payType} onChange={(e) => setPayType(e.target.value)} className="ui-select w-full">
+                          <option value="HOURLY">{vi ? "Theo giờ" : "Stundenlohn"}</option>
+                          <option value="MONTHLY">{vi ? "Theo tháng" : "Monatsgehalt"}</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label htmlFor="rev-c-hours" className="ui-field-label">{vi ? "Giờ chuẩn / tuần" : "Wochenstunden"}</label>
+                        <input id="rev-c-hours" type="number" step="0.5" min="1" max="60" required value={weeklyHours} onChange={(e) => setWeeklyHours(e.target.value)} className="ui-input w-full" />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label htmlFor="rev-c-start" className="ui-field-label">{vi ? "Hiệu lực từ *" : "Gültig ab *"}</label>
+                        <input id="rev-c-start" type="date" required value={cStartDate} onChange={(e) => setCStartDate(e.target.value)} className="ui-input w-full" />
+                      </div>
+                      <div>
+                        <label htmlFor="rev-c-end" className="ui-field-label">{vi ? "Đến ngày (tùy chọn)" : "Befristet bis"}</label>
+                        <input id="rev-c-end" type="date" value={cEndDate} min={cStartDate} onChange={(e) => setCEndDate(e.target.value)} className="ui-input w-full" />
+                      </div>
+                      <div>
+                        <label htmlFor="rev-c-ref" className="ui-field-label">{vi ? "Tham chiếu hợp đồng / Phụ lục" : "Tarif-/Vertragsreferenz"}</label>
+                        <input id="rev-c-ref" type="text" value={agreementRef} onChange={(e) => setAgreementRef(e.target.value)} placeholder="DEHOGA TV / Nachtrag" className="ui-input w-full" />
+                      </div>
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button type="button" onClick={() => setShowContractForm(false)} className="ui-btn ui-btn-secondary ui-btn-sm">{t("ui.cancel")}</button>
+                      <button type="submit" disabled={subBusy} className="ui-btn ui-btn-primary ui-btn-sm">{t("ui.save")}</button>
+                    </div>
+                  </form>
+                )}
+
+                {detail.contracts.length === 0 ? (
+                  <EmptyPanel icon={FileText} title={vi ? "Chưa có hợp đồng" : "Keine Verträge"} />
+                ) : (
+                  <div className="space-y-2.5">
+                    {detail.contracts.map((c) => (
+                      <div key={c.contractId} className="ui-card flex flex-wrap justify-between items-center gap-3">
+                        <div>
+                          <div className="flex items-center gap-2 font-semibold text-sm">
+                            <span>{c.contractNumber}</span>
+                            <StatusBadge tone="brand">{CONTRACT_LABELS[c.contractType]?.[lang] ?? c.contractType}</StatusBadge>
+                          </div>
+                          <div className="text-xs mt-1" style={{ color: "var(--muted)" }}>
+                            {(c.standardWeeklyMinutes / 60).toFixed(1)}h/{vi ? "tuần" : "Wo."} · {c.payType === "HOURLY" ? (vi ? "Theo giờ" : "Stundenlohn") : (vi ? "Theo tháng" : "Monatsgehalt")}
+                            {c.collectiveAgreementReference ? ` · ${c.collectiveAgreementReference}` : ""}
+                          </div>
+                        </div>
+                        <div className="text-right text-xs">
+                          <div className="font-mono font-semibold">{c.startDate} → {c.endDate || t("ui.unlimited", "Unbefristet")}</div>
+                          <div className="mt-1">
+                            <StatusBadge tone={c.status === "ACTIVE" ? "success" : "neutral"}>
+                              {STATUS_BADGES[c.status]?.[lang] ?? c.status}
+                            </StatusBadge>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeTab === "wages" && (
+              <div className="space-y-4">
+                <div className="ui-alert ui-alert-info">
+                  <Euro size={16} className="shrink-0 mt-0.5" />
+                  <span>{t("wf.milog_notice")}</span>
+                </div>
+
+                {detail.contracts.length > 0 && (
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWageContractId(detail.contracts[0]?.contractId ?? 0);
+                        setShowWageForm((v) => !v);
+                        setSubError("");
+                      }}
+                      className="ui-btn ui-btn-secondary ui-btn-sm"
+                    >
+                      <Plus size={14} />
+                      {t("wf.add_wage_btn", "Neue Entgeltstufe")}
+                    </button>
+                  </div>
+                )}
+
+                {showWageForm && selectedContractForWage && (
+                  <form onSubmit={handleAddWage} className="ui-card space-y-3" style={{ background: "var(--surface-soft)" }}>
+                    <h4 className="text-sm font-bold">{t("wf.add_wage_btn")}</h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label htmlFor="rev-w-contract" className="ui-field-label">{t("wf.contract", "Vertrag")}</label>
+                        <select id="rev-w-contract" value={selectedContractForWage.contractId} onChange={(e) => setWageContractId(Number(e.target.value))} className="ui-select w-full">
+                          {detail.contracts.map((c) => (
+                            <option key={c.contractId} value={c.contractId}>{c.contractNumber} ({c.payType})</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        {selectedContractForWage.payType === "HOURLY" ? (
+                          <>
+                            <label htmlFor="rev-w-hourly" className="ui-field-label">{vi ? "Lương giờ mới (€/h) *" : "Stundenlohn (€) *"}</label>
+                            <input id="rev-w-hourly" type="number" step="0.01" min="0.01" required value={wHourly} onChange={(e) => setWHourly(e.target.value)} className="ui-input w-full" />
+                          </>
+                        ) : (
+                          <>
+                            <label htmlFor="rev-w-monthly" className="ui-field-label">{vi ? "Lương tháng mới (€) *" : "Monatsgehalt (€) *"}</label>
+                            <input id="rev-w-monthly" type="number" step="0.01" min="1" required value={wMonthly} onChange={(e) => setWMonthly(e.target.value)} className="ui-input w-full" />
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label htmlFor="rev-w-from" className="ui-field-label">{vi ? "Áp dụng từ *" : "Gültig ab *"}</label>
+                        <input id="rev-w-from" type="date" required value={wValidFrom} onChange={(e) => setWValidFrom(e.target.value)} className="ui-input w-full" />
+                      </div>
+                      <div>
+                        <label htmlFor="rev-w-to" className="ui-field-label">{vi ? "Đến ngày (tùy chọn)" : "Gültig bis"}</label>
+                        <input id="rev-w-to" type="date" value={wValidTo} min={wValidFrom} onChange={(e) => setWValidTo(e.target.value)} className="ui-input w-full" />
+                      </div>
+                      <div>
+                        <label htmlFor="rev-w-sfn" className="ui-field-label">{vi ? "Đơn giá SFN (€/h, tùy chọn)" : "SFN-Basis (€/h, optional)"}</label>
+                        <input id="rev-w-sfn" type="number" step="0.01" min="13.90" value={wSfnBase} onChange={(e) => setWSfnBase(e.target.value)} placeholder=">= 13.90" className="ui-input w-full" />
+                      </div>
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button type="button" onClick={() => setShowWageForm(false)} className="ui-btn ui-btn-secondary ui-btn-sm">{t("ui.cancel")}</button>
+                      <button type="submit" disabled={subBusy} className="ui-btn ui-btn-primary ui-btn-sm">{t("ui.save")}</button>
+                    </div>
+                  </form>
+                )}
+
+                <div className="space-y-2.5">
+                  {detail.wageRates.map((w) => (
+                    <div key={w.wageRateId} className="ui-card flex flex-wrap justify-between items-center gap-3">
+                      <div>
+                        <div className="font-bold text-base tabular-nums">
+                          {w.grossHourlyEur != null ? `${w.grossHourlyEur.toFixed(2)} €/h` : `${w.grossMonthlyEur?.toFixed(2)} €/${vi ? "th" : "Mo."}`}
+                        </div>
+                        <div className="text-xs mt-0.5" style={{ color: "var(--muted)" }}>
+                          {w.sfnApprovedHourlyBaseEur != null ? `${vi ? "Đơn giá SFN:" : "SFN-Basis:"} ${w.sfnApprovedHourlyBaseEur.toFixed(4)} €/h · ` : ""}
+                          EUR · {w.validFrom} → {w.validTo || t("ui.unlimited", "Unbefristet")}
+                        </div>
+                      </div>
+                      <StatusBadge tone={w.approvalStatus === "APPROVED" ? "success" : "warn"}>
+                        {APPROVAL_BADGES[w.approvalStatus]?.[lang] ?? w.approvalStatus}
+                      </StatusBadge>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {activeTab === "restrictions" && (
+              <div className="space-y-4">
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowRestrForm((v) => !v);
+                      setSubError("");
+                    }}
+                    className="ui-btn ui-btn-secondary ui-btn-sm"
+                  >
+                    <Plus size={14} />
+                    {t("wf.add_restr_btn", "Schutzbedingung erfassen")}
+                  </button>
+                </div>
+
+                {showRestrForm && (
+                  <form onSubmit={handleAddRestriction} className="ui-card space-y-3" style={{ background: "var(--surface-soft)" }}>
+                    <h4 className="text-sm font-bold">{t("wf.add_restr_btn")}</h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label htmlFor="rev-r-type" className="ui-field-label">{vi ? "Loại bảo vệ *" : "Schutzart *"}</label>
+                        <select id="rev-r-type" value={rType} onChange={(e) => setRType(e.target.value)} className="ui-select w-full">
+                          <option value="MEDICAL_LIMIT">{RESTRICTION_LABELS.MEDICAL_LIMIT[lang]}</option>
+                          <option value="MATERNITY_PROTECTION">{RESTRICTION_LABELS.MATERNITY_PROTECTION[lang]}</option>
+                          <option value="YOUTH_PROTECTION">{RESTRICTION_LABELS.YOUTH_PROTECTION[lang]}</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label htmlFor="rev-r-from" className="ui-field-label">{vi ? "Từ ngày *" : "Gültig ab *"}</label>
+                        <input id="rev-r-from" type="date" required value={rValidFrom} onChange={(e) => setRValidFrom(e.target.value)} className="ui-input w-full" />
+                      </div>
+                      <div>
+                        <label htmlFor="rev-r-to" className="ui-field-label">{vi ? "Đến ngày" : "Gültig bis"}</label>
+                        <input id="rev-r-to" type="date" value={rValidTo} min={rValidFrom} onChange={(e) => setRValidTo(e.target.value)} className="ui-input w-full" />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label htmlFor="rev-r-daily" className="ui-field-label">{vi ? "Tối đa phút/ngày (VD: 480 = 8h)" : "Max. Min./Tag (z. B. 480 = 8h)"}</label>
+                        <input id="rev-r-daily" type="number" min="60" max="600" value={rMaxDaily} onChange={(e) => setRMaxDaily(e.target.value)} className="ui-input w-full" />
+                      </div>
+                      <div>
+                        <label htmlFor="rev-r-weekly" className="ui-field-label">{vi ? "Tối đa phút/tuần (VD: 2400 = 40h)" : "Max. Min./Woche (z. B. 2400 = 40h)"}</label>
+                        <input id="rev-r-weekly" type="number" min="60" max="3600" value={rMaxWeekly} onChange={(e) => setRMaxWeekly(e.target.value)} className="ui-input w-full" />
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-5 pt-1">
+                      <label className="flex items-center gap-2 text-sm cursor-pointer">
+                        <input type="checkbox" checked={rAllowNight} onChange={(e) => setRAllowNight(e.target.checked)} className="w-4 h-4 accent-emerald-700" />
+                        <span>{vi ? "Cho phép ca đêm" : "Nachtschicht zulässig"}</span>
+                      </label>
+                      <label className="flex items-center gap-2 text-sm cursor-pointer">
+                        <input type="checkbox" checked={rAllowSunday} onChange={(e) => setRAllowSunday(e.target.checked)} className="w-4 h-4 accent-emerald-700" />
+                        <span>{vi ? "Cho phép Chủ nhật" : "Sonntagsarbeit zulässig"}</span>
+                      </label>
+                    </div>
+                    <div>
+                      <label htmlFor="rev-r-summary" className="ui-field-label">{vi ? "Quy tắc hiển thị khi xếp lịch *" : "Regel für Dienstplan *"}</label>
+                      <input id="rev-r-summary" type="text" required value={rSummary} onChange={(e) => setRSummary(e.target.value)} placeholder={vi ? "VD: Không ca đêm 20h-6h theo MuSchG" : "z. B. MuSchG §5 Keine Nachtarbeit 20-06 Uhr"} className="ui-input w-full" />
+                    </div>
+                    <div>
+                      <label htmlFor="rev-r-notes" className="ui-field-label">{vi ? "Ghi chú bảo mật (Chỉ HR)" : "Vertrauliche Notiz (nur HR)"}</label>
+                      <input id="rev-r-notes" type="text" value={rNotes} onChange={(e) => setRNotes(e.target.value)} className="ui-input w-full" />
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button type="button" onClick={() => setShowRestrForm(false)} className="ui-btn ui-btn-secondary ui-btn-sm">{t("ui.cancel")}</button>
+                      <button type="submit" disabled={subBusy} className="ui-btn ui-btn-primary ui-btn-sm">{t("ui.save")}</button>
+                    </div>
+                  </form>
+                )}
+
+                {detail.restrictions.length === 0 ? (
+                  <EmptyPanel
+                    icon={ShieldAlert}
+                    title={vi ? "Không có ràng buộc bảo vệ đặc biệt" : "Keine besonderen Schutzbedingungen hinterlegt"}
+                  />
+                ) : (
+                  detail.restrictions.map((r) => (
+                    <div key={r.restrictionId} className="ui-card space-y-1.5" style={{ borderColor: "color-mix(in srgb, var(--ops-warn) 35%, var(--line))" }}>
+                      <div className="flex flex-wrap justify-between items-center gap-2">
+                        <StatusBadge tone="warn" icon={ShieldAlert}>
+                          {RESTRICTION_LABELS[r.restrictionType]?.[lang] ?? r.restrictionType}
+                        </StatusBadge>
+                        <span className="text-xs font-mono" style={{ color: "var(--muted)" }}>
+                          {r.validFrom} → {r.validTo || t("ui.unlimited", "Unbefristet")}
+                        </span>
+                      </div>
+                      <p className="text-sm font-medium">{r.schedulingRuleSummary}</p>
+                      <div className="flex flex-wrap gap-4 text-xs pt-1" style={{ color: "var(--muted)" }}>
+                        <span className="inline-flex items-center gap-1">
+                          {r.allowNightShift ? <CheckCircle2 size={13} className="text-emerald-600" /> : <XCircle size={13} className="text-red-500" />}
+                          {vi ? "Làm đêm" : "Nachtarbeit"}
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          {r.allowSunday ? <CheckCircle2 size={13} className="text-emerald-600" /> : <XCircle size={13} className="text-red-500" />}
+                          {vi ? "Chủ nhật" : "Sonntag"}
+                        </span>
+                        {r.maxDailyMinutes && <span>Max {(r.maxDailyMinutes / 60).toFixed(1)}h/{vi ? "ngày" : "Tag"}</span>}
+                        {r.maxWeeklyMinutes && <span>Max {(r.maxWeeklyMinutes / 60).toFixed(1)}h/{vi ? "tuần" : "Wo."}</span>}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+      <div className="modal-footer">
+        <button type="button" onClick={onClose} className="ui-btn ui-btn-secondary">
+          {t("ui.close", "Schließen")}
+        </button>
+      </div>
+    </Modal>
   );
 }
 
@@ -595,15 +955,16 @@ function AddEmployeeModal({
   positions: PositionItem[];
   branches: Branch[];
   onClose: () => void;
-  onSuccess: () => void;
+  onSuccess: () => Promise<void> | void;
 }) {
-  const { lang } = useI18n();
+  const { t, lang } = useI18n();
+  const vi = lang === "vi";
   const [code, setCode] = useState("");
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState("");
   const [dob, setDob] = useState("");
-  const [hireDate, setHireDate] = useState(new Date().toISOString().slice(0, 10));
+  const [hireDate, setHireDate] = useState(berlinDate);
   const [branchId, setBranchId] = useState(branches[0]?.id ?? "");
   const [positionId, setPositionId] = useState(positions[0]?.positionId ?? 0);
   const [contractType, setContractType] = useState("UNLIMITED");
@@ -617,18 +978,21 @@ function AddEmployeeModal({
   const changed = useDraftChanged([code, firstName, lastName, email, dob, hireDate, branchId, positionId, contractType, payType, weeklyHours, hourlyWage, monthlyWage]);
   const { requestClose, confirmation } = useDraftClose(onClose, busy, () => changed);
 
-  const submit = async (e: React.FormEvent) => {
+  const estimatedMonthly =
+    payType === "HOURLY"
+      ? ((Number(hourlyWage) || 0) * (Number(weeklyHours) || 0) * 13) / 3
+      : Number(monthlyWage) || 0;
+
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
     setError("");
-
-    // German MiLoG Validation
     setBusy(true);
     try {
       await api("/workforce/employees", "POST", {
-        employeeCode: code,
-        firstName,
-        lastName,
-        email,
+        employeeCode: code.trim(),
+        firstName: firstName.trim(),
+        lastName: lastName.trim(),
+        email: email.trim() || null,
         dateOfBirth: dob || null,
         hireDate,
         branchId,
@@ -636,13 +1000,13 @@ function AddEmployeeModal({
         positionId: positionId || null,
         contractType,
         payType,
-        weeklyMinutes: Number(weeklyHours) * 60,
+        weeklyMinutes: Math.round(Number(weeklyHours) * 60),
         hourlyWage: payType === "HOURLY" ? Number(hourlyWage) : null,
         monthlyWage: payType === "MONTHLY" ? Number(monthlyWage) : null,
       });
-      onSuccess();
-    } catch (e) {
-      setError((e as Error).message);
+      await onSuccess();
+    } catch (err) {
+      setError((err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -650,259 +1014,148 @@ function AddEmployeeModal({
 
   return (
     <Modal
-      open={true}
-      wide={true}
+      open
+      wide
       busy={busy}
-      title={lang === "vi" ? "Thêm nhân viên mới" : "Neuen Mitarbeiter anlegen"}
+      title={vi ? "Thêm nhân viên mới" : "Neuen Mitarbeiter anlegen"}
       description={
-        lang === "vi"
+        vi
           ? "Nhập hồ sơ cá nhân, phân công vị trí và thiết lập hợp đồng lao động tuân thủ luật Đức (MiLoG / ArbZG)."
           : "Stammdaten, Einsatzort und Vertragsdaten gemäß deutschem Arbeitsrecht erfassen."
       }
       onClose={requestClose}
     >
-      <form onSubmit={submit} className="space-y-6 pt-1">
-        {error && (
-          <div role="alert" className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-300 text-sm font-medium flex items-center gap-2">
-            <AlertTriangle size={17} className="shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
+      <form onSubmit={submit}>
+        <div className="modal-body space-y-5">
+          <ModalAlert tone="danger" message={error} onDismiss={() => setError("")} />
 
-        {/* Section 1: Thông tin cá nhân */}
-        <div className="p-4 rounded-xl border border-slate-200 dark:border-emerald-900/40 bg-slate-50/50 dark:bg-emerald-950/20 space-y-4">
-          <div className="text-xs font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-400 flex items-center gap-1.5 pb-2 border-b border-slate-200/80 dark:border-emerald-900/40">
-            <Users size={14} />
-            <span>{lang === "vi" ? "1. Thông tin cá nhân & Liên lạc" : "1. Persönliche Stammdaten"}</span>
-          </div>
+          <section className="ui-card space-y-4">
+            <h3 className="text-xs font-bold uppercase tracking-wider flex items-center gap-1.5" style={{ color: "var(--ops-accent)" }}>
+              <Users size={14} />
+              <span>{vi ? "1. Thông tin cá nhân & Liên lạc" : "1. Persönliche Stammdaten"}</span>
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label htmlFor="workforce-code" className="ui-field-label">{vi ? "Mã nhân sự *" : "Personalnummer *"}</label>
+                <input id="workforce-code" type="text" placeholder="AT-021" required value={code} onChange={(e) => setCode(e.target.value)} className="ui-input w-full" />
+              </div>
+              <div>
+                <label htmlFor="workforce-firstName" className="ui-field-label">{vi ? "Tên *" : "Vorname *"}</label>
+                <input id="workforce-firstName" type="text" placeholder="Max" required value={firstName} onChange={(e) => setFirstName(e.target.value)} className="ui-input w-full" />
+              </div>
+              <div>
+                <label htmlFor="workforce-lastName" className="ui-field-label">{vi ? "Họ *" : "Nachname *"}</label>
+                <input id="workforce-lastName" type="text" placeholder="Mustermann" required value={lastName} onChange={(e) => setLastName(e.target.value)} className="ui-input w-full" />
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="workforce-email" className="ui-field-label">{vi ? "Email liên lạc" : "E-Mail-Adresse"}</label>
+                <input id="workforce-email" type="email" placeholder="max@atelier.local" value={email} onChange={(e) => setEmail(e.target.value)} className="ui-input w-full" />
+              </div>
+              <div>
+                <label htmlFor="workforce-dob" className="ui-field-label">{vi ? "Ngày sinh" : "Geburtsdatum"}</label>
+                <input id="workforce-dob" type="date" value={dob} onChange={(e) => setDob(e.target.value)} className="ui-input w-full" />
+              </div>
+            </div>
+          </section>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label htmlFor="workforce-code" className="text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-              {lang === "vi" ? "Mã nhân sự *" : "Personalnummer *"}
-            </label>
-              <input id="workforce-code"
-                type="text"
-                placeholder="E-0011"
-                required
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                className="w-full h-11 px-3.5 text-sm font-medium rounded-xl border border-slate-300 dark:border-emerald-800/60 bg-white dark:bg-emerald-950/40 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 transition shadow-xs"
-              />
+          <section className="ui-card space-y-4">
+            <h3 className="text-xs font-bold uppercase tracking-wider flex items-center gap-1.5" style={{ color: "var(--ops-accent)" }}>
+              <Building size={14} />
+              <span>{vi ? "2. Chi nhánh & Vị trí đảm nhiệm" : "2. Einsatzort & Rolle"}</span>
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="workforce-branchId" className="ui-field-label">{vi ? "Chi nhánh làm việc *" : "Stammniederlassung *"}</label>
+                <select id="workforce-branchId" value={branchId} onChange={(e) => setBranchId(e.target.value)} className="ui-select w-full">
+                  {branches.map((b) => (
+                    <option key={b.id} value={b.id}>{b.name} ({b.city})</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="workforce-positionId" className="ui-field-label">{vi ? "Vị trí đảm nhận *" : "Position *"}</label>
+                <select id="workforce-positionId" value={positionId} onChange={(e) => setPositionId(Number(e.target.value))} className="ui-select w-full">
+                  {!positions.length && <option value={0}>{vi ? "Chưa có vị trí" : "Keine Position verfügbar"}</option>}
+                  {positions.map((p) => (
+                    <option key={p.positionId} value={p.positionId}>{formatPosition(p.positionNameDe, lang)}</option>
+                  ))}
+                </select>
+              </div>
             </div>
-            <div>
-              <label htmlFor="workforce-firstName" className="text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-              {lang === "vi" ? "Tên *" : "Vorname *"}
-            </label>
-              <input id="workforce-firstName"
-                type="text"
-                placeholder="Max"
-                required
-                value={firstName}
-                onChange={(e) => setFirstName(e.target.value)}
-                className="w-full h-11 px-3.5 text-sm font-medium rounded-xl border border-slate-300 dark:border-emerald-800/60 bg-white dark:bg-emerald-950/40 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 transition shadow-xs"
-              />
-            </div>
-            <div>
-              <label htmlFor="workforce-lastName" className="text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-              {lang === "vi" ? "Họ *" : "Nachname *"}
-            </label>
-              <input id="workforce-lastName"
-                type="text"
-                placeholder="Mustermann"
-                required
-                value={lastName}
-                onChange={(e) => setLastName(e.target.value)}
-                className="w-full h-11 px-3.5 text-sm font-medium rounded-xl border border-slate-300 dark:border-emerald-800/60 bg-white dark:bg-emerald-950/40 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 transition shadow-xs"
-              />
-            </div>
-          </div>
+          </section>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="workforce-email" className="text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-              {lang === "vi" ? "Email liên lạc" : "E-Mail-Adresse"}
-            </label>
-              <input id="workforce-email"
-                type="email"
-                placeholder="max.mustermann@restaurant.example"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="w-full h-11 px-3.5 text-sm font-medium rounded-xl border border-slate-300 dark:border-emerald-800/60 bg-white dark:bg-emerald-950/40 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 transition shadow-xs"
-              />
+          <section className="ui-card space-y-4">
+            <h3 className="text-xs font-bold uppercase tracking-wider flex items-center gap-1.5" style={{ color: "var(--ops-accent)" }}>
+              <Euro size={14} />
+              <span>{vi ? "3. Hợp đồng lao động & Tiền lương" : "3. Arbeitsvertrag & Vergütung"}</span>
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label htmlFor="workforce-contractType" className="ui-field-label">{vi ? "Loại hợp đồng *" : "Vertragsart *"}</label>
+                <select
+                  id="workforce-contractType"
+                  value={contractType}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setContractType(next);
+                    if (next === "MINIJOB") {
+                      setPayType("HOURLY");
+                      setWeeklyHours(9);
+                    }
+                  }}
+                  className="ui-select w-full"
+                >
+                  <option value="UNLIMITED">{CONTRACT_LABELS.UNLIMITED[lang]}</option>
+                  <option value="FIXED_TERM">{CONTRACT_LABELS.FIXED_TERM[lang]}</option>
+                  <option value="PROBATION">{CONTRACT_LABELS.PROBATION[lang]}</option>
+                  <option value="MINIJOB">Minijob (Max 603 €/mo)</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="workforce-payType" className="ui-field-label">{vi ? "Hình thức trả lương *" : "Vergütungsart *"}</label>
+                <select id="workforce-payType" value={payType} onChange={(e) => setPayType(e.target.value)} className="ui-select w-full">
+                  <option value="HOURLY">{vi ? "Theo giờ" : "Stundenlohn"}</option>
+                  <option value="MONTHLY">{vi ? "Theo tháng" : "Monatsgehalt"}</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="workforce-wage" className="ui-field-label">
+                  {payType === "HOURLY" ? (vi ? "Lương giờ (€/h) *" : "Stundenlohn (€) *") : (vi ? "Lương tháng (€) *" : "Monatsgehalt (€) *")}
+                </label>
+                {payType === "HOURLY" ? (
+                  <input id="workforce-wage" type="number" step="0.01" min="13.90" required value={hourlyWage} onChange={(e) => setHourlyWage(e.target.value)} className="ui-input w-full" />
+                ) : (
+                  <input id="workforce-wage" type="number" step="0.01" min="1" required value={monthlyWage} onChange={(e) => setMonthlyWage(e.target.value)} className="ui-input w-full" />
+                )}
+              </div>
             </div>
-            <div>
-              <label htmlFor="workforce-dob" className="text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-              {lang === "vi" ? "Ngày sinh (YYYY-MM-DD)" : "Geburtsdatum"}
-            </label>
-              <input id="workforce-dob"
-                type="date"
-                value={dob}
-                onChange={(e) => setDob(e.target.value)}
-                className="w-full h-11 px-3.5 text-sm font-medium rounded-xl border border-slate-300 dark:border-emerald-800/60 bg-white dark:bg-emerald-950/40 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 transition shadow-xs"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="workforce-hireDate" className="ui-field-label">{vi ? "Ngày vào làm *" : "Eintrittsdatum *"}</label>
+                <input id="workforce-hireDate" type="date" required value={hireDate} onChange={(e) => setHireDate(e.target.value)} className="ui-input w-full" />
+              </div>
+              <div>
+                <label htmlFor="workforce-weeklyHours" className="ui-field-label">{vi ? "Giờ làm / tuần *" : "Wochenstunden *"}</label>
+                <input id="workforce-weeklyHours" type="number" min="1" max="60" step="0.5" value={weeklyHours} onChange={(e) => setWeeklyHours(Number(e.target.value))} className="ui-input w-full" />
+              </div>
             </div>
-          </div>
-        </div>
-
-        {/* Section 2: Vị trí & Chi nhánh */}
-        <div className="p-4 rounded-xl border border-slate-200 dark:border-emerald-900/40 bg-slate-50/50 dark:bg-emerald-950/20 space-y-4">
-          <div className="text-xs font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-400 flex items-center gap-1.5 pb-2 border-b border-slate-200/80 dark:border-emerald-900/40">
-            <Building size={14} />
-            <span>{lang === "vi" ? "2. Chi nhánh & Vị trí đảm nhiệm" : "2. Einsatzort & Rolle"}</span>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="workforce-branchId" className="text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-              {lang === "vi" ? "Chi nhánh làm việc *" : "Stammniederlassung *"}
-            </label>
-              <select id="workforce-branchId"
-                value={branchId}
-                onChange={(e) => setBranchId(e.target.value)}
-                className="w-full h-11 px-3.5 text-sm font-medium rounded-xl border border-slate-300 dark:border-emerald-800/60 bg-white dark:bg-emerald-950/40 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 transition shadow-xs"
-              >
-                {branches.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name} ({b.city})
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="workforce-positionId" className="text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-              {lang === "vi" ? "Vị trí đảm nhận *" : "Position *"}
-            </label>
-              <select id="workforce-positionId"
-                value={positionId}
-                onChange={(e) => setPositionId(Number(e.target.value))}
-                className="w-full h-11 px-3.5 text-sm font-medium rounded-xl border border-slate-300 dark:border-emerald-800/60 bg-white dark:bg-emerald-950/40 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 transition shadow-xs"
-              >
-                {!positions.length && <option value={0}>{lang === "vi" ? "Chưa có vị trí" : "Keine Position verfügbar"}</option>}
-                {positions.map((p) => (
-                  <option key={p.positionId} value={p.positionId}>
-                    {formatPosition(p.positionNameDe, lang)} ({p.positionNameDe})
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-        </div>
-
-        {/* Section 3: Hợp đồng & Lương */}
-        <div className="p-4 rounded-xl border border-slate-200 dark:border-emerald-900/40 bg-slate-50/50 dark:bg-emerald-950/20 space-y-4">
-          <div className="text-xs font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-400 flex items-center gap-1.5 pb-2 border-b border-slate-200/80 dark:border-emerald-900/40">
-            <Euro size={14} />
-            <span>{lang === "vi" ? "3. Hợp đồng lao động & Tiền lương" : "3. Arbeitsvertrag & Vergütung"}</span>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label htmlFor="workforce-contractType" className="text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-              {lang === "vi" ? "Loại hợp đồng *" : "Vertragsart *"}
-            </label>
-              <select id="workforce-contractType"
-                value={contractType}
-                onChange={(e) => setContractType(e.target.value)}
-                className="w-full h-11 px-3.5 text-sm font-medium rounded-xl border border-slate-300 dark:border-emerald-800/60 bg-white dark:bg-emerald-950/40 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 transition shadow-xs"
-              >
-                <option value="UNLIMITED">{lang === "vi" ? "Không thời hạn (Unbefristet)" : "Unbefristet"}</option>
-                <option value="FIXED_TERM">{lang === "vi" ? "Có thời hạn (Befristet)" : "Befristet"}</option>
-                <option value="MINIJOB">Minijob</option>
-                <option value="PROBATION">{lang === "vi" ? "Thử việc (Probezeit)" : "Probezeit"}</option>
-              </select>
-            </div>
-            <div>
-              <label htmlFor="workforce-payType" className="text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-              {lang === "vi" ? "Hình thức lương *" : "Vergütungsmodell *"}
-            </label>
-              <select id="workforce-payType"
-                value={payType}
-                onChange={(e) => setPayType(e.target.value)}
-                className="w-full h-11 px-3.5 text-sm font-medium rounded-xl border border-slate-300 dark:border-emerald-800/60 bg-white dark:bg-emerald-950/40 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 transition shadow-xs"
-              >
-                <option value="HOURLY">{lang === "vi" ? "Theo giờ (Stundenlohn)" : "Stundenlohn"}</option>
-                <option value="MONTHLY">{lang === "vi" ? "Theo tháng (Monatsgehalt)" : "Monatsgehalt"}</option>
-              </select>
-            </div>
-            <div>
-              <label className="text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-                {payType === "HOURLY"
-                  ? (lang === "vi" ? "Mức lương giờ (€/h) *" : "Stundenlohn (€) *")
-                  : (lang === "vi" ? "Lương tháng (€/tháng) *" : "Monatsgehalt (€) *")}
-              </label>
-              {payType === "HOURLY" ? (
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0.01"
-                  required
-                  value={hourlyWage}
-                  onChange={(e) => setHourlyWage(e.target.value)}
-                  className="w-full h-11 px-3.5 text-sm font-medium rounded-xl border border-slate-300 dark:border-emerald-800/60 bg-white dark:bg-emerald-950/40 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 transition shadow-xs"
-                />
-              ) : (
-                <input
-                  type="number"
-                  step="0.01"
-                  required
-                  value={monthlyWage}
-                  onChange={(e) => setMonthlyWage(e.target.value)}
-                  className="w-full h-11 px-3.5 text-sm font-medium rounded-xl border border-slate-300 dark:border-emerald-800/60 bg-white dark:bg-emerald-950/40 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 transition shadow-xs"
-                />
+            <p className="ui-field-hint">
+              {t("wf.milog_notice")}
+              {contractType === "MINIJOB" && (
+                <> · {vi ? `Dự kiến: ~${estimatedMonthly.toFixed(2)} €/tháng (Trần 603 €)` : `Prognose: ~${estimatedMonthly.toFixed(2)} €/Monat (Grenze 603 €)`}</>
               )}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="workforce-hireDate" className="text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-              {lang === "vi" ? "Ngày tuyển dụng / Bắt đầu *" : "Eintrittsdatum *"}
-            </label>
-              <input id="workforce-hireDate"
-                type="date"
-                required
-                value={hireDate}
-                onChange={(e) => setHireDate(e.target.value)}
-                className="w-full h-11 px-3.5 text-sm font-medium rounded-xl border border-slate-300 dark:border-emerald-800/60 bg-white dark:bg-emerald-950/40 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 transition shadow-xs"
-              />
-            </div>
-            <div>
-              <label htmlFor="workforce-weeklyHours" className="text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-              {lang === "vi" ? "Giờ làm việc tuần (giờ)" : "Wochenstunden"}
-            </label>
-              <input id="workforce-weeklyHours"
-                type="number"
-                min="1"
-                max="60"
-                value={weeklyHours}
-                onChange={(e) => setWeeklyHours(Number(e.target.value))}
-                className="w-full h-11 px-3.5 text-sm font-medium rounded-xl border border-slate-300 dark:border-emerald-800/60 bg-white dark:bg-emerald-950/40 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 transition shadow-xs"
-              />
-            </div>
-          </div>
+            </p>
+          </section>
         </div>
-
-        {/* Action Footer */}
-        <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200 dark:border-emerald-900/40">
-          <button
-            type="button"
-            onClick={requestClose} disabled={busy}
-            className="px-5 py-2.5 rounded-xl border border-slate-300 dark:border-emerald-800 bg-white dark:bg-emerald-950/60 text-slate-700 dark:text-emerald-200 font-semibold text-sm hover:bg-slate-100 dark:hover:bg-emerald-900/40 shadow-xs transition cursor-pointer"
-          >
-            {lang === "vi" ? "Hủy bỏ" : "Abbrechen"}
+        <div className="modal-footer">
+          <button type="button" onClick={requestClose} disabled={busy} className="ui-btn ui-btn-secondary">
+            {t("ui.cancel", "Abbrechen")}
           </button>
-          <button
-            type="submit"
-            disabled={busy}
-            className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white font-semibold text-sm shadow-md shadow-emerald-700/20 hover:shadow-lg transition cursor-pointer flex items-center gap-2 disabled:opacity-50"
-          >
-            <UserPlus size={16} />
-            <span>
-              {busy
-                ? (lang === "vi" ? "Đang lưu..." : "Wird gespeichert...")
-                : (lang === "vi" ? "Tạo hồ sơ nhân viên" : "Mitarbeiter anlegen")}
-            </span>
+          <button type="submit" disabled={busy} className="ui-btn ui-btn-primary">
+            <UserPlus size={15} />
+            <span>{busy ? t("ui.saving", "Wird gespeichert …") : (vi ? "Tạo hồ sơ nhân viên" : "Mitarbeiter anlegen")}</span>
           </button>
         </div>
       </form>
@@ -911,32 +1164,43 @@ function AddEmployeeModal({
   );
 }
 
-function ImportCsvModal({ onClose, onSuccess, exampleBranchId }: { onClose: () => void; onSuccess: () => void; exampleBranchId: string }) {
-  const { lang } = useI18n();
-  const example = `employee_code,first_name,last_name,email,date_of_birth,hire_date,branch_id,position_id,contract_type,pay_type,weekly_hours,hourly_wage,monthly_wage\nE-0020,Johannes,Klein,johannes.klein@restaurant.example,1995-04-12,2026-03-01,${exampleBranchId},,UNLIMITED,HOURLY,40,14.60,\nE-0021,Clara,Schulz,clara.schulz@restaurant.example,2002-08-25,2026-03-01,${exampleBranchId},,MINIJOB,HOURLY,8,14.60,`;
+function ImportCsvModal({
+  onClose,
+  onSuccess,
+  exampleBranchId,
+}: {
+  onClose: () => void;
+  onSuccess: () => Promise<void> | void;
+  exampleBranchId: string;
+}) {
+  const { t, lang } = useI18n();
+  const vi = lang === "vi";
+  const notify = useNotice();
+  const example = `employee_code,first_name,last_name,email,date_of_birth,hire_date,branch_id,position_id,contract_type,pay_type,weekly_hours,hourly_wage,monthly_wage\nAT-201,Johannes,Klein,johannes.klein@atelier.local,1995-04-12,2026-03-01,${exampleBranchId},,UNLIMITED,HOURLY,40,14.60,\nAT-202,Clara,Schulz,clara.schulz@atelier.local,2002-08-25,2026-03-01,${exampleBranchId},,MINIJOB,HOURLY,8,14.60,`;
   const [csvText, setCsvText] = useState("");
   const [error, setError] = useState("");
-  const [dryRun, setDryRun] = useState(true);
-  const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ImportResult | null>(null);
-  const submitted = !!result && !result.dryRun && result.successRows > 0;
+  const [busy, setBusy] = useState(false);
+  const [dryRun, setDryRun] = useState(true);
+  const [submitted, setSubmitted] = useState(false);
 
+  const changed = useDraftChanged([csvText]);
+  const { requestClose, confirmation } = useDraftClose(onClose, busy, () => changed && !submitted);
 
-  const { requestClose, confirmation } = useDraftClose(onClose, busy, () => !!csvText.trim() && !submitted);
   const runImport = async (isDry: boolean) => {
-    if (busy || !csvText.trim()) return;
     setBusy(true);
-    setError("");
-    setResult(null);
     setDryRun(isDry);
+    setError("");
     try {
-      const res = await api<ImportResult>("/workforce/import", "POST", {
-        csv: csvText,
-        dryRun: isDry,
-      });
+      const res = await api<ImportResult>("/workforce/import", "POST", { csv: csvText, dryRun: isDry });
       setResult(res);
-      if (!isDry && res.successRows > 0) {
-        onSuccess();
+      if (!isDry && res.errorRows === 0) {
+        setSubmitted(true);
+        notify(vi ? `Đã nhập thành công ${res.successRows} nhân viên.` : `${res.successRows} Datensätze importiert.`);
+        await onSuccess();
+        onClose();
+      } else if (!isDry && res.successRows > 0) {
+        await onSuccess();
       }
     } catch (e) {
       setError((e as Error).message);
@@ -947,126 +1211,96 @@ function ImportCsvModal({ onClose, onSuccess, exampleBranchId }: { onClose: () =
 
   return (
     <Modal
-      open={true}
-      wide={true}
+      open
+      wide
       busy={busy}
-      title={lang === "vi" ? "Nhập danh sách nhân sự từ CSV" : "Mitarbeiter importieren (CSV)"}
+      title={vi ? "Nhập hàng loạt nhân sự (CSV)" : "Massenimport Personaldaten (CSV)"}
       description={
-        lang === "vi"
-          ? "Chọn tệp CSV hoặc dán nội dung. Dùng “Kiểm tra dữ liệu” để xem lỗi trước khi nhập."
-          : "CSV-Datei wählen oder Inhalt einfügen. Mit der Vorabprüfung können Sie die Zeilen vor dem Import prüfen."
+        vi
+          ? "Chạy kiểm tra thử (Dry-Run) để phát hiện lỗi hợp đồng, MiLoG hoặc trần Minijob trước khi lưu vào hệ thống."
+          : "Prüfen Sie Daten vorab per Dry-Run auf MiLoG-, Minijob- oder Pflichtfeld-Fehler."
       }
       onClose={requestClose}
     >
-      <div className="space-y-4 pt-1">
-        <div className="p-3.5 rounded-xl border border-slate-200 dark:border-emerald-900/40 bg-slate-50/50 dark:bg-emerald-950/20 text-xs text-slate-600 dark:text-slate-300">
-          <div className="font-semibold text-slate-800 dark:text-slate-100 mb-1">
-            {lang === "vi" ? "Cấu trúc cột dữ liệu yêu cầu:" : "Erforderliches Spaltenformat:"}
-          </div>
-          <code className="text-emerald-700 dark:text-emerald-300 break-all font-mono text-[11px]">
-            employee_code,first_name,last_name,email,date_of_birth,hire_date,branch_id,position_id,contract_type,pay_type,weekly_hours,hourly_wage,monthly_wage
-          </code>
-        </div>
-
-        <label className="field">
-          <span>{lang === "vi" ? "Chọn tệp CSV" : "CSV-Datei auswählen"}</span>
-          <input type="file" accept=".csv,text/csv" disabled={busy} onChange={async (event) => {
-            const file = event.currentTarget.files?.[0];
-            if (!file) return;
-            event.currentTarget.value = "";
-            setBusy(true);
-            setError("");
-            setResult(null);
-            try {
-              setCsvText((await file.text()).replace(/^\uFEFF/, ""));
-            } catch {
-              setError(lang === "vi" ? "Không đọc được tệp. Hãy chọn lại hoặc dán nội dung CSV." : "Datei konnte nicht gelesen werden. Bitte erneut auswählen oder CSV-Inhalt einfügen.");
-            } finally {
-              setBusy(false);
-            }
-          }} />
-        </label>
-        {error && <p className="form-error" role="alert">{error}</p>}
-        <label className="field">
-          <span>{lang === "vi" ? "Nội dung CSV" : "CSV-Inhalt"}</span>
-          <textarea
-          disabled={busy}
-          placeholder={example}
-          rows={8}
-          value={csvText}
-          onChange={(e) => { setCsvText(e.target.value); setResult(null); setError(""); }}
-          className="w-full p-3.5 font-mono text-xs rounded-xl border border-slate-300 dark:border-emerald-800/60 bg-white dark:bg-emerald-950/40 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 transition shadow-xs"
-        />
-
-        </label>
-        {/* Results summary */}
-        {result && (
-          <div role="status"
-            className={`p-4 rounded-xl border text-sm ${
-              result.errorRows > 0
-                ? "bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-900/60 text-amber-900 dark:text-amber-200"
-                : "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-900/60 text-emerald-900 dark:text-emerald-200"
-            }`}
+      <div className="modal-body space-y-4">
+        <ModalAlert tone="danger" message={error} onDismiss={() => setError("")} />
+        <div className="flex flex-wrap justify-between items-center gap-2">
+          <span className="text-xs font-medium" style={{ color: "var(--muted)" }}>
+            {vi ? "Hỗ trợ tiêu đề cột tiếng Anh hoặc tiếng Đức" : "Unterstützt deutsche & englische CSV-Spalten"}
+          </span>
+          <button
+            type="button"
+            onClick={() => setCsvText(example)}
+            className="ui-btn ui-btn-secondary ui-btn-sm"
           >
-            <div className="font-bold flex items-center gap-2">
-              {result.errorRows === 0 ? <CheckCircle2 size={18} /> : <AlertTriangle size={18} />}
-              {dryRun
-                ? (lang === "vi" ? "Kết quả kiểm tra trước (Dry-Run Preview):" : "Prüfergebnis (Dry-Run):")
-                : (lang === "vi" ? "Kết quả nhập dữ liệu:" : "Importergebnis:")}
-            </div>
-            <div className="text-xs mt-1.5 font-medium">
-              {lang === "vi"
-                ? `Tổng số dòng: ${result.totalRows} • Hợp lệ: ${result.successRows} • Lỗi: ${result.errorRows}`
-                : `Gesamtzeilen: ${result.totalRows} • Gültig: ${result.successRows} • Fehler: ${result.errorRows}`}
-            </div>
+            {vi ? "Chèn dữ liệu mẫu" : "Beispieldaten einfügen"}
+          </button>
+        </div>
+        <label className="block">
+          <span className="sr-only">{vi ? "Nội dung CSV" : "CSV-Daten"}</span>
+          <textarea
+            rows={7}
+            value={csvText}
+            onChange={(e) => {
+              setCsvText(e.target.value);
+              setResult(null);
+              setSubmitted(false);
+            }}
+            placeholder={example}
+            className="ui-textarea w-full font-mono text-xs"
+          />
+        </label>
 
+        {result && (
+          <div role="status" className={`ui-alert ${result.errorRows > 0 ? "ui-alert-warn" : "ui-alert-success"} flex-col items-stretch`}>
+            <div className="flex items-center gap-2 font-bold">
+              {result.errorRows === 0 ? <CheckCircle2 size={17} /> : <AlertTriangle size={17} />}
+              <span>
+                {dryRun
+                  ? (vi ? "Kết quả kiểm tra trước (Dry-Run)" : "Prüfergebnis (Dry-Run)")
+                  : (vi ? "Kết quả nhập dữ liệu" : "Importergebnis")}
+              </span>
+            </div>
+            <div className="text-xs font-medium">
+              {vi
+                ? `Tổng số dòng: ${result.totalRows} · Hợp lệ: ${result.successRows} · Lỗi: ${result.errorRows}`
+                : `Gesamtzeilen: ${result.totalRows} · Gültig: ${result.successRows} · Fehler: ${result.errorRows}`}
+            </div>
             {result.errors.length > 0 && (
-              <div className="mt-3 max-h-40 overflow-y-auto space-y-1.5 text-xs">
+              <div className="max-h-40 overflow-y-auto space-y-1.5 text-xs pt-1">
                 {result.errors.map((err, i) => (
-                  <div key={i} className="p-2 rounded-lg bg-white/60 dark:bg-black/20 text-red-700 dark:text-red-300">
-                    <span className="font-bold">
-                      {lang === "vi" ? `Dòng ${err.lineNumber}` : `Zeile ${err.lineNumber}`} [{err.fieldName}]:
-                    </span>{" "}
-                    {lang === "vi" ? err.errorMessageVi : err.errorMessageDe}
-                    {err.rawValue ? ` (Giá trị: "${err.rawValue}")` : ""}
+                  <div key={i} className="p-2 rounded border" style={{ background: "var(--surface)", borderColor: "var(--line)" }}>
+                    <b>{vi ? `Dòng ${err.lineNumber}` : `Zeile ${err.lineNumber}`} [{err.fieldName}]:</b>{" "}
+                    {vi ? err.errorMessageVi : err.errorMessageDe}
+                    {err.rawValue ? ` ("${err.rawValue}")` : ""}
                   </div>
                 ))}
               </div>
             )}
           </div>
         )}
-
-        <div className="flex flex-wrap justify-between items-center gap-3 pt-4 border-t border-slate-200 dark:border-emerald-900/40">
+      </div>
+      <div className="modal-footer justify-between">
+        <button
+          type="button"
+          disabled={busy || !csvText.trim() || submitted}
+          onClick={() => void runImport(true)}
+          className="ui-btn ui-btn-secondary"
+        >
+          {busy && dryRun ? (vi ? "Đang kiểm tra…" : "Wird geprüft…") : (vi ? "Kiểm tra (Dry-Run)" : "Vorabprüfung (Dry-Run)")}
+        </button>
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={requestClose} disabled={busy} className="ui-btn ui-btn-secondary">
+            {t("ui.close", "Schließen")}
+          </button>
           <button
             type="button"
             disabled={busy || !csvText.trim() || submitted}
-            onClick={() => runImport(true)}
-            className="px-5 py-2.5 text-sm font-semibold rounded-xl border border-slate-300 dark:border-emerald-800 bg-white dark:bg-emerald-950/40 text-slate-700 dark:text-emerald-200 hover:bg-slate-100 dark:hover:bg-emerald-900/40 shadow-xs transition cursor-pointer"
+            onClick={() => void runImport(false)}
+            className="ui-btn ui-btn-primary"
           >
-            {busy && dryRun
-              ? (lang === "vi" ? "Đang kiểm tra..." : "Wird geprüft...")
-              : (lang === "vi" ? "Kiểm tra dữ liệu" : "Vorabprüfung (Dry-Run)")}
+            {busy && !dryRun ? t("ui.saving", "Wird importiert…") : (vi ? "Xác nhận nhập dữ liệu" : "Daten importieren")}
           </button>
-
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={requestClose} disabled={busy}
-              className="px-5 py-2.5 text-sm font-semibold rounded-xl border border-slate-300 dark:border-emerald-800 bg-white dark:bg-emerald-950/60 text-slate-700 dark:text-emerald-200 hover:bg-slate-100 dark:hover:bg-emerald-900/40 shadow-xs transition cursor-pointer"
-            >
-              {lang === "vi" ? "Đóng" : "Schließen"}
-            </button>
-            <button
-              type="button"
-              disabled={busy || !csvText.trim() || submitted}
-              onClick={() => runImport(false)}
-              className="px-6 py-2.5 text-sm font-semibold rounded-xl bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white shadow-md shadow-emerald-700/20 transition cursor-pointer disabled:opacity-50"
-            >
-              {busy && !dryRun
-                ? (lang === "vi" ? "Đang xử lý..." : "Wird importiert...")
-                : (lang === "vi" ? "Xác nhận nhập dữ liệu" : "Daten importieren")}
-            </button>
-          </div>
         </div>
       </div>
       {confirmation}

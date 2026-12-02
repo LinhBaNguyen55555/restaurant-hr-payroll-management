@@ -178,6 +178,10 @@ ALTER TABLE absence_records ADD CONSTRAINT fk_abs_type FOREIGN KEY (leave_type_i
 ALTER TABLE leave_balances ADD CONSTRAINT fk_lb_type FOREIGN KEY (leave_type_id) REFERENCES leave_types(leave_type_id);
 ALTER TABLE leave_requests ADD CONSTRAINT fk_lr_type FOREIGN KEY (leave_type_id) REFERENCES leave_types(leave_type_id);
 
+INSERT INTO leave_types (leave_code, name_de, name_vi, pay_treatment, counts_against_annual_leave)
+SELECT 'CHILD_SICK', 'Kind krank', 'Nghỉ chăm con ốm', 'REVIEW_REQUIRED', 0
+WHERE NOT EXISTS (SELECT 1 FROM leave_types WHERE leave_code = 'CHILD_SICK');
+
 ALTER TABLE employment_contracts MODIFY COLUMN standard_weekly_minutes INT NOT NULL;
 ALTER TABLE shift_schedules MODIFY COLUMN planned_break_minutes INT NOT NULL DEFAULT 0;
 ALTER TABLE shift_templates MODIFY COLUMN default_break_minutes INT NOT NULL DEFAULT 0;
@@ -343,6 +347,35 @@ WHERE NOT EXISTS (
   SELECT 1 FROM public_holidays p
   WHERE p.state_code = h.state_code AND p.holiday_date = h.holiday_date AND p.municipality_code IS NULL
 );
+
+-- 10. Persist full session MFA state & brute-force rate-limit attempts in MySQL
+DELIMITER //
+CREATE PROCEDURE _dt06_add_col_if_missing(IN tbl VARCHAR(64), IN colName VARCHAR(64), IN colDef VARCHAR(255))
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = tbl AND COLUMN_NAME = colName
+  ) THEN
+    SET @sql = CONCAT('ALTER TABLE `', tbl, '` ADD COLUMN `', colName, '` ', colDef);
+    PREPARE stmt FROM @sql;
+    EXECUTE stmt;
+    DEALLOCATE PREPARE stmt;
+  END IF;
+END //
+DELIMITER ;
+
+CALL _dt06_add_col_if_missing('account_sessions', 'auth_version', 'INT NOT NULL DEFAULT 0');
+CALL _dt06_add_col_if_missing('account_sessions', 'mfa_verified', 'BIT NOT NULL DEFAULT 0');
+CALL _dt06_add_col_if_missing('account_sessions', 'pending_mfa_secret', 'VARCHAR(1024) NULL');
+CALL _dt06_add_col_if_missing('account_sessions', 'pending_mfa_expiry', 'DATETIME(6) NULL');
+CALL _dt06_add_col_if_missing('account_sessions', 'pending_mfa_rotation', 'BIT NOT NULL DEFAULT 0');
+DROP PROCEDURE IF EXISTS _dt06_add_col_if_missing;
+
+CREATE TABLE IF NOT EXISTS auth_attempts (
+  attempt_key VARCHAR(255) PRIMARY KEY,
+  attempt_count INT NOT NULL DEFAULT 0,
+  since_utc DATETIME(6) NOT NULL
+) ENGINE=InnoDB;
 
 DROP PROCEDURE IF EXISTS _dt06_drop_fk;
 DROP PROCEDURE IF EXISTS _dt06_drop_col;

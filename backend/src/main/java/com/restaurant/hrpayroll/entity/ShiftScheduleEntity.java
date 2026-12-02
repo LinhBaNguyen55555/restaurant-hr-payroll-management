@@ -12,11 +12,14 @@ public class ShiftScheduleEntity {
   @Column(name = "shift_id")
   public Long shiftId;
 
-  @Column(name = "employee_id", nullable = false)
+  @Column(name = "employee_id")
   public Long employeeId;
 
   @Column(name = "branch_id", nullable = false)
   public String branchId;
+
+  @Column(name = "work_location_id")
+  public String workLocationId;
 
   @Column(name = "template_id")
   public Long templateId;
@@ -31,11 +34,14 @@ public class ShiftScheduleEntity {
   public Integer plannedBreakMinutes = 30;
 
   @Column(name = "status", nullable = false, length = 25)
-  public String status = "DRAFT"; // DRAFT, PUBLISHED, CANCELLED
+  public String status = "DRAFT"; // DRAFT, OPEN, PUBLISHED, CANCELLED, LEAVE_APPROVED, SICK_LEAVE
 
   @Column(name = "published_at_utc")
   public Instant publishedAtUtc;
 
   @Column(name = "version_number", nullable = false)
   public Integer versionNumber = 1;
+
+  @Column(name = "last_change_reason", length = 500)
+  public String lastChangeReason;
 }

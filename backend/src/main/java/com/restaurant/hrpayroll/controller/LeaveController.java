@@ -79,20 +79,23 @@ public class LeaveController {
     Integer leaveTypeId,
     String startDate,
     String endDate,
+    String dayFraction,
     String reason
   ) {}
 
   @PostMapping("/requests")
   public LeaveRequestEntity createLeaveRequest(@RequestBody CreateLeaveRequestInput in) {
+    if (in == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
     Long empId = access.requireSelf(in.employeeId());
-    LocalDate start = LocalDate.parse(in.startDate());
-    LocalDate end = LocalDate.parse(in.endDate());
+    LocalDate start = parseDate(in.startDate());
+    LocalDate end = parseDate(in.endDate());
 
     return leaveService.createLeaveRequest(
       empId,
       in.leaveTypeId(),
       start,
       end,
+      in.dayFraction(),
       in.reason()
     );
   }
@@ -132,6 +135,44 @@ public class LeaveController {
     return reviewed;
   }
 
+  public record CancelLeaveInput(String reason, String notes) {}
+
+  @PostMapping("/requests/{id}/cancel")
+  public LeaveRequestEntity cancelLeaveRequest(
+    @PathVariable Long id,
+    @RequestBody(required = false) CancelLeaveInput in
+  ) {
+    Long selfEmp = access.requireSelf(null);
+    String reason = in != null ? (in.reason() != null ? in.reason() : in.notes()) : null;
+    var updated = leaveService.requestLeaveCancellation(id, selfEmp, reason, access.actorId());
+    auth.audit(auth.current(), "LEAVE_CANCEL_REQUESTED", id.toString(), null, updated.status);
+    return updated;
+  }
+
+  @PostMapping("/requests/{id}/cancel/approve")
+  public LeaveRequestEntity approveLeaveCancellation(
+    @PathVariable Long id,
+    @RequestBody(required = false) ReviewLeaveInput in
+  ) {
+    reviewScope(id);
+    String notes = in != null ? in.notes() : "Đồng ý hủy đơn nghỉ phép & hoàn số dư phép";
+    var updated = leaveService.reviewLeaveCancellation(id, true, notes, access.actorId(), access.selfEmployee());
+    auth.audit(auth.current(), "LEAVE_CANCEL_APPROVED", id.toString(), null, "");
+    return updated;
+  }
+
+  @PostMapping("/requests/{id}/cancel/reject")
+  public LeaveRequestEntity rejectLeaveCancellation(
+    @PathVariable Long id,
+    @RequestBody(required = false) ReviewLeaveInput in
+  ) {
+    reviewScope(id);
+    String notes = in != null ? in.notes() : "Từ chối hủy đơn nghỉ phép";
+    var updated = leaveService.reviewLeaveCancellation(id, false, notes, access.actorId(), access.selfEmployee());
+    auth.audit(auth.current(), "LEAVE_CANCEL_REJECTED", id.toString(), null, "");
+    return updated;
+  }
+
   public record RecordSicknessInput(
     Long employeeId,
     String startDate,
@@ -145,11 +186,12 @@ public class LeaveController {
 
   @PostMapping("/sickness")
   public SicknessAbsenceEntity recordSickness(@RequestBody RecordSicknessInput in) {
+    if (in == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
     access.require("workforce.write");
     access.requireManagedEmployee(in.employeeId());
-    LocalDate start = LocalDate.parse(in.startDate());
-    LocalDate end = LocalDate.parse(in.endDate());
-    LocalDate certDate = in.certificateDate() != null ? LocalDate.parse(in.certificateDate()) : null;
+    LocalDate start = parseDate(in.startDate());
+    LocalDate end = parseDate(in.endDate());
+    LocalDate certDate = (in.certificateDate() != null && !in.certificateDate().isBlank()) ? parseDate(in.certificateDate()) : null;
 
     var absence = leaveService.recordSickness(
       in.employeeId(),
@@ -197,10 +239,23 @@ public class LeaveController {
     var rest = em.find(CompensatoryRestDayEntity.class, id);
     if (rest == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy ngày nghỉ bù.");
     access.requireScheduleBranch(rest.branchId);
-    LocalDate rDate = (in != null && in.restDate() != null) ? LocalDate.parse(in.restDate()) : LocalDate.now(java.time.ZoneId.of("Europe/Berlin"));
+    LocalDate rDate = (in != null && in.restDate() != null && !in.restDate().isBlank())
+      ? parseDate(in.restDate())
+      : LocalDate.now(java.time.ZoneId.of("Europe/Berlin"));
     String notes = in != null ? in.notes() : null;
     var updated = leaveService.fulfillCompensatoryRest(id, rDate, notes);
     auth.audit(auth.current(), "COMPENSATORY_REST_FULFILLED", id.toString(), rest.branchId, "");
     return updated;
+  }
+
+  private LocalDate parseDate(String value) {
+    if (value == null || value.isBlank()) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Thiếu ngày ISO YYYY-MM-DD.");
+    }
+    try {
+      return LocalDate.parse(value.trim());
+    } catch (java.time.format.DateTimeParseException ex) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Định dạng ngày không hợp lệ: " + value);
+    }
   }
 }

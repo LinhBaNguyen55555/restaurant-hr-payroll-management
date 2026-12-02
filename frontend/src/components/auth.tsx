@@ -7,13 +7,57 @@ import {
   Globe2,
   LockKeyhole,
   Mail,
+  Moon,
   ShieldCheck,
+  Sun,
 } from "lucide-react";
 import { api, type User } from "../lib/api";
 import { Press, Scene } from "./experience";
-import { useI18n, LanguageSwitcher } from "../lib/i18n";
+import { useI18n } from "../lib/i18n-data";
+import { LanguageSwitcher } from "../lib/i18n";
 
-export function Login({ onLogin }: { onLogin: (u: User) => void }) {
+const COPYRIGHT_YEAR = new Date().getFullYear();
+
+function ThemeButton({ dark, onToggle }: { dark?: boolean; onToggle?: () => void }) {
+  const { lang } = useI18n();
+  const [localDark, setLocalDark] = useState(
+    () => typeof document !== "undefined" && document.documentElement.classList.contains("dark"),
+  );
+  const activeDark = dark ?? localDark;
+  const toggle = () => {
+    if (onToggle) {
+      onToggle();
+    } else {
+      const next = !localDark;
+      setLocalDark(next);
+      document.documentElement.classList.toggle("dark", next);
+      try {
+        localStorage.setItem("atelier-theme", next ? "dark" : "light");
+      } catch {}
+    }
+  };
+  return (
+    <button
+      type="button"
+      className="icon-button"
+      aria-label={activeDark ? (lang === "vi" ? "Giao diện sáng" : "Helles Design") : (lang === "vi" ? "Giao diện tối" : "Dunkles Design")}
+      title={activeDark ? (lang === "vi" ? "Giao diện sáng" : "Helles Design") : (lang === "vi" ? "Giao diện tối" : "Dunkles Design")}
+      onClick={toggle}
+    >
+      {activeDark ? <Sun size={17} /> : <Moon size={17} />}
+    </button>
+  );
+}
+
+export function Login({
+  onLogin,
+  dark,
+  onToggleTheme,
+}: {
+  onLogin: (u: User) => void;
+  dark?: boolean;
+  onToggleTheme?: () => void;
+}) {
   const { lang } = useI18n();
   const reset = new URLSearchParams(location.search).get("reset");
   const [email, setEmail] = useState("");
@@ -46,7 +90,7 @@ export function Login({ onLogin }: { onLogin: (u: User) => void }) {
   return (
     <div className="auth-page">
       <div className="auth-left">
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%", marginBottom: "1.5rem" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%", marginBottom: "1.5rem", gap: "0.5rem" }}>
           <a href="/" className="brand" style={{ marginBottom: 0 }}>
             <span className="brand-mark">
               a<span>.</span>
@@ -55,7 +99,10 @@ export function Login({ onLogin }: { onLogin: (u: User) => void }) {
               atelier<span>{lang === "vi" ? "NHÂN SỰ & CHI NHÁNH" : "PEOPLE & PLACES"}</span>
             </div>
           </a>
-          <LanguageSwitcher />
+          <div style={{ display: "flex", alignItems: "center", gap: "0.45rem" }}>
+            <ThemeButton dark={dark} onToggle={onToggleTheme} />
+            <LanguageSwitcher />
+          </div>
         </div>
         <div className="auth-form">
           <h1>{done ? (lang === "vi" ? "Đã đổi mật khẩu" : "Passwort geändert")
@@ -192,7 +239,7 @@ export function Login({ onLogin }: { onLogin: (u: User) => void }) {
           )}
         </div>
         <div className="auth-footer">
-          <span>© {new Date().getFullYear()} Atelier</span>
+          <span>© {COPYRIGHT_YEAR} Atelier</span>
           <span>
             <Globe2 size={14} /> {lang === "vi" ? "Tiếng Việt · Hệ thống Đức" : "Deutsch · Deutschland"}
           </span>
@@ -214,12 +261,16 @@ export function MfaGate({
   onLogout,
   embedded = false,
   initialSetup,
+  dark,
+  onToggleTheme,
 }: {
   user: User;
   onComplete: (u: User) => void;
   onLogout: () => void;
   embedded?: boolean;
   initialSetup?: { secret: string; uri: string };
+  dark?: boolean;
+  onToggleTheme?: () => void;
 }) {
   const { lang } = useI18n();
   const [setup, setSetup] = useState<{ secret: string; uri: string } | null>(
@@ -260,7 +311,8 @@ export function MfaGate({
               a<span>.</span>
             </span>
           )}
-          <div style={{ marginLeft: "auto" }}>
+          <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: "0.45rem" }}>
+            {!embedded && <ThemeButton dark={dark} onToggle={onToggleTheme} />}
             <LanguageSwitcher />
           </div>
         </div>

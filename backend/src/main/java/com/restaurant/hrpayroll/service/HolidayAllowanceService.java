@@ -82,6 +82,29 @@ public class HolidayAllowanceService {
     boolean locked
   ) {}
 
+  public record AllowanceRateDto(
+    Long allowanceRateId,
+    String allowanceCode,
+    BigDecimal paymentPercent,
+    String stackingGroup,
+    String stackingBehavior
+  ) {}
+
+  public record AllowancePolicyDto(
+    Long policyId,
+    String legalEntityId,
+    String policyCode,
+    LocalDate validFrom,
+    LocalDate validTo,
+    String approvalStatus,
+    String approvedByUserId,
+    String referenceDocument,
+    String stackingMode,
+    Integer versionNumber,
+    String description,
+    List<AllowanceRateDto> rates
+  ) {}
+
   public record BranchAllowanceSummaryDto(
     String branchId,
     LocalDate fromDate,
@@ -97,29 +120,41 @@ public class HolidayAllowanceService {
   public List<PublicHolidayDto> getHolidaysForBranch(String branchId, Integer year) {
     Domain.Branch branch = em.find(Domain.Branch.class, branchId);
     if (branch == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy chi nhánh.");
+    return getHolidaysForState(branch.stateCode, year);
+  }
+
+  public List<PublicHolidayDto> getHolidaysForState(String stateCode, Integer year) {
+    if (stateCode == null || stateCode.isBlank()) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Mã bang không hợp lệ.");
+    }
+    String normalizedState = stateCode.trim().toUpperCase(java.util.Locale.ROOT);
     int targetYear = year == null ? LocalDate.now(BERLIN_ZONE).getYear() : year;
     if (targetYear < 1900 || targetYear > 2200) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Năm không hợp lệ.");
-    return holidays(branch.stateCode, targetYear).stream().map(h -> new PublicHolidayDto(
-      h.holidayId, h.stateCode, h.holidayDate, h.holidayCode, holidayNameVi(h), h.holidayNameDe, true
+    return holidays(normalizedState, targetYear).stream().map(h -> new PublicHolidayDto(
+      h.holidayId, h.stateCode, h.holidayDate, h.holidayCode, h.holidayNameDe, holidayNameVi(h), true
     )).toList();
   }
 
-  private static String holidayNameVi(PublicHolidayEntity h) {
-    if (h.holidayCode == null) return h.holidayNameDe;
-    return switch (h.holidayCode) {
+  public static String holidayNameVi(PublicHolidayEntity h) {
+    String key = h.holidayCode != null ? h.holidayCode : "";
+    return switch (key) {
       case "NEW_YEAR" -> "Tết Dương lịch (Neujahr)";
       case "EPIPHANY" -> "Lễ Ba Vua (Heilige Drei Könige)";
       case "WOMEN_DAY" -> "Quốc tế Phụ nữ (Internationaler Frauentag)";
       case "GOOD_FRIDAY" -> "Thứ Sáu Tuần Thánh (Karfreitag)";
+      case "EASTER_SUNDAY" -> "Chủ nhật Phục Sinh (Ostersonntag)";
       case "EASTER_MONDAY" -> "Thứ Hai Phục Sinh (Ostermontag)";
       case "LABOUR_DAY" -> "Quốc tế Lao động (Tag der Arbeit)";
       case "ASCENSION" -> "Lễ Thăng Thiên (Christi Himmelfahrt)";
+      case "WHIT_SUNDAY" -> "Chủ nhật Hiện Xuống (Pfingstsonntag)";
       case "WHIT_MONDAY" -> "Thứ Hai Hiện Xuống (Pfingstmontag)";
       case "CORPUS_CHRISTI" -> "Lễ Mình Máu Thánh Chúa (Fronleichnam)";
       case "ASSUMPTION" -> "Lễ Đức Mẹ Lên Trời (Mariä Himmelfahrt)";
+      case "CHILDREN_DAY" -> "Ngày Quốc tế Thiếu nhi (Weltkindertag)";
       case "UNITY_DAY" -> "Ngày Thống nhất nước Đức (Tag der Deutschen Einheit)";
       case "REFORMATION_DAY" -> "Ngày Cải cách (Reformationstag)";
       case "ALL_SAINTS" -> "Lễ Các Thánh (Allerheiligen)";
+      case "REPENTANCE_DAY" -> "Ngày Sám hối & Cầu nguyện (Buß- und Bettag)";
       case "CHRISTMAS_DAY" -> "Giáng sinh ngày 1 (1. Weihnachtstag)";
       case "BOXING_DAY" -> "Giáng sinh ngày 2 (2. Weihnachtstag)";
       default -> h.holidayNameDe;
@@ -180,12 +215,11 @@ public class HolidayAllowanceService {
     }
 
     var assignment = assignment(ts);
-    var branch = em.find(Domain.Branch.class, ts.branchId);
-    String state = assignment != null && assignment.stateCode != null ? assignment.stateCode : branch.stateCode;
+    String state = resolveEffectiveStateCode(ts, assignment);
     var calendar = new HashMap<LocalDate, PublicHolidayEntity>();
     for (int year = firstDay.getYear(); year <= lastDay.getYear(); year++) {
       var rows = holidays(state, year);
-      if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.CONFLICT, "Thiếu lịch lễ đã xác minh cho bang " + state + " năm " + year + ".");
+      if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.CONFLICT, "Thiếu lịch lễ đã xác minh cho địa điểm/bang " + state + " năm " + year + ".");
       rows.forEach(h -> calendar.putIfAbsent(h.holidayDate, h));
     }
 
@@ -267,30 +301,184 @@ public class HolidayAllowanceService {
     segment.classificationVersion = "ESTG_3B_V2";
   }
 
-  private WageRateEntity wage(Long employee, LocalDate day) {
-    var wages = em.createQuery("""
-      select w from WageRateEntity w, EmploymentContractEntity c where w.contractId=c.contractId and c.employeeId=:employee
-      and c.startDate<=:day and (c.endDate is null or c.endDate>=:day)
+  private record ApprovedWage(WageRateEntity wage, BigDecimal hourlyBase) {}
+
+  private ApprovedWage wage(Long employee, LocalDate day) {
+    var rows = em.createQuery("""
+      select w, c from WageRateEntity w, EmploymentContractEntity c where w.contractId=c.contractId and c.employeeId=:employee
+      and c.status='ACTIVE' and c.startDate<=:day and (c.endDate is null or c.endDate>=:day)
       and w.approvalStatus='APPROVED' and w.currencyCode='EUR' and w.validFrom<=:day and (w.validTo is null or w.validTo>=:day)
       order by w.validFrom desc
-      """, WageRateEntity.class).setParameter("employee", employee).setParameter("day", day).setMaxResults(2).getResultList();
-    if (wages.size() != 1) throw new ResponseStatusException(HttpStatus.CONFLICT, "Cần đúng một mức lương EUR đã duyệt tại ngày làm việc.");
-    return wages.getFirst();
+      """, Object[].class).setParameter("employee", employee).setParameter("day", day).setMaxResults(2).getResultList();
+    if (rows.size() != 1) throw new ResponseStatusException(HttpStatus.CONFLICT, "Cần đúng một mức lương EUR đã duyệt tại ngày làm việc.");
+    WageRateEntity w = (WageRateEntity) rows.getFirst()[0];
+    EmploymentContractEntity c = (EmploymentContractEntity) rows.getFirst()[1];
+    BigDecimal base = w.sfnApprovedHourlyBaseEur != null
+      ? w.sfnApprovedHourlyBaseEur
+      : (w.grossHourlyEur != null
+          ? w.grossHourlyEur
+          : (w.grossMonthlyEur != null && c.standardWeeklyMinutes != null && c.standardWeeklyMinutes > 0
+              ? EmployeeService.impliedHourlyFromMonthly(w.grossMonthlyEur, c.standardWeeklyMinutes)
+              : null));
+    if (base == null || base.signum() <= 0)
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "Thiếu đơn giá giờ đã duyệt để tính SFN.");
+    return new ApprovedWage(w, base);
   }
 
-  private Map<String, AllowanceRateEntity> rates(String entity, LocalDate day) {
+  private record PolicyBundle(AllowancePolicyEntity policy, Map<String, AllowanceRateEntity> rates) {}
+
+  private String resolveEffectiveStateCode(AttendanceTimesheetEntity ts, Domain.EmployeeAssignment assignment) {
+    if (ts.shiftId != null) {
+      ShiftScheduleEntity shift = em.find(ShiftScheduleEntity.class, ts.shiftId);
+      if (shift != null && shift.workLocationId != null) {
+        Domain.WorkLocation shiftLoc = em.find(Domain.WorkLocation.class, shift.workLocationId);
+        if (shiftLoc != null && shiftLoc.stateCode != null && !shiftLoc.stateCode.isBlank()) {
+          return shiftLoc.stateCode;
+        }
+      }
+    }
+    if (ts.workLocationId != null) {
+      Domain.WorkLocation tsLoc = em.find(Domain.WorkLocation.class, ts.workLocationId);
+      if (tsLoc != null && tsLoc.stateCode != null && !tsLoc.stateCode.isBlank()) {
+        return tsLoc.stateCode;
+      }
+    }
+    if (assignment != null) {
+      if (assignment.workLocationId != null) {
+        Domain.WorkLocation asgLoc = em.find(Domain.WorkLocation.class, assignment.workLocationId);
+        if (asgLoc != null && asgLoc.stateCode != null && !asgLoc.stateCode.isBlank()) {
+          return asgLoc.stateCode;
+        }
+      }
+      if (assignment.stateCode != null && !assignment.stateCode.isBlank()) {
+        return assignment.stateCode;
+      }
+    }
+    Domain.Branch branch = em.find(Domain.Branch.class, ts.branchId);
+    String state = branch != null ? branch.stateCode : null;
+    if (state == null || state.isBlank()) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "Địa điểm làm việc chưa cấu hình mã bang Đức để tra lịch lễ.");
+    }
+    return state;
+  }
+
+  private PolicyBundle policyBundle(String entity, LocalDate day) {
     var policies = em.createQuery("""
       select p from AllowancePolicyEntity p where p.legalEntityId=:entity and p.approvalStatus='ACTIVE'
       and p.validFrom<=:day and (p.validTo is null or p.validTo>=:day)
       """, AllowancePolicyEntity.class).setParameter("entity", entity).setParameter("day", day).setMaxResults(2).getResultList();
     if (policies.size() != 1) throw new ResponseStatusException(HttpStatus.CONFLICT, "Cần đúng một chính sách SFN hiệu lực cho pháp nhân.");
+    var policy = policies.getFirst();
     var result = new HashMap<String, AllowanceRateEntity>();
     for (var rate : em.createQuery("select r from AllowanceRateEntity r where r.policyId=:id", AllowanceRateEntity.class)
-      .setParameter("id", policies.getFirst().policyId).getResultList()) {
+      .setParameter("id", policy.policyId).getResultList()) {
       if (rate.paymentPercent.signum() < 0 || result.putIfAbsent(rate.allowanceCode, rate) != null)
         throw new ResponseStatusException(HttpStatus.CONFLICT, "Tỷ lệ phụ cấp chưa được cấu hình hợp lệ.");
     }
-    return result;
+    return new PolicyBundle(policy, result);
+  }
+
+  public List<AllowancePolicyDto> listPolicies(String legalEntityId) {
+    String q = "SELECT p FROM AllowancePolicyEntity p";
+    if (legalEntityId != null && !legalEntityId.isBlank()) q += " WHERE p.legalEntityId = :le";
+    q += " ORDER BY p.legalEntityId ASC, p.validFrom DESC, p.versionNumber DESC, p.policyId DESC";
+    var query = em.createQuery(q, AllowancePolicyEntity.class);
+    if (legalEntityId != null && !legalEntityId.isBlank()) query.setParameter("le", legalEntityId);
+    return query.getResultList().stream().map(this::toPolicyDto).toList();
+  }
+
+  public AllowancePolicyDto savePolicyVersion(
+    String legalEntityId,
+    String policyCode,
+    LocalDate validFrom,
+    LocalDate validTo,
+    String stackingMode,
+    String referenceDocument,
+    String description,
+    String approvedByUserId,
+    List<AllowanceRateDto> rateInputs
+  ) {
+    if (legalEntityId == null || legalEntityId.isBlank() || em.find(Domain.LegalEntity.class, legalEntityId) == null) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Pháp nhân áp dụng chính sách SFN không hợp lệ.");
+    }
+    if (policyCode == null || policyCode.isBlank() || validFrom == null) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Mã chính sách và ngày hiệu lực là bắt buộc.");
+    }
+    if (validTo != null && validTo.isBefore(validFrom)) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Ngày kết thúc hiệu lực không được trước ngày bắt đầu.");
+    }
+    String normMode = "PRIORITY_MAX".equalsIgnoreCase(stackingMode) ? "PRIORITY_MAX" : "ADDITIVE";
+    if (rateInputs == null || rateInputs.isEmpty()) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cần khai báo ít nhất 1 tỷ lệ phụ cấp.");
+    }
+
+    // Close or supersede existing active policies overlapping validFrom
+    List<AllowancePolicyEntity> existing = em.createQuery(
+      "SELECT p FROM AllowancePolicyEntity p WHERE p.legalEntityId = :le AND p.approvalStatus = 'ACTIVE' ORDER BY p.versionNumber DESC",
+      AllowancePolicyEntity.class
+    ).setParameter("le", legalEntityId).getResultList();
+    int nextVersion = existing.stream().mapToInt(p -> p.versionNumber != null ? p.versionNumber : 1).max().orElse(0) + 1;
+
+    for (AllowancePolicyEntity old : existing) {
+      if (!old.validFrom.isBefore(validFrom)) {
+        old.approvalStatus = "ARCHIVED";
+      } else if (old.validTo == null || !old.validTo.isBefore(validFrom)) {
+        old.validTo = validFrom.minusDays(1);
+      }
+    }
+
+    AllowancePolicyEntity policy = new AllowancePolicyEntity();
+    policy.legalEntityId = legalEntityId;
+    policy.policyCode = policyCode.trim().toUpperCase(Locale.ROOT);
+    policy.validFrom = validFrom;
+    policy.validTo = validTo;
+    policy.approvalStatus = "ACTIVE";
+    policy.approvedByUserId = approvedByUserId;
+    policy.stackingMode = normMode;
+    policy.versionNumber = nextVersion;
+    policy.referenceDocument = referenceDocument != null && !referenceDocument.isBlank()
+      ? referenceDocument.trim() : "SFN-Tarifvertrag / Hausvereinbarung";
+    policy.description = description != null && !description.isBlank() ? description.trim() : null;
+    em.persist(policy);
+    em.flush();
+
+    Set<String> seenCodes = new HashSet<>();
+    for (AllowanceRateDto rIn : rateInputs) {
+      if (rIn.allowanceCode() == null || rIn.allowanceCode().isBlank() || rIn.paymentPercent() == null || rIn.paymentPercent().signum() < 0) {
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Tỷ lệ phụ cấp không hợp lệ.");
+      }
+      String code = rIn.allowanceCode().trim().toUpperCase(Locale.ROOT);
+      if (!seenCodes.add(code)) {
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Trùng mã phụ cấp: " + code);
+      }
+      AllowanceRateEntity rate = new AllowanceRateEntity();
+      rate.policyId = policy.policyId;
+      rate.allowanceCode = code;
+      rate.paymentPercent = rIn.paymentPercent();
+      rate.stackingGroup = (rIn.stackingGroup() != null && !rIn.stackingGroup().isBlank())
+        ? rIn.stackingGroup().trim().toUpperCase(Locale.ROOT)
+        : (List.of("NIGHT", "DEEP_NIGHT").contains(code) ? "NIGHT" : "DAY");
+      rate.stackingBehavior = "NIGHT".equals(rate.stackingGroup) && "ADDITIVE".equals(normMode) ? "ADD" : "MAX_OF_DAY";
+      em.persist(rate);
+    }
+    em.flush();
+    return toPolicyDto(policy);
+  }
+
+  private AllowancePolicyDto toPolicyDto(AllowancePolicyEntity p) {
+    List<AllowanceRateDto> rateDtos = em.createQuery(
+      "SELECT r FROM AllowanceRateEntity r WHERE r.policyId = :id ORDER BY r.allowanceRateId ASC",
+      AllowanceRateEntity.class
+    ).setParameter("id", p.policyId).getResultList().stream()
+      .map(r -> new AllowanceRateDto(r.allowanceRateId, r.allowanceCode, r.paymentPercent, r.stackingGroup, r.stackingBehavior))
+      .toList();
+    return new AllowancePolicyDto(
+      p.policyId, p.legalEntityId, p.policyCode, p.validFrom, p.validTo,
+      p.approvalStatus, p.approvedByUserId, p.referenceDocument,
+      p.stackingMode != null ? p.stackingMode : "ADDITIVE",
+      p.versionNumber != null ? p.versionNumber : 1,
+      p.description, rateDtos
+    );
   }
 
   private static int taxLimit(String code) {
@@ -309,10 +497,9 @@ public class HolidayAllowanceService {
       .divide(BigDecimal.valueOf(6000), 2, RoundingMode.HALF_UP);
   }
 
-  private AllowanceCalculationEntity calculation(WorkTimeSegmentEntity segment, WageRateEntity wage, AllowanceRateEntity rate) {
-    BigDecimal base = wage.sfnApprovedHourlyBaseEur != null ? wage.sfnApprovedHourlyBaseEur : wage.grossHourlyEur;
-    if (base == null || base.signum() <= 0)
-      throw new ResponseStatusException(HttpStatus.CONFLICT, "Thiếu đơn giá giờ đã duyệt để tính SFN.");
+  private AllowanceCalculationEntity calculation(WorkTimeSegmentEntity segment, ApprovedWage approvedWage, AllowanceRateEntity rate) {
+    WageRateEntity wage = approvedWage.wage();
+    BigDecimal base = approvedWage.hourlyBase();
     var row = new AllowanceCalculationEntity();
     row.segmentId = segment.segmentId;
     row.timesheetId = segment.timesheetId;
@@ -320,17 +507,17 @@ public class HolidayAllowanceService {
     row.allowanceCode = rate.allowanceCode;
     row.allowanceRateId = rate.allowanceRateId;
     row.wageRateId = wage.wageRateId;
-    row.baseWageEur = base;
+    row.baseWageEur = base.setScale(2, RoundingMode.HALF_UP);
     row.ratePercent = rate.paymentPercent;
     row.taxExemptPercent = BigDecimal.valueOf(taxLimit(rate.allowanceCode));
     row.paidAmountEur = amount(segment.payableMinutes, base, row.ratePercent);
     row.taxExemptAmountEur = row.paidAmountEur.min(amount(segment.payableMinutes, base.min(TAX_EXEMPT_BASE_CAP), row.taxExemptPercent));
     row.taxableAmountEur = row.paidAmountEur.subtract(row.taxExemptAmountEur);
-    row.socialInsuranceExemptAmountEur = row.taxExemptAmountEur.min(amount(segment.payableMinutes, base.min(SV_EXEMPT_BASE_CAP), row.taxExemptPercent));
+    row.socialInsuranceExemptAmountEur = row.taxExemptAmountEur.min(amount(segment.payableMinutes, base.min(SV_EXEMPT_BASE_CAP), row.ratePercent.min(row.taxExemptPercent)));
     row.calculationStatus = "CALCULATED";
     row.calculationTraceJson = """
-      {"classification":"ESTG_3B_V2","rateId":%d,"wageId":%d,"minutes":%d,"taxBaseCap":50,"socialBaseCap":25}
-      """.formatted(rate.allowanceRateId, wage.wageRateId, segment.payableMinutes).strip();
+      {"classification":"ESTG_3B_V2","rateId":%d,"wageId":%d,"hourlyBase":"%s","minutes":%d,"taxBaseCap":50,"socialBaseCap":25}
+      """.formatted(rate.allowanceRateId, wage.wageRateId, base.toPlainString(), segment.payableMinutes).strip();
     return row;
   }
 
@@ -360,23 +547,29 @@ public class HolidayAllowanceService {
     }
     var results = new ArrayList<SegmentCalculationDto>();
     var branch = em.find(Domain.Branch.class, ts.branchId);
-    Map<LocalDate, Map<String, AllowanceRateEntity>> rateCache = new HashMap<>();
-    Map<LocalDate, WageRateEntity> wageCache = new HashMap<>();
+    Map<LocalDate, PolicyBundle> policyCache = new HashMap<>();
+    Map<LocalDate, ApprovedWage> wageCache = new HashMap<>();
     for (var segment : segments) {
       if (save) em.persist(segment);
       var day = segment.segmentStartUtc.atZone(zone).toLocalDate();
       var dayCodes = dayCodes(segment, zone);
       if (!segment.isNight && dayCodes.isEmpty()) continue;
-      var rates = rateCache.computeIfAbsent(day, d -> rates(branch.legalEntityId, d));
-      var applicable = new ArrayList<AllowanceRateEntity>();
+      PolicyBundle bundle = policyCache.computeIfAbsent(day, d -> policyBundle(branch.legalEntityId, d));
+      var rates = bundle.rates();
+      var candidates = new ArrayList<AllowanceRateEntity>();
       if (segment.isNight) {
         var night = rates.get(segment.isDeepNight ? "DEEP_NIGHT" : "NIGHT");
         if (night == null && segment.isDeepNight) night = rates.get("NIGHT");
-        if (night != null) applicable.add(night);
+        if (night != null) candidates.add(night);
       }
       dayCodes.stream().map(rates::get).filter(Objects::nonNull)
         .max(Comparator.comparing((AllowanceRateEntity r) -> r.paymentPercent).thenComparingInt(r -> taxLimit(r.allowanceCode)))
-        .ifPresent(applicable::add);
+        .ifPresent(candidates::add);
+      List<AllowanceRateEntity> applicable = "PRIORITY_MAX".equalsIgnoreCase(bundle.policy().stackingMode)
+        ? candidates.stream()
+            .max(Comparator.comparing((AllowanceRateEntity r) -> r.paymentPercent).thenComparingInt(r -> taxLimit(r.allowanceCode)))
+            .map(List::of).orElse(List.of())
+        : candidates;
       var rows = applicable.stream().filter(rate -> rate.paymentPercent.signum() > 0)
         .map(rate -> calculation(segment, wageCache.computeIfAbsent(day, d -> wage(ts.employeeId, d)), rate)).toList();
       if (save) rows.forEach(em::persist);

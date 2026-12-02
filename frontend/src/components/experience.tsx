@@ -1,11 +1,13 @@
-import { useRef, type ReactNode, type ComponentProps } from "react";
+import { createContext, useContext, useRef, type ReactNode, type ComponentProps } from "react";
 import { gsap } from "gsap";
 import { useGSAP } from "@gsap/react";
 import { Dialog } from "@animate-ui/react/primitives/base-ui/dialog";
+
+const ModalDepthContext = createContext(0);
 import { X, ArrowUpRight, Check, LoaderCircle, Pencil } from "lucide-react";
 import { motion } from "motion/react";
 import { spring, useShouldReduceMotion } from "@animate-ui/react/utils/motion";
-import { useI18n } from "../lib/i18n";
+import { useI18n } from "../lib/i18n-data";
 gsap.registerPlugin(useGSAP);
 export function Scene({
   compact = false,
@@ -133,6 +135,7 @@ export function Modal({
   description,
   children,
   wide = false,
+  xl = false,
   drawer = false,
   busy = false,
 }: {
@@ -142,39 +145,46 @@ export function Modal({
   description?: string;
   children: ReactNode;
   wide?: boolean;
+  xl?: boolean;
   drawer?: boolean;
   busy?: boolean;
 }) {
   const { lang } = useI18n();
+  const depth = useContext(ModalDepthContext);
+  const backdropZ = 80 + depth * 20;
+  const modalZ = 81 + depth * 20;
   return (
-    <Dialog.Root
-      open={open}
-      onOpenChange={(v) => {
-        if (!v && !busy) onClose();
-      }}
-    >
-      <Dialog.Portal>
-        <Dialog.Backdrop className="modal-backdrop" />
-        <Dialog.Popup
-          className={`modal ${wide ? "modal-wide" : ""} ${drawer ? "modal-drawer" : ""}`}
-        >
-          <div className="modal-heading">
-            <div>
-              <Dialog.Title className="modal-title">{title}</Dialog.Title>
-              {description && <Dialog.Description className="modal-description">{description}</Dialog.Description>}
+    <ModalDepthContext.Provider value={depth + 1}>
+      <Dialog.Root
+        open={open}
+        onOpenChange={(v) => {
+          if (!v && !busy) onClose();
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Backdrop className="modal-backdrop" style={{ zIndex: backdropZ }} />
+          <Dialog.Popup
+            className={`modal ${wide ? "modal-wide" : ""} ${xl ? "modal-xl" : ""} ${drawer ? "modal-drawer" : ""}`}
+            style={{ zIndex: modalZ }}
+          >
+            <div className="modal-heading">
+              <div>
+                <Dialog.Title className="modal-title">{title}</Dialog.Title>
+                {description && <Dialog.Description className="modal-description">{description}</Dialog.Description>}
+              </div>
+              <Dialog.Close
+                disabled={busy}
+                className="icon-button"
+                aria-label={lang === "vi" ? "Đóng" : "Schließen"}
+              >
+                <X size={19} />
+              </Dialog.Close>
             </div>
-            <Dialog.Close
-              disabled={busy}
-              className="icon-button"
-              aria-label={lang === "vi" ? "Đóng" : "Schließen"}
-            >
-              <X size={19} />
-            </Dialog.Close>
-          </div>
-          {children}
-        </Dialog.Popup>
-      </Dialog.Portal>
-    </Dialog.Root>
+            {children}
+          </Dialog.Popup>
+        </Dialog.Portal>
+      </Dialog.Root>
+    </ModalDepthContext.Provider>
   );
 }
 export function EditButton({ name, onClick }: { name: string; onClick: () => void }) {

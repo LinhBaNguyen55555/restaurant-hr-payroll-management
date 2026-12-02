@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { BranchList, Overview, SodModal } from "../components/workspace";
-import { workspaceKind } from "../components/role-home";
+import { workspaceKind } from "../lib/workspace-kind";
 import type { Branch, Workspace } from "../lib/api";
 
 afterEach(() => vi.unstubAllGlobals());

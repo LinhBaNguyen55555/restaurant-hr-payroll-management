@@ -1,169 +1,326 @@
-import { useNotice } from "../lib/notice";
-import { DraftModal } from "./draft-close";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
-  Clock,
-  CheckCircle2,
   AlertTriangle,
-  Plus,
-  ShieldAlert,
-  FileText,
-  HeartPulse,
   CalendarDays,
+  Check,
+  CheckCircle2,
+  Clock,
+  FileText,
+  Filter,
+  HeartPulse,
+  Plus,
   RefreshCw,
+  ShieldAlert,
+  SlidersHorizontal,
 } from "lucide-react";
+import { useNotice } from "../lib/notice";
+import { useI18n } from "../lib/i18n-data";
+import { addCalendarDays, berlinDate } from "../lib/work-time";
 import {
-  getLeaveTypes,
+  api,
+  approveLeaveBalance,
+  approveLeaveCancellation,
+  approveLeaveRequest,
+  cancelLeaveRequest,
+  completeCompensatoryRest,
+  createLeaveRequest,
+  getCompensatoryRest,
   getLeaveBalances,
   getLeaveRequests,
-  createLeaveRequest,
-  approveLeaveRequest,
-  rejectLeaveRequest,
+  getLeaveTypes,
   getSicknessAbsences,
   recordSicknessAbsence,
-  getCompensatoryRest,
-  completeCompensatoryRest,
-  type LeaveType,
+  rejectLeaveCancellation,
+  rejectLeaveRequest,
+  type CompensatoryRest,
+  type EmployeeDto,
   type LeaveBalance,
   type LeaveRequest,
+  type LeaveType,
   type SicknessAbsence,
-  type CompensatoryRest,
-  api,
-  type EmployeeDto,
 } from "../lib/api";
-import { useI18n } from "../lib/i18n";
-import { berlinDate } from "../lib/work-time";
+import { DraftModal } from "./draft-close";
+import {
+  EmptyPanel,
+  FilterToolbar,
+  KpiCard,
+  KpiStrip,
+  ModalAlert,
+  PageHeroBar,
+  SegmentedTabs,
+  StatusBadge,
+} from "./ui/ops-primitives";
 
-export function LeaveView({ canReview, canRecord, canRequest }: { canReview: boolean; canRecord: boolean; canRequest: boolean }) {
+export function LeaveView({
+  canReview,
+  canRecord,
+  canRequest,
+  selfEmployeeId,
+}: {
+  canReview: boolean;
+  canRecord: boolean;
+  canRequest: boolean;
+  selfEmployeeId?: number | null;
+}) {
   const { lang } = useI18n();
-  const [tab, setTab] = useState<"balances" | "requests" | "sickness" | "compensatory">("balances");
-  const [loading, setLoading] = useState(false);
-  const setToast = useNotice();
+  const notify = useNotice();
+  const vi = lang === "vi";
 
-  // Data states
-  const [leaveTypes, setLeaveTypes] = useState<LeaveType[]>([]);
-  const [balances, setBalances] = useState<LeaveBalance[]>([]);
-  const [requests, setRequests] = useState<LeaveRequest[]>([]);
-  const [sicknessList, setSicknessList] = useState<SicknessAbsence[]>([]);
-  const [compensatoryList, setCompensatoryList] = useState<CompensatoryRest[]>([]);
-  const [employees, setEmployees] = useState<EmployeeDto[]>([]);
+  const [tab, setTab] = useState<"balances" | "requests" | "sickness" | "compensatory">("balances");
   const [year, setYear] = useState(() => Number(berlinDate().slice(0, 4)));
-  const [balanceEmployeeId, setBalanceEmployeeId] = useState(0);
-  const [entitled, setEntitled] = useState("");
-  const [carried, setCarried] = useState("0");
-  const [savingBalance, setSavingBalance] = useState(false);
+  const [reqStatusFilter, setReqStatusFilter] = useState<"ALL" | "PENDING" | "APPROVED" | "REJECTED" | "CANCEL_REQUESTED" | "CANCELLED">("ALL");
+  const [reloadSeq, setReloadSeq] = useState(0);
+
+  const [fetched, setFetched] = useState<{
+    key: string;
+    leaveTypes: LeaveType[];
+    balances: LeaveBalance[];
+    requests: LeaveRequest[];
+    sicknessList: SicknessAbsence[];
+    compensatoryList: CompensatoryRest[];
+    employees: EmployeeDto[];
+    error: string | null;
+  }>({
+    key: "",
+    leaveTypes: [],
+    balances: [],
+    requests: [],
+    sicknessList: [],
+    compensatoryList: [],
+    employees: [],
+    error: null,
+  });
 
   // Modals
   const [showRequestModal, setShowRequestModal] = useState(false);
   const [showSicknessModal, setShowSicknessModal] = useState(false);
+  const [showBalanceModal, setShowBalanceModal] = useState(false);
   const [decisionModal, setDecisionModal] = useState<{
     request: LeaveRequest;
     action: "approve" | "reject";
   } | null>(null);
-  const [decisionNote, setDecisionNote] = useState("");
+  const [modalError, setModalError] = useState<string | null>(null);
 
-  // Form states
+  // Leave request form
   const [reqTypeCode, setReqTypeCode] = useState<string>("ANNUAL");
   const [reqStartDate, setReqStartDate] = useState<string>("");
   const [reqEndDate, setReqEndDate] = useState<string>("");
   const [reqReason, setReqReason] = useState<string>("");
 
+  // Leave balance approval form
+  const [balEmployeeId, setBalEmployeeId] = useState<number>(0);
+  const [balEntitled, setBalEntitled] = useState<string>("24");
+  const [balCarried, setBalCarried] = useState<string>("0");
+
+  // Sickness eAU form
   const [sickEmpId, setSickEmpId] = useState<number>(0);
   const [sickStartDate, setSickStartDate] = useState<string>("");
   const [sickEndDate, setSickEndDate] = useState<string>("");
   const [sickEauNumber, setSickEauNumber] = useState<string>("");
-  const [childSick, setChildSick] = useState(false);
-  const [certificateDate, setCertificateDate] = useState("");
+  const [hasMedCert, setHasMedCert] = useState<boolean>(true);
+  const [childSick, setChildSick] = useState<boolean>(false);
+  const [certificateDate, setCertificateDate] = useState<string>("");
+
+  const [reqDayFraction, setReqDayFraction] = useState<"FULL_DAY" | "HALF_DAY_AM" | "HALF_DAY_PM">("FULL_DAY");
+  // Decision, cancellation & compensatory state
+  const [decisionNote, setDecisionNote] = useState<string>("");
+  const [cancelModalReq, setCancelModalReq] = useState<LeaveRequest | null>(null);
+  const [cancelReason, setCancelReason] = useState<string>("");
+  const [cancelDecisionModal, setCancelDecisionModal] = useState<{ req: LeaveRequest; mode: "approve" | "reject" } | null>(null);
+  const [cancelBusy, setCancelBusy] = useState(false);
   const [restDates, setRestDates] = useState<Record<number, string>>({});
+  const [savingRestId, setSavingRestId] = useState<number | null>(null);
 
-  const loadData = async () => {
-    if ((!canReview && !canRecord && !canRequest) || year < 2000 || year > 2200) return;
-    setLoading(true);
-    try {
-      const [tList, bList, rList, sList, cList, empList] = await Promise.all([
-        getLeaveTypes(),
-        getLeaveBalances(undefined, year),
-        getLeaveRequests(),
-        canRecord || canRequest ? getSicknessAbsences() : Promise.resolve([]),
-        getCompensatoryRest(),
-        canRecord ? api<EmployeeDto[]>("/workforce/employees") : Promise.resolve([]),
-      ]);
-      setLeaveTypes(tList);
-      setBalances(bList);
-      setRequests(rList);
-      setSicknessList(sList);
-      setCompensatoryList(cList);
-      setEmployees(empList);
-
-      if (empList.length > 0) {
-        if (!sickEmpId) setSickEmpId(empList[0].employeeId);
-      }
-    } catch (e: any) {
-      setToast(e.message || "Lỗi tải dữ liệu");
-    } finally {
-      setLoading(false);
-    }
-  };
+  const canAccessAny = canReview || canRecord || canRequest;
+  const canViewSickness = canRecord || canRequest;
+  const validYear = year >= 2000 && year <= 2200;
+  const queryKey = canAccessAny && validYear ? `${canReview}|${canRecord}|${canRequest}|${year}|${reloadSeq}` : "";
 
   useEffect(() => {
-    loadData();
-  }, [canReview, canRecord, canRequest, year]);
+    if (!queryKey) return;
+    let active = true;
 
-  const saveBalance = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!balanceEmployeeId || !entitled) return;
-    setSavingBalance(true);
-    try {
-      await api("/leaves/balances", "POST", {
-        employeeId: balanceEmployeeId, year, entitledDays: Number(entitled), carriedDays: Number(carried),
+    Promise.all([
+      getLeaveTypes(),
+      getLeaveBalances(undefined, year),
+      getLeaveRequests(),
+      canViewSickness ? getSicknessAbsences() : Promise.resolve([] as SicknessAbsence[]),
+      getCompensatoryRest(),
+      canRecord ? api<EmployeeDto[]>("/workforce/employees") : Promise.resolve([] as EmployeeDto[]),
+    ])
+      .then(([leaveTypes, balances, requests, sicknessList, compensatoryList, employees]) => {
+        if (!active) return;
+        setFetched({
+          key: queryKey,
+          leaveTypes,
+          balances,
+          requests,
+          sicknessList,
+          compensatoryList,
+          employees,
+          error: null,
+        });
+      })
+      .catch((err) => {
+        if (!active) return;
+        setFetched((prev) => ({
+          ...prev,
+          key: queryKey,
+          error: (err as Error).message,
+        }));
       });
-      await loadData();
-      setToast(lang === "vi" ? "Đã duyệt số dư phép." : "Urlaubskonto genehmigt.");
-    } catch (error) {
-      setToast((error as Error).message);
-    } finally {
-      setSavingBalance(false);
+
+    return () => {
+      active = false;
+    };
+  }, [queryKey, year, canViewSickness, canRecord]);
+
+  const loading = Boolean(queryKey) && fetched.key !== queryKey;
+  const leaveTypes = fetched.leaveTypes;
+  const balances = fetched.balances;
+  const requests = fetched.requests;
+  const sicknessList = fetched.sicknessList;
+  const compensatoryList = fetched.compensatoryList;
+  const employees = fetched.employees;
+
+  const activeTab = tab === "sickness" && !canViewSickness ? "balances" : tab;
+  const effectiveBalEmpId = balEmployeeId || employees[0]?.employeeId || 0;
+  const effectiveSickEmpId = sickEmpId || employees[0]?.employeeId || 0;
+
+  const filteredRequests = useMemo(
+    () => (reqStatusFilter === "ALL" ? requests : requests.filter((r) => r.status === reqStatusFilter)),
+    [requests, reqStatusFilter],
+  );
+
+  const pendingRequestCount = useMemo(
+    () => requests.filter((r) => r.status === "PENDING").length,
+    [requests],
+  );
+
+  const overdueCompCount = useMemo(
+    () => compensatoryList.filter((c) => c.status !== "COMPLETED" && c.isOverdue).length,
+    [compensatoryList],
+  );
+
+  const openCompCount = useMemo(
+    () => compensatoryList.filter((c) => c.status !== "COMPLETED").length,
+    [compensatoryList],
+  );
+
+  const pendingDays = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const request of requests) {
+      if (request.status !== "PENDING") continue;
+      const key = `${request.employeeId}/${request.leaveTypeId}/${request.startDate.slice(0, 4)}`;
+      map.set(key, (map.get(key) ?? 0) + request.requestedDays);
+    }
+    return map;
+  }, [requests]);
+
+  const locale = vi ? "vi-VN" : "de-DE";
+  const daysFmt = useMemo(() => new Intl.NumberFormat(locale), [locale]);
+  const expiryFmt = useMemo(
+    () => new Intl.DateTimeFormat(locale, { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC" }),
+    [locale],
+  );
+
+  const carryOverDeadlineText = expiryFmt.format(new Date(Date.UTC(year, 2, 31)));
+
+  const triggerReload = () => setReloadSeq((n) => n + 1);
+
+  const openBalanceEditor = (prefill?: LeaveBalance) => {
+    setModalError(null);
+    if (prefill) {
+      setBalEmployeeId(prefill.employeeId);
+      setBalEntitled(String(prefill.entitledDays));
+      setBalCarried(String(prefill.carriedDays));
+    } else {
+      setBalEmployeeId(employees[0]?.employeeId ?? 0);
+      setBalEntitled("24");
+      setBalCarried("0");
+    }
+    setShowBalanceModal(true);
+  };
+
+  const handleSaveBalance = async () => {
+    if (!effectiveBalEmpId) {
+      setModalError(vi ? "Vui lòng chọn nhân viên." : "Bitte Mitarbeiter wählen.");
+      return;
+    }
+    const ent = Number(balEntitled);
+    const car = Number(balCarried);
+    if (Number.isNaN(ent) || ent < 0 || ent > 366 || Number.isNaN(car) || car < 0 || car > 366) {
+      setModalError(vi ? "Số ngày phép phải nằm trong khoảng 0 đến 366." : "Urlaubstage müssen zwischen 0 und 366 liegen.");
+      return;
+    }
+    setModalError(null);
+    try {
+      await approveLeaveBalance({
+        employeeId: effectiveBalEmpId,
+        year,
+        entitledDays: ent,
+        carriedDays: car,
+      });
+      setShowBalanceModal(false);
+      notify(vi ? "Đã duyệt và lưu số dư phép năm." : "Urlaubskonto gespeichert.");
+      triggerReload();
+    } catch (e) {
+      setModalError((e as Error).message);
     }
   };
 
   const handleCreateRequest = async () => {
     const leaveType = leaveTypes.find((type) => type.leaveCode === reqTypeCode);
     if (!leaveType) {
-      setToast(lang === "vi" ? "Loại nghỉ phép đã chọn chưa được hỗ trợ!" : "Diese Urlaubsart ist nicht verfügbar!");
+      setModalError(vi ? "Loại nghỉ phép đã chọn chưa được cấu hình." : "Diese Urlaubsart ist nicht verfügbar.");
       return;
     }
     if (!reqStartDate || !reqEndDate) {
-      setToast(lang === "vi" ? "Vui lòng chọn ngày bắt đầu và kết thúc!" : "Bitte Start- und Enddatum wählen!");
+      setModalError(vi ? "Vui lòng chọn ngày bắt đầu và kết thúc." : "Bitte Start- und Enddatum wählen.");
       return;
     }
+    if (reqEndDate < reqStartDate) {
+      setModalError(vi ? "Ngày kết thúc phải sau hoặc bằng ngày bắt đầu." : "Enddatum muss nach Startdatum liegen.");
+      return;
+    }
+    setModalError(null);
     try {
       await createLeaveRequest({
         leaveTypeId: leaveType.leaveTypeId,
         startDate: reqStartDate,
         endDate: reqEndDate,
-        reason: reqReason,
+        reason: reqReason.trim(),
+        dayFraction: reqStartDate && reqStartDate === reqEndDate ? reqDayFraction : "FULL_DAY",
       });
+      setReqDayFraction("FULL_DAY");
       setShowRequestModal(false);
       setReqReason("");
-      setToast(lang === "vi" ? "Đã gửi đơn xin nghỉ thành công!" : "Urlaubsantrag erfolgreich übermittelt!");
-      await loadData();
-    } catch (e: any) {
-      setToast(e.message || "Lỗi gửi đơn");
+      setReqStartDate("");
+      setReqEndDate("");
+      notify(vi ? "Đã gửi đơn xin nghỉ thành công!" : "Urlaubsantrag erfolgreich übermittelt!");
+      triggerReload();
+    } catch (e) {
+      setModalError((e as Error).message);
     }
   };
 
   const handleRecordSickness = async () => {
-    if (!sickEmpId || !sickStartDate || !sickEndDate) {
-      setToast(lang === "vi" ? "Vui lòng chọn nhân viên và khoảng thời gian!" : "Bitte Mitarbeiter und Zeitraum wählen!");
+    if (!effectiveSickEmpId || !sickStartDate || !sickEndDate) {
+      setModalError(vi ? "Vui lòng chọn nhân viên và khoảng thời gian." : "Bitte Mitarbeiter und Zeitraum wählen.");
       return;
     }
+    if (sickEndDate < sickStartDate) {
+      setModalError(vi ? "Ngày kết thúc phải sau hoặc bằng ngày bắt đầu." : "Enddatum muss nach Startdatum liegen.");
+      return;
+    }
+    setModalError(null);
     try {
       await recordSicknessAbsence({
-        employeeId: sickEmpId,
+        employeeId: effectiveSickEmpId,
         startDate: sickStartDate,
         endDate: sickEndDate,
-        documentRef: sickEauNumber || undefined,
-        hasMedicalCertificate: Boolean(sickEauNumber || certificateDate),
+        documentRef: sickEauNumber.trim() || undefined,
+        hasMedicalCertificate: hasMedCert || Boolean(sickEauNumber.trim() || certificateDate),
         isChildSickLeave: childSick,
         certificateDate: certificateDate || undefined,
       });
@@ -171,254 +328,343 @@ export function LeaveView({ canReview, canRecord, canRequest }: { canReview: boo
       setSickEauNumber("");
       setCertificateDate("");
       setChildSick(false);
-      setToast(lang === "vi" ? "Đã ghi nhận nghỉ ốm eAU (EntgFG) thành công!" : "Krankmeldung (EntgFG) erfolgreich erfasst!");
-      await loadData();
-    } catch (e: any) {
-      setToast(e.message || "Lỗi ghi nhận nghỉ ốm");
+      setHasMedCert(true);
+      notify(vi ? "Đã ghi nhận nghỉ ốm eAU (EntgFG) thành công!" : "Krankmeldung (EntgFG) erfolgreich erfasst!");
+      triggerReload();
+    } catch (e) {
+      setModalError((e as Error).message);
     }
   };
 
   const handleDecision = async () => {
     if (!decisionModal) return;
+    setModalError(null);
     try {
       if (decisionModal.action === "approve") {
-        await approveLeaveRequest(decisionModal.request.leaveRequestId, decisionNote);
-        setToast(lang === "vi" ? "Đã phê duyệt đơn nghỉ phép!" : "Urlaubsantrag genehmigt!");
+        await approveLeaveRequest(decisionModal.request.leaveRequestId, decisionNote.trim() || undefined);
+        notify(vi ? "Đã phê duyệt đơn nghỉ phép!" : "Urlaubsantrag genehmigt!");
       } else {
-        await rejectLeaveRequest(decisionModal.request.leaveRequestId, decisionNote);
-        setToast(lang === "vi" ? "Đã từ chối đơn nghỉ phép!" : "Urlaubsantrag abgelehnt!");
+        await rejectLeaveRequest(decisionModal.request.leaveRequestId, decisionNote.trim() || undefined);
+        notify(vi ? "Đã từ chối đơn nghỉ phép!" : "Urlaubsantrag abgelehnt!");
       }
       setDecisionModal(null);
       setDecisionNote("");
-      await loadData();
-    } catch (e: any) {
-      setToast(e.message || "Lỗi xử lý đơn");
+      triggerReload();
+    } catch (e) {
+      setModalError((e as Error).message);
     }
   };
 
-  const handleCompleteCompensatory = async (restId: number) => {
+  const handleCompleteCompensatory = async (item: CompensatoryRest) => {
+    const restDate = restDates[item.restId];
+    if (!restDate) {
+      notify(vi ? "Vui lòng chọn ngày bố trí nghỉ bù." : "Bitte Datum für den Ersatzruhetag wählen.");
+      return;
+    }
+    const dayOfWeek = new Date(`${restDate}T12:00:00Z`).getUTCDay();
+    if (dayOfWeek === 0) {
+      notify(
+        vi
+          ? "Ngày nghỉ bù theo § 11 ArbZG phải là ngày làm việc trong tuần (Thứ 2 – Thứ 7), không tính Chủ nhật."
+          : "Der Ersatzruhetag (§ 11 ArbZG) muss auf einen Werktag (Mo–Sa) fallen.",
+      );
+      return;
+    }
+    setSavingRestId(item.restId);
     try {
-      if (!restDates[restId]) return;
-      await completeCompensatoryRest(restId, restDates[restId]);
-      setToast(lang === "vi" ? "Đã xác nhận bố trí ngày nghỉ bù (§ 11 ArbZG)!" : "Ersatzruhetag (§ 11 ArbZG) bestätigt!");
-      await loadData();
-    } catch (e: any) {
-      setToast(e.message || "Lỗi cập nhật nghỉ bù");
+      await completeCompensatoryRest(item.restId, restDate);
+      notify(vi ? "Đã xác nhận bố trí ngày nghỉ bù (§ 11 ArbZG)!" : "Ersatzruhetag (§ 11 ArbZG) bestätigt!");
+      triggerReload();
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      setSavingRestId(null);
     }
   };
 
-  const locale = lang === "vi" ? "vi-VN" : "de-DE";
-  const days = new Intl.NumberFormat(locale);
-  const expiry = new Intl.DateTimeFormat(locale, { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC" });
-  const pendingDays = new Map<string, number>();
-  for (const request of requests) {
-    if (request.status !== "PENDING") continue;
-    const key = `${request.employeeId}/${request.leaveTypeId}/${request.startDate.slice(0, 4)}`;
-    pendingDays.set(key, (pendingDays.get(key) ?? 0) + request.requestedDays);
-  }
+  const handleSubmitCancelRequest = async () => {
+    if (!cancelModalReq || cancelBusy) return;
+    setCancelBusy(true);
+    try {
+      await cancelLeaveRequest(cancelModalReq.leaveRequestId, cancelReason.trim() || undefined);
+      notify(
+        cancelModalReq.status === "APPROVED"
+          ? (vi ? "Đã gửi yêu cầu hủy đơn đã duyệt tới Quản lý/HR." : "Stornierungsantrag eingereicht.")
+          : (vi ? "Đã hủy đơn xin nghỉ chờ duyệt." : "Ausstehender Antrag storniert."),
+      );
+      setCancelModalReq(null);
+      setCancelReason("");
+      triggerReload();
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      setCancelBusy(false);
+    }
+  };
+
+  const handleConfirmCancelDecision = async () => {
+    if (!cancelDecisionModal || cancelBusy) return;
+    setCancelBusy(true);
+    try {
+      const note = cancelReason.trim() || undefined;
+      if (cancelDecisionModal.mode === "approve") {
+        await approveLeaveCancellation(cancelDecisionModal.req.leaveRequestId, note);
+        notify(vi ? "Đã duyệt hủy đơn & hoàn lại số dư phép / ca nháp." : "Stornierung genehmigt; Urlaubssaldo wiederhergestellt.");
+      } else {
+        await rejectLeaveCancellation(cancelDecisionModal.req.leaveRequestId, note);
+        notify(vi ? "Đã từ chối yêu cầu hủy (đơn giữ nguyên trạng thái đã duyệt)." : "Stornierungsantrag abgelehnt.");
+      }
+      setCancelDecisionModal(null);
+      setCancelReason("");
+      triggerReload();
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      setCancelBusy(false);
+    }
+  };
+
+  const tabItems = [
+    {
+      id: "balances" as const,
+      label: vi ? "Số dư phép năm (BUrlG)" : "Urlaubsanspruch (BUrlG)",
+      icon: CalendarDays,
+    },
+    {
+      id: "requests" as const,
+      label: vi ? "Đơn xin nghỉ & Phê duyệt" : "Anträge & Genehmigungen",
+      icon: FileText,
+      badge: pendingRequestCount,
+    },
+    ...(canViewSickness
+      ? [
+          {
+            id: "sickness" as const,
+            label: vi ? "Nghỉ ốm (EntgFG / DSGVO)" : "Krankmeldungen (EntgFG)",
+            icon: HeartPulse,
+          },
+        ]
+      : []),
+    {
+      id: "compensatory" as const,
+      label: vi ? "Hạn nghỉ bù (§ 11 ArbZG)" : "Ersatzruhetage (§ 11 ArbZG)",
+      icon: Clock,
+      badge: overdueCompCount,
+    },
+  ];
+
+  const VERIFY_LABELS: Record<string, { vi: string; de: string }> = {
+    PENDING: { vi: "Chờ xác minh", de: "Ausstehend" },
+    VERIFIED: { vi: "Đã xác minh", de: "Verifiziert" },
+    REJECTED: { vi: "Từ chối", de: "Abgelehnt" },
+  };
 
   return (
-    <div className="space-y-6">
-      {tab === "balances" && (canReview || canRequest) && (
-        <div className="flex flex-wrap items-end gap-3 px-4 py-3 rounded-xl border border-neutral-200 dark:border-neutral-800 text-sm">
-          <label className="grid gap-1">
-            {lang === "vi" ? "Năm phép" : "Urlaubsjahr"}
-            <input type="number" min={2000} max={2200} value={year}
-              onChange={(event) => setYear(Number(event.target.value))}
-              className="rounded-lg border px-2 py-1 dark:bg-neutral-900" />
-          </label>
-          {canRecord && (
-            <form className="flex flex-wrap items-end gap-3" onSubmit={saveBalance}>
-              <label className="grid gap-1">
-                {lang === "vi" ? "Nhân viên" : "Mitarbeiter"}
-                <select required value={balanceEmployeeId || ""} onChange={(event) => setBalanceEmployeeId(Number(event.target.value))}
-                  className="rounded-lg border px-2 py-1 dark:bg-neutral-900">
-                  <option value="">{lang === "vi" ? "Chọn nhân viên" : "Mitarbeiter wählen"}</option>
-                  {employees.map((employee) => <option key={employee.employeeId} value={employee.employeeId}>{employee.displayName}</option>)}
-                </select>
-              </label>
-              <label className="grid gap-1">
-                {lang === "vi" ? "Ngày được cấp" : "Anspruch"}
-                <input type="number" required step="0.01" min="0" max="366" value={entitled} onChange={(event) => setEntitled(event.target.value)}
-                  className="rounded-lg border px-2 py-1 dark:bg-neutral-900" />
-              </label>
-              <label className="grid gap-1">
-                {lang === "vi" ? "Ngày chuyển sang" : "Übertrag"}
-                <input type="number" required step="0.01" min="0" max="366" value={carried} onChange={(event) => setCarried(event.target.value)}
-                  className="rounded-lg border px-2 py-1 dark:bg-neutral-900" />
-              </label>
-              <button type="submit" disabled={savingBalance} className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white disabled:opacity-50">
-                {lang === "vi" ? "Duyệt số dư" : "Urlaubskonto genehmigen"}
+    <div className="ui-page">
+      <PageHeroBar
+        actions={
+          <>
+            {canRequest && (
+              <button
+                type="button"
+                onClick={() => {
+                  setModalError(null);
+                  setShowRequestModal(true);
+                }}
+                className="ui-btn ui-btn-primary"
+              >
+                <Plus size={16} aria-hidden="true" />
+                <span>{vi ? "Nộp đơn xin nghỉ" : "Urlaubsantrag stellen"}</span>
               </button>
-            </form>
-          )}
-        </div>
-      )}
+            )}
+            {canRecord && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => openBalanceEditor()}
+                  className="ui-btn ui-btn-secondary"
+                >
+                  <SlidersHorizontal size={15} aria-hidden="true" />
+                  <span>{vi ? "Cấp / Duyệt phép năm" : "Urlaubskonto pflegen"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModalError(null);
+                    setShowSicknessModal(true);
+                  }}
+                  className="ui-btn ui-btn-secondary border-[var(--ops-danger)] text-[var(--ops-danger)]"
+                >
+                  <HeartPulse size={15} aria-hidden="true" />
+                  <span>{vi ? "Ghi nhận nghỉ ốm eAU" : "Krankmeldung (eAU)"}</span>
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={triggerReload}
+              className="ui-btn ui-btn-secondary"
+              title={vi ? "Tải lại dữ liệu" : "Aktualisieren"}
+            >
+              <RefreshCw size={15} className={loading ? "animate-spin" : ""} aria-hidden="true" />
+              <span>{vi ? "Tải lại" : "Aktualisieren"}</span>
+            </button>
+          </>
+        }
+      />
 
-      {/* Header & Tabs */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-neutral-200 dark:border-neutral-800 pb-4">
+      {fetched.error && <ModalAlert tone="danger" message={fetched.error} />}
 
-        <div className="flex flex-wrap items-center gap-2">
-          {canRequest && (          <button
-            onClick={() => setShowRequestModal(true)}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-medium shadow-sm transition"
-          >
-            <Plus size={16} />
-            {lang === "vi" ? "Nộp đơn xin nghỉ" : "Urlaubsantrag stellen"}
-          </button>)}
-          {canRecord && (          <button
-            onClick={() => setShowSicknessModal(true)}
-            className="flex items-center gap-1.5 px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-sm font-medium shadow-sm transition"
-          >
-            <HeartPulse size={16} />
-            {lang === "vi" ? "Ghi nhận nghỉ ốm eAU" : "Krankmeldung (eAU)"}
-          </button>)}
-          <button
-            onClick={loadData}
-            className="p-2 border border-neutral-200 dark:border-neutral-800 hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-lg transition"
-            title={lang === "vi" ? "Tải lại dữ liệu" : "Aktualisieren"}
-          >
-            <RefreshCw size={16} className={loading ? "animate-spin text-neutral-400" : ""} />
-          </button>
-        </div>
-      </div>
-
-      {/* Tab Navigation */}
-      <div className="flex flex-wrap gap-2 border-b border-neutral-200 dark:border-neutral-800 pb-2">
-        <button
-          onClick={() => setTab("balances")}
-          className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition ${
-            tab === "balances"
-              ? "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800"
-              : "text-neutral-600 hover:bg-neutral-100 dark:hover:bg-neutral-800"
-          }`}
-        >
-          <CalendarDays size={16} />
-          {lang === "vi" ? "Số dư phép năm (BUrlG)" : "Urlaubsanspruch (BUrlG)"}
-        </button>
-
-        <button
+      <KpiStrip columns={4}>
+        <KpiCard
+          label={vi ? "Quy định tối thiểu (BUrlG)" : "Gesetzlicher Mindesturlaub"}
+          value={`20 – 24 ${vi ? "ngày" : "Tage"}`}
+          hint={vi ? "24 ngày (tuần 6 ngày) / 20 ngày (tuần 5 ngày)" : "§ 3 BUrlG · bezogen auf Werktage"}
+          icon={CalendarDays}
+          tone="brand"
+        />
+        <KpiCard
+          label={vi ? "Hạn phép chuyển tiếp" : "Übertragungsfrist"}
+          value={carryOverDeadlineText}
+          hint={
+            vi
+              ? `Phép tồn năm ${year - 1} dùng hết đến 31/03/${year} (§ 7 Abs. 3)`
+              : `Resturlaub aus ${year - 1} verfällt am 31.03.${year}`
+          }
+          icon={Clock}
+          tone="warn"
+        />
+        <KpiCard
+          label={vi ? "Đơn xin nghỉ chờ duyệt" : "Offene Urlaubsanträge"}
+          value={pendingRequestCount}
+          hint={`${requests.length} ${vi ? "tổng số đơn" : "Anträge gesamt"}`}
+          icon={FileText}
+          tone={pendingRequestCount > 0 ? "info" : "success"}
           onClick={() => setTab("requests")}
-          className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition relative ${
-            tab === "requests"
-              ? "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800"
-              : "text-neutral-600 hover:bg-neutral-100 dark:hover:bg-neutral-800"
-          }`}
-        >
-          <FileText size={16} />
-          {lang === "vi" ? "Đơn xin nghỉ & Phê duyệt" : "Anträge & Genehmigungen"}
-          {requests.filter(r => r.status === "PENDING").length > 0 && (
-            <span className="ml-1 px-1.5 py-0.5 text-xs bg-amber-500 text-white rounded-full">
-              {requests.filter(r => r.status === "PENDING").length}
-            </span>
-          )}
-        </button>
-
-        <button
-          onClick={() => setTab("sickness")}
-          className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition ${
-            tab === "sickness"
-              ? "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800"
-              : "text-neutral-600 hover:bg-neutral-100 dark:hover:bg-neutral-800"
-          }`}
-        >
-          <HeartPulse size={16} />
-          {lang === "vi" ? "Nghỉ ốm (EntgFG / DSGVO)" : "Krankmeldungen (EntgFG)"}
-        </button>
-
-        <button
+          active={activeTab === "requests"}
+        />
+        <KpiCard
+          label={vi ? "Nghĩa vụ nghỉ bù mở" : "Offene Ersatzruhetage"}
+          value={openCompCount}
+          hint={
+            overdueCompCount > 0
+              ? (vi ? `${overdueCompCount} khoản đã quá hạn!` : `${overdueCompCount} überfällig!`)
+              : (vi ? "Đúng hạn § 11 ArbZG" : "Fristgerecht nach § 11 ArbZG")
+          }
+          icon={AlertTriangle}
+          tone={overdueCompCount > 0 ? "danger" : openCompCount > 0 ? "warn" : "success"}
           onClick={() => setTab("compensatory")}
-          className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition relative ${
-            tab === "compensatory"
-              ? "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800"
-              : "text-neutral-600 hover:bg-neutral-100 dark:hover:bg-neutral-800"
-          }`}
-        >
-          <Clock size={16} />
-          {lang === "vi" ? "Hạn nghỉ bù (§ 11 ArbZG)" : "Ersatzruhetage (§ 11 ArbZG)"}
-          {compensatoryList.filter(c => c.status !== "COMPLETED" && c.isOverdue).length > 0 && (
-            <span className="ml-1 px-1.5 py-0.5 text-xs bg-rose-500 text-white rounded-full">
-              {compensatoryList.filter(c => c.status !== "COMPLETED" && c.isOverdue).length}
-            </span>
-          )}
-        </button>
-      </div>
+          active={activeTab === "compensatory"}
+        />
+      </KpiStrip>
+
+      <SegmentedTabs
+        ariaLabel={vi ? "Mục quản lý nghỉ phép" : "Urlaubsverwaltung"}
+        value={activeTab}
+        onChange={setTab}
+        tabs={tabItems}
+      />
 
       {/* Tab 1: Balances */}
-      {tab === "balances" && (
+      {activeTab === "balances" && (
         <div className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="p-4 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-sm">
-              <span className="text-xs font-semibold uppercase tracking-wider text-neutral-400">
-                {lang === "vi" ? "Quy định BUrlG CHLB Đức" : "Gesetzlicher Mindesturlaub"}
-              </span>
-              <p className="text-2xl font-bold text-neutral-900 dark:text-neutral-100 mt-1">20 - 24 {lang === "vi" ? "ngày/năm" : "Tage/Jahr"}</p>
-              <p className="text-xs text-neutral-500 mt-1">
-                {lang === "vi"
-                  ? "Tối thiểu 24 ngày làm việc (tuần 6 ngày) hoặc 20 ngày (tuần 5 ngày) theo §3 BUrlG."
-                  : "Mindestens 24 Werktage bei 6-Tage-Woche bzw. 20 Arbeitstage bei 5-Tage-Woche (§ 3 BUrlG)."}
-              </p>
-            </div>
+          {(canReview || canRequest || canRecord) && (
+            <FilterToolbar
+              left={
+                <label className="flex items-center gap-2 text-xs font-semibold text-[var(--muted)]">
+                  <span>{vi ? "Năm phép" : "Urlaubsjahr"}</span>
+                  <input
+                    type="number"
+                    min={2000}
+                    max={2200}
+                    value={year}
+                    onChange={(event) => setYear(Number(event.target.value))}
+                    className="ui-input w-28 tabular-nums"
+                  />
+                </label>
+              }
+              right={
+                <span className="text-xs text-[var(--muted)] tabular-nums">
+                  {balances.length} {vi ? "bản ghi số dư" : "Konten"} · {leaveTypes.length} {vi ? "loại phép" : "Urlaubsarten"}
+                </span>
+              }
+            />
+          )}
 
-            <div className="p-4 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-sm">
-              <span className="text-xs font-semibold uppercase tracking-wider text-neutral-400">
-                {lang === "vi" ? "Hạn chuyển phép dư (Übertrag)" : "Verfall & Übertragungsfrist"}
-              </span>
-              <p className="text-2xl font-bold text-amber-600 mt-1">{expiry.format(new Date(Date.UTC(year + 1, 2, 31)))}</p>
-              <p className="text-xs text-neutral-500 mt-1">
-                {lang === "vi"
-                  ? "Phép tồn năm trước được bảo lưu tối đa đến hết ngày 31/03 năm kế tiếp theo §7(3) BUrlG."
-                  : "Übertragener Resturlaub verfällt nach § 7 Abs. 3 BUrlG grundsätzlich zum 31.03."}
-              </p>
-            </div>
-
-            <div className="p-4 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-sm">
-              <span className="text-xs font-semibold uppercase tracking-wider text-neutral-400">
-                {lang === "vi" ? "Phân loại phép" : "Urlaubsarten"}
-              </span>
-              <p className="text-2xl font-bold text-emerald-600 mt-1">{leaveTypes.length} {lang === "vi" ? "loại phép" : "Arten"}</p>
-              <p className="text-xs text-neutral-500 mt-1">
-                {lang === "vi"
-                  ? "Phép năm, Nghỉ đặc biệt (§616 BGB), Nghỉ việc riêng, Nghỉ đào tạo nghề."
-                  : "Erholungsurlaub, Sonderurlaub (§ 616 BGB), Unbezahlter Urlaub, Bildungsurlaub."}
-              </p>
-            </div>
-          </div>
-
-          <section className="balance-panel">
-            <header className="data-table-heading">
+          <section className="balance-panel ui-table-card">
+            <header className="px-5 py-3.5 border-b border-[var(--line)] flex flex-wrap items-center justify-between gap-2 bg-[var(--surface-soft)]">
               <div>
-                <h3 id="balance-table-title">{lang === "vi" ? `Số dư phép nhân viên · ${year}` : `Urlaubskonten · ${year}`}</h3>
-                <p>{lang === "vi" ? "Đơn vị tính bằng ngày" : "Angaben in Tagen"}</p>
+                <h3 id="balance-table-title" className="text-sm font-bold text-[var(--ink)]">
+                  {vi ? `Số dư phép nhân viên · ${year}` : `Urlaubskonten · ${year}`}
+                </h3>
+                <p className="text-xs text-[var(--muted)]">{vi ? "Đơn vị tính bằng ngày" : "Angaben in Tagen"}</p>
               </div>
-              <span>{balances.length} {lang === "vi" ? "bản ghi" : "Einträge"}</span>
+              <span className="text-xs font-semibold text-[var(--muted)] tabular-nums">
+                {balances.length} {vi ? "bản ghi" : "Einträge"}
+              </span>
             </header>
-            <div className="table-scroll" role="region" aria-labelledby="balance-table-title" tabIndex={0}>
-              <table aria-labelledby="balance-table-title" className="balance-table">
-                <thead><tr>
-                  <th scope="col">{lang === "vi" ? "Nhân viên" : "Mitarbeiter"}</th>
-                  <th scope="col">{lang === "vi" ? "Loại phép" : "Urlaubsart"}</th>
-                  <th scope="col">{lang === "vi" ? "Được hưởng" : "Anspruch"}</th>
-                  <th scope="col">{lang === "vi" ? "Chuyển sang" : "Übertrag"}</th>
-                  <th scope="col">{lang === "vi" ? "Đã nghỉ" : "Genommen"}</th>
-                  <th scope="col">{lang === "vi" ? "Đang chờ duyệt" : "Beantragt"}</th>
-                  <th scope="col">{lang === "vi" ? "Còn lại" : "Resturlaub"}</th>
-                  <th scope="col">{lang === "vi" ? "Hạn sử dụng" : "Verfall"}</th>
-                </tr></thead>
+            <div className="table-scroll ui-table-scroll" role="region" aria-labelledby="balance-table-title" tabIndex={0}>
+              <table aria-labelledby="balance-table-title" className="balance-table ui-table">
+                <thead>
+                  <tr>
+                    <th scope="col">{vi ? "Nhân viên" : "Mitarbeiter"}</th>
+                    <th scope="col">{vi ? "Loại phép" : "Urlaubsart"}</th>
+                    <th scope="col">{vi ? "Được hưởng" : "Anspruch"}</th>
+                    <th scope="col">{vi ? "Chuyển sang" : "Übertrag"}</th>
+                    <th scope="col">{vi ? "Đã nghỉ" : "Genommen"}</th>
+                    <th scope="col">{vi ? "Đang chờ duyệt" : "Beantragt"}</th>
+                    <th scope="col">{vi ? "Còn lại" : "Resturlaub"}</th>
+                    <th scope="col">{vi ? "Hạn sử dụng" : "Verfall"}</th>
+                    {canRecord && <th scope="col">{vi ? "Điều chỉnh" : "Aktion"}</th>}
+                  </tr>
+                </thead>
                 <tbody>
-                  {balances.length === 0 && <tr><td colSpan={8}>{lang === "vi" ? "Chưa có dữ liệu số dư phép" : "Keine Urlaubskonten vorhanden"}</td></tr>}
-                  {balances.map(b => (
-                    <tr key={b.balanceId}>
-                      <th scope="row"><span className="table-prose">{b.employeeName}</span><small className="table-subline">{b.employeeCode}</small></th>
-                      <td><span className="table-prose">{b.leaveTypeName}</span></td>
-                      <td>{days.format(b.entitledDays)}</td>
-                      <td>{days.format(b.carriedDays)}</td>
-                      <td>{days.format(b.usedDays)}</td>
-                      <td>{days.format(pendingDays.get(`${b.employeeId}/${b.leaveTypeId}/${b.leaveYear}`) ?? 0)}</td>
-                      <td className="balance-remaining">{days.format(b.remainingDays)}</td>
-                      <td>{b.expiryDate ? expiry.format(new Date(b.expiryDate + "T00:00:00Z")) : "—"}</td>
+                  {balances.length === 0 ? (
+                    <tr>
+                      <td colSpan={canRecord ? 9 : 8} className="py-10 text-center text-[var(--muted)]">
+                        {loading
+                          ? (vi ? "Đang tải số dư phép..." : "Lade Urlaubskonten...")
+                          : (vi ? "Chưa có dữ liệu số dư phép cho năm đã chọn." : "Keine Urlaubskonten vorhanden.")}
+                      </td>
                     </tr>
-                  ))}
+                  ) : (
+                    balances.map((b) => (
+                      <tr key={b.balanceId}>
+                        <th scope="row" className="font-normal">
+                          <span className="table-prose font-semibold text-[var(--ink)]">{b.employeeName}</span>
+                          <small className="table-subline block text-xs font-mono text-[var(--muted)]">
+                            {b.employeeCode}
+                          </small>
+                        </th>
+                        <td>
+                          <span className="table-prose">{b.leaveTypeName}</span>
+                        </td>
+                        <td className="tabular-nums">{daysFmt.format(b.entitledDays)}</td>
+                        <td className="tabular-nums">{daysFmt.format(b.carriedDays)}</td>
+                        <td className="tabular-nums">{daysFmt.format(b.usedDays)}</td>
+                        <td className="tabular-nums">
+                          {daysFmt.format(pendingDays.get(`${b.employeeId}/${b.leaveTypeId}/${b.leaveYear}`) ?? 0)}
+                        </td>
+                        <td className="balance-remaining font-bold text-[var(--ops-accent)] tabular-nums">
+                          {daysFmt.format(b.remainingDays)}
+                        </td>
+                        <td className="tabular-nums">
+                          {b.expiryDate ? expiryFmt.format(new Date(`${b.expiryDate}T00:00:00Z`)) : "—"}
+                        </td>
+                        {canRecord && (
+                          <td>
+                            <button
+                              type="button"
+                              onClick={() => openBalanceEditor(b)}
+                              className="ui-btn ui-btn-secondary ui-btn-sm whitespace-nowrap"
+                            >
+                              {vi ? "Cập nhật" : "Anpassen"}
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -427,115 +673,223 @@ export function LeaveView({ canReview, canRecord, canRequest }: { canReview: boo
       )}
 
       {/* Tab 2: Requests & Approvals */}
-      {tab === "requests" && (
+      {activeTab === "requests" && (
         <div className="space-y-4">
-          {/* Segregation of Duties Notice */}
-          <div className="p-4 rounded-xl border border-amber-200 dark:border-amber-900/50 bg-amber-50/50 dark:bg-amber-950/20 flex items-start gap-3">
-            <ShieldAlert className="text-amber-600 shrink-0 mt-0.5" size={20} />
-            <div className="text-sm">
-              <span className="font-semibold text-amber-900 dark:text-amber-300">
-                {lang === "vi" ? "Nguyên tắc Phân tách nhiệm vụ (Segregation of Duties - SoD)" : "Funktionstrennung (Segregation of Duties)"}
-              </span>
-              <p className="text-amber-800 dark:text-amber-400 text-xs mt-0.5">
-                {lang === "vi"
-                  ? "Quản lý và cấp phê duyệt không được phép tự duyệt đơn xin nghỉ phép của chính mình. Đơn của Quản lý phải do Admin hoặc Quản lý cấp trên phê duyệt."
-                  : "Führungskräfte können eigene Urlaubsanträge nicht selbst genehmigen. Diese müssen durch die übergeordnete Stelle freigegeben werden."}
+          <div className="ui-alert ui-alert-warn">
+            <ShieldAlert className="shrink-0 mt-0.5" size={18} aria-hidden="true" />
+            <div>
+              <div className="font-semibold">
+                {vi ? "Nguyên tắc Phân tách nhiệm vụ (Segregation of Duties - SoD)" : "Funktionstrennung (Segregation of Duties)"}
+              </div>
+              <p className="text-xs opacity-90 mt-0.5">
+                {vi
+                  ? "Quản lý và cấp phê duyệt không được phép tự duyệt đơn xin nghỉ phép của chính mình."
+                  : "Führungskräfte können eigene Urlaubsanträge nicht selbst genehmigen."}
               </p>
             </div>
           </div>
 
-          <div className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden shadow-sm">
-            <div className="px-5 py-4 border-b border-neutral-200 dark:border-neutral-800 flex justify-between items-center">
-              <h3 className="font-semibold text-neutral-900 dark:text-neutral-100">
-                {lang === "vi" ? "Danh sách đơn xin nghỉ phép" : "Urlaubsanträge"}
-              </h3>
-              <span className="text-xs text-neutral-500">
-                {requests.length} {lang === "vi" ? "đơn" : "Anträge"}
+          <FilterToolbar
+            left={
+              <div className="flex items-center gap-2">
+                <Filter size={14} className="text-[var(--muted)]" aria-hidden="true" />
+                <select
+                  aria-label={vi ? "Lọc trạng thái đơn" : "Antragsstatus filtern"}
+                  value={reqStatusFilter}
+                  onChange={(e) => setReqStatusFilter(e.target.value as typeof reqStatusFilter)}
+                  className="ui-select"
+                >
+                  <option value="ALL">{vi ? "Tất cả trạng thái" : "Alle Status"}</option>
+                  <option value="PENDING">{vi ? "Chờ duyệt" : "Ausstehend"}</option>
+                  <option value="APPROVED">{vi ? "Đã duyệt" : "Genehmigt"}</option>
+                  <option value="REJECTED">{vi ? "Từ chối" : "Abgelehnt"}</option>
+                  <option value="CANCEL_REQUESTED">{vi ? "Chờ duyệt hủy" : "Storno angefragt"}</option>
+                  <option value="CANCELLED">{vi ? "Đã hủy" : "Storniert"}</option>
+                </select>
+              </div>
+            }
+            right={
+              <span className="text-xs text-[var(--muted)] tabular-nums">
+                {filteredRequests.length} {vi ? "đơn" : "Anträge"}
               </span>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full">
-                <thead className="bg-neutral-50 dark:bg-neutral-800/50 text-neutral-500">
+            }
+          />
+
+          <div className="ui-table-card">
+            <div className="ui-table-scroll">
+              <table className="ui-table">
+                <thead>
                   <tr>
-                    <th scope="col" className="px-5 py-3">{lang === "vi" ? "Mã đơn" : "ID"}</th>
-                    <th scope="col" className="px-5 py-3">{lang === "vi" ? "Nhân viên" : "Mitarbeiter"}</th>
-                    <th scope="col" className="px-5 py-3">{lang === "vi" ? "Loại nghỉ" : "Art"}</th>
-                    <th scope="col" className="px-5 py-3">{lang === "vi" ? "Thời gian" : "Zeitraum"}</th>
-                    <th scope="col" className="px-5 py-3">{lang === "vi" ? "Số ngày" : "Tage"}</th>
-                    <th scope="col" className="px-5 py-3">{lang === "vi" ? "Lý do" : "Grund"}</th>
-                    <th scope="col" className="px-5 py-3">{lang === "vi" ? "Trạng thái" : "Status"}</th>
-                    <th scope="col" className="px-5 py-3">{lang === "vi" ? "Thao tác" : "Aktionen"}</th>
+                    <th scope="col">{vi ? "Mã đơn" : "ID"}</th>
+                    <th scope="col">{vi ? "Nhân viên" : "Mitarbeiter"}</th>
+                    <th scope="col">{vi ? "Loại nghỉ" : "Art"}</th>
+                    <th scope="col">{vi ? "Thời gian" : "Zeitraum"}</th>
+                    <th scope="col">{vi ? "Số ngày" : "Tage"}</th>
+                    <th scope="col">{vi ? "Lý do & Ghi chú" : "Grund & Notiz"}</th>
+                    <th scope="col">{vi ? "Trạng thái" : "Status"}</th>
+                    <th scope="col">{vi ? "Thao tác" : "Aktionen"}</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
-                  {requests.length === 0 ? (
+                <tbody>
+                  {filteredRequests.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="px-5 py-8 text-neutral-500">
-                        {lang === "vi" ? "Chưa có đơn xin nghỉ phép nào" : "Keine Urlaubsanträge vorhanden"}
+                      <td colSpan={8} className="py-10 text-center text-[var(--muted)]">
+                        {vi ? "Chưa có đơn xin nghỉ phép nào" : "Keine Urlaubsanträge vorhanden"}
                       </td>
                     </tr>
                   ) : (
-                    requests.map((r) => {
+                    filteredRequests.map((r) => {
                       const isPending = r.status === "PENDING";
+                      const isCancelRequested = r.status === "CANCEL_REQUESTED";
+                      const canCancelThis = r.status === "PENDING" || r.status === "APPROVED";
+                      const isOwnRequest = selfEmployeeId != null && r.employeeId === selfEmployeeId;
                       return (
-                        <tr key={r.leaveRequestId} className="hover:bg-neutral-50 dark:hover:bg-neutral-800/40">
-                          <td className="px-5 py-3">#{r.leaveRequestId}</td>
-                          <td className="px-5 py-3">
-                            <span className="table-prose font-medium text-neutral-900 dark:text-neutral-100">{r.employeeName}</span>
-                            <span className="block text-neutral-400">{r.employeeCode}</span>
+                        <tr key={r.leaveRequestId}>
+                          <td className="font-mono text-xs">#{r.leaveRequestId}</td>
+                          <td>
+                            <div className="font-semibold text-[var(--ink)]">{r.employeeName}</div>
+                            <div className="text-xs font-mono text-[var(--muted)]">{r.employeeCode}</div>
                           </td>
-                          <td className="px-5 py-3">
-                            <span className="px-2 py-0.5 rounded font-medium bg-neutral-100 dark:bg-neutral-800">
-                              {r.leaveTypeName || r.leaveTypeCode}
-                            </span>
+                          <td>
+                            <StatusBadge tone="neutral">{r.leaveTypeName || r.leaveTypeCode}</StatusBadge>
                           </td>
-                          <td className="px-5 py-3">
-                            {r.startDate} ➔ {r.endDate}
-                          </td>
-                          <td className="px-5 py-3 font-medium">
-                            {r.requestedDays} {lang === "vi" ? "ngày" : "T."}
-                          </td>
-                          <td className="table-note">
-                            {r.reason || "—"}
-                          </td>
-                          <td className="px-5 py-3">
-                            {r.status === "PENDING" && (
-                              <span className="px-2.5 py-1 rounded-full font-medium bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-400">
-                                {lang === "vi" ? "Chờ duyệt" : "Ausstehend"}
-                              </span>
-                            )}
-                            {r.status === "APPROVED" && (
-                              <span className="px-2.5 py-1 rounded-full font-medium bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-400">
-                                {lang === "vi" ? "Đã duyệt" : "Genehmigt"}
-                              </span>
-                            )}
-                            {r.status === "REJECTED" && (
-                              <span className="px-2.5 py-1 rounded-full font-medium bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-400">
-                                {lang === "vi" ? "Từ chối" : "Abgelehnt"}
-                              </span>
+                          <td className="tabular-nums font-mono text-xs whitespace-nowrap">
+                            <div>{r.startDate} → {r.endDate}</div>
+                            {r.dayFraction && r.dayFraction !== "FULL_DAY" && (
+                              <StatusBadge tone="info" className="mt-1">
+                                {r.dayFraction === "HALF_DAY_AM"
+                                  ? (vi ? "Nửa ngày sáng (0.5)" : "Halbtags Vormittag (0,5)")
+                                  : (vi ? "Nửa ngày chiều (0.5)" : "Halbtags Nachmittag (0,5)")}
+                              </StatusBadge>
                             )}
                           </td>
-                          <td className="px-5 py-3">
-                            {isPending && canReview ? (
-                              <div className="flex items-center gap-1.5">
-                                <button
-                                  onClick={() => setDecisionModal({ request: r, action: "approve" })}
-                                  className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded font-medium transition"
-                                >
-                                  {lang === "vi" ? "Duyệt" : "Genehmigen"}
-                                </button>
-                                <button
-                                  onClick={() => setDecisionModal({ request: r, action: "reject" })}
-                                  className="px-2.5 py-1 bg-neutral-200 hover:bg-neutral-300 dark:bg-neutral-800 dark:hover:bg-neutral-700 text-neutral-800 dark:text-neutral-200 rounded font-medium transition"
-                                >
-                                  {lang === "vi" ? "Từ chối" : "Ablehnen"}
-                                </button>
+                          <td className="font-semibold tabular-nums">
+                            {daysFmt.format(r.requestedDays)} {vi ? "ngày" : "T."}
+                          </td>
+                          <td className="min-w-[11rem] max-w-xs">
+                            <div className="ui-cell-prose text-xs text-[var(--ink)]">{r.reason || "—"}</div>
+                            {r.reviewNotes && (
+                              <div className="ui-cell-prose text-xs text-[var(--muted)] mt-0.5">
+                                {vi ? "Phản hồi:" : "Notiz:"} {r.reviewNotes}
                               </div>
-                            ) : (
-                              <span className="text-neutral-400">
-                                {r.reviewedByName ? `${r.reviewedByName}` : isPending ? (lang === "vi" ? "Đang chờ duyệt" : "Ausstehend") : "—"}
-                              </span>
                             )}
+                          </td>
+                          <td>
+                            <StatusBadge
+                              tone={
+                                r.status === "APPROVED"
+                                  ? "success"
+                                  : r.status === "REJECTED"
+                                    ? "danger"
+                                    : r.status === "CANCEL_REQUESTED"
+                                      ? "violet"
+                                      : r.status === "CANCELLED"
+                                        ? "neutral"
+                                        : "warn"
+                              }
+                            >
+                              {r.status === "PENDING"
+                                ? (vi ? "Chờ duyệt" : "Ausstehend")
+                                : r.status === "APPROVED"
+                                  ? (vi ? "Đã duyệt" : "Genehmigt")
+                                  : r.status === "REJECTED"
+                                    ? (vi ? "Từ chối" : "Abgelehnt")
+                                    : r.status === "CANCEL_REQUESTED"
+                                      ? (vi ? "Chờ duyệt hủy" : "Storno angefragt")
+                                      : r.status === "CANCELLED"
+                                        ? (vi ? "Đã hủy" : "Storniert")
+                                        : r.status}
+                            </StatusBadge>
+                          </td>
+                          <td className="min-w-[165px]">
+                            <div className="flex flex-wrap items-center justify-center gap-1.5 [&>.ui-btn]:min-w-[4.75rem]">
+                              {isPending && canReview && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={isOwnRequest}
+                                    title={
+                                      isOwnRequest
+                                        ? vi
+                                          ? "Vi phạm SoD: Không thể tự duyệt đơn của chính mình"
+                                          : "SoD: Keine Selbstgenehmigung"
+                                        : ""
+                                    }
+                                    onClick={() => {
+                                      setModalError(null);
+                                      setDecisionModal({ request: r, action: "approve" });
+                                    }}
+                                    className="ui-btn ui-btn-primary ui-btn-sm"
+                                  >
+                                    <Check size={13} aria-hidden="true" />
+                                    <span>{vi ? "Duyệt" : "Genehmigen"}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isOwnRequest}
+                                    title={
+                                      isOwnRequest
+                                        ? vi
+                                          ? "Vi phạm SoD: Không thể tự xử lý đơn của chính mình"
+                                          : "SoD: Keine Selbstentscheidung"
+                                        : ""
+                                    }
+                                    onClick={() => {
+                                      setModalError(null);
+                                      setDecisionModal({ request: r, action: "reject" });
+                                    }}
+                                    className="ui-btn ui-btn-secondary ui-btn-sm"
+                                  >
+                                    {vi ? "Từ chối" : "Ablehnen"}
+                                  </button>
+                                </>
+                              )}
+                              {isCancelRequested && canReview && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={isOwnRequest}
+                                    title={isOwnRequest ? (vi ? "Vi phạm SoD" : "SoD-Sperre") : ""}
+                                    onClick={() => {
+                                      setCancelReason("");
+                                      setCancelDecisionModal({ req: r, mode: "approve" });
+                                    }}
+                                    className="ui-btn ui-btn-primary ui-btn-sm"
+                                  >
+                                    {vi ? "Duyệt hủy" : "Storno freigeben"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isOwnRequest}
+                                    title={isOwnRequest ? (vi ? "Vi phạm SoD" : "SoD-Sperre") : ""}
+                                    onClick={() => {
+                                      setCancelReason("");
+                                      setCancelDecisionModal({ req: r, mode: "reject" });
+                                    }}
+                                    className="ui-btn ui-btn-secondary ui-btn-sm"
+                                  >
+                                    {vi ? "Từ chối hủy" : "Storno ablehnen"}
+                                  </button>
+                                </>
+                              )}
+                              {canCancelThis && (isOwnRequest || canReview || canRecord) && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setCancelReason("");
+                                    setCancelModalReq(r);
+                                  }}
+                                  className="ui-btn ui-btn-secondary ui-btn-sm"
+                                >
+                                  {vi ? "Hủy đơn" : "Stornieren"}
+                                </button>
+                              )}
+                              {!isPending && !isCancelRequested && !canCancelThis && (
+                                <span className="text-xs text-[var(--muted)]">
+                                  {r.reviewedByName ? r.reviewedByName : "—"}
+                                </span>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -549,84 +903,94 @@ export function LeaveView({ canReview, canRecord, canRequest }: { canReview: boo
       )}
 
       {/* Tab 3: Sickness Absences (EntgFG / DSGVO) */}
-      {tab === "sickness" && (
+      {activeTab === "sickness" && canViewSickness && (
         <div className="space-y-4">
-          <div className="p-4 rounded-xl border border-blue-200 dark:border-blue-900/50 bg-blue-50/50 dark:bg-blue-950/20 flex items-start gap-3">
-            <ShieldAlert className="text-blue-600 shrink-0 mt-0.5" size={20} />
-            <div className="text-sm">
-              <span className="font-semibold text-blue-900 dark:text-blue-300">
-                {lang === "vi" ? "Bảo vệ dữ liệu y tế theo quy định DSGVO / GDPR & EntgFG" : "DSGVO-Konformität & Entgeltfortzahlung (EntgFG)"}
-              </span>
-              <p className="text-blue-800 dark:text-blue-400 text-xs mt-0.5">
-                {lang === "vi"
-                  ? "Hệ thống tuyệt đối KHÔNG lưu trữ chẩn đoán bệnh lý y tế (mã ICD-10) hay thông tin lâm sàng. Chỉ lưu mã chứng thực điện tử eAU từ bảo hiểm y tế và mốc thời gian để tính lương 100% trong 6 tuần theo Luật EntgFG."
-                  : "Es werden keine Diagnosen (ICD-10-Codes) gespeichert. Die Erfassung dient ausschließlich dem Anspruch auf 100 % Entgeltfortzahlung bis zu 6 Wochen gemäß EntgFG via eAU-Abruf."}
+          <div className="ui-alert ui-alert-info">
+            <ShieldAlert className="shrink-0 mt-0.5" size={18} aria-hidden="true" />
+            <div>
+              <div className="font-semibold">
+                {vi ? "Bảo vệ dữ liệu y tế theo DSGVO / GDPR & EntgFG" : "DSGVO-Konformität & Entgeltfortzahlung (EntgFG)"}
+              </div>
+              <p className="text-xs opacity-90 mt-0.5">
+                {vi
+                  ? "Hệ thống KHÔNG lưu chẩn đoán bệnh lý (mã ICD-10). Chỉ lưu mã xác thực eAU và theo dõi hạn mức 42 ngày (6 tuần) hưởng lương trong chu kỳ 6 tháng."
+                  : "Es werden keine Diagnosen (ICD-10) gespeichert. Geprüft wird ausschließlich die 6-Wochen-Frist (42 Kalendertage) nach EntgFG."}
               </p>
             </div>
           </div>
 
-          <div className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden shadow-sm">
-            <div className="px-5 py-4 border-b border-neutral-200 dark:border-neutral-800 flex justify-between items-center">
-              <h3 className="font-semibold text-neutral-900 dark:text-neutral-100">
-                {lang === "vi" ? "Danh sách ghi nhận nghỉ ốm eAU" : "Erfasste Krankmeldungen (eAU)"}
-              </h3>
-              <span className="text-xs text-neutral-500">
-                {sicknessList.length} {lang === "vi" ? "bản ghi" : "Fälle"}
-              </span>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full">
-                <thead className="bg-neutral-50 dark:bg-neutral-800/50 text-neutral-500">
+          <div className="ui-table-card">
+            <div className="ui-table-scroll">
+              <table className="ui-table">
+                <thead>
                   <tr>
-                    <th scope="col" className="px-5 py-3">{lang === "vi" ? "Mã hồ sơ" : "ID"}</th>
-                    <th scope="col" className="px-5 py-3">{lang === "vi" ? "Nhân viên" : "Mitarbeiter"}</th>
-                    <th scope="col" className="px-5 py-3">{lang === "vi" ? "Thời gian nghỉ" : "Zeitraum"}</th>
-                    <th scope="col" className="px-5 py-3">{lang === "vi" ? "Mã xác thực eAU" : "eAU-Referenz"}</th>
-                    <th scope="col" className="px-5 py-3">{lang === "vi" ? "Phân loại" : "Art"}</th>
-                    <th scope="col" className="px-5 py-3">{lang === "vi" ? "Hưởng lương 100% (EntgFG)" : "Entgeltfortzahlung"}</th>
-                    <th scope="col" className="px-5 py-3">{lang === "vi" ? "Trạng thái" : "Status"}</th>
+                    <th scope="col">{vi ? "Mã hồ sơ" : "ID"}</th>
+                    <th scope="col">{vi ? "Nhân viên" : "Mitarbeiter"}</th>
+                    <th scope="col">{vi ? "Thời gian & Số ngày" : "Zeitraum & Dauer"}</th>
+                    <th scope="col">{vi ? "Chứng từ eAU / AU" : "eAU / Nachweis"}</th>
+                    <th scope="col">{vi ? "Phân loại" : "Art"}</th>
+                    <th scope="col">{vi ? "Hưởng lương (EntgFG)" : "Entgeltfortzahlung"}</th>
+                    <th scope="col">{vi ? "Trạng thái" : "Status"}</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
+                <tbody>
                   {sicknessList.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="px-5 py-8 text-neutral-500">
-                        {lang === "vi" ? "Chưa có bản ghi nghỉ ốm nào" : "Keine Krankmeldungen vorhanden"}
+                      <td colSpan={7} className="py-10 text-center text-[var(--muted)]">
+                        {vi ? "Chưa có bản ghi nghỉ ốm nào" : "Keine Krankmeldungen vorhanden"}
                       </td>
                     </tr>
                   ) : (
                     sicknessList.map((s) => (
-                      <tr key={s.absenceId} className="hover:bg-neutral-50 dark:hover:bg-neutral-800/40">
-                        <td className="px-5 py-3">#{s.absenceId}</td>
-                        <td className="px-5 py-3">
-                          <span className="font-medium text-neutral-900 dark:text-neutral-100">{s.employeeName}</span>
-                          <span className="block text-neutral-400">{s.employeeCode}</span>
+                      <tr key={s.absenceId}>
+                        <td className="font-mono text-xs">#{s.absenceId}</td>
+                        <td>
+                          <div className="font-semibold text-[var(--ink)]">{s.employeeName}</div>
+                          <div className="text-xs font-mono text-[var(--muted)]">{s.employeeCode}</div>
                         </td>
-                        <td className="px-5 py-3">
-                          {s.startDate} ➔ {s.endDate}
-                        </td>
-                        <td className="px-5 py-3 text-neutral-600 dark:text-neutral-400">
-                          {s.confidentialDocumentRef || "—"}
-                        </td>
-                        <td className="px-5 py-3">
-                          {s.isChildSickLeave ? (lang === "vi" ? "Chăm con ốm" : "Kind krank") : (lang === "vi" ? "Nghỉ ốm" : "Krankheit")}
-                        </td>
-                        <td className="px-5 py-3">
-                          {s.isContinuedPayEligible ? (
-                            <span className="inline-flex items-center gap-1 text-emerald-600 font-medium">
-                              <CheckCircle2 size={14} />
-                              {lang === "vi" ? "Đủ điều kiện 100% lương" : "100 % fortzahlungspflichtig"}
-                            </span>
-                          ) : (
-                            <span className="text-neutral-400">
-                              {lang === "vi" ? "Hết hạn (Chuyển BHYT chi trả)" : "Krankengeldanspruch"}
-                            </span>
+                        <td className="tabular-nums text-xs">
+                          <div className="font-mono font-semibold">
+                            {s.startDate} → {s.endDate}
+                          </div>
+                          {s.durationDays != null && (
+                            <div className="text-[var(--muted)] mt-0.5">
+                              {s.durationDays} {vi ? "ngày lịch" : "Kalendertage"}
+                            </div>
                           )}
                         </td>
-                        <td className="px-5 py-3">
-                          <span className="px-2 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300 font-medium">
-                            {s.verificationStatus}
-                          </span>
+                        <td className="text-xs">
+                          <div className="font-mono">{s.confidentialDocumentRef || "—"}</div>
+                          {s.certificateDate && (
+                            <div className="text-[var(--muted)] mt-0.5">
+                              {vi ? "Ngày cấp:" : "Datum:"} {s.certificateDate}
+                            </div>
+                          )}
+                        </td>
+                        <td>
+                          <StatusBadge tone={s.isChildSickLeave ? "violet" : "neutral"}>
+                            {s.isChildSickLeave
+                              ? (vi ? "Chăm con ốm" : "Kind krank")
+                              : (vi ? "Nghỉ ốm" : "Krankheit")}
+                          </StatusBadge>
+                        </td>
+                        <td>
+                          {s.isContinuedPayEligible ? (
+                            <StatusBadge tone="success" icon={CheckCircle2}>
+                              {s.grossPayImpactPercent != null
+                                ? `${s.grossPayImpactPercent}% EntgFG`
+                                : (vi ? "100% lương" : "100 % LFZ")}
+                            </StatusBadge>
+                          ) : (
+                            <StatusBadge tone="warn">
+                              {vi ? "BHYT chi trả (Krankengeld)" : "Krankengeld (§ 44 SGB V)"}
+                            </StatusBadge>
+                          )}
+                          {s.notes && <div className="ui-cell-prose text-xs text-[var(--muted)] mt-1 max-w-xs mx-auto">{s.notes}</div>}
+                        </td>
+                        <td>
+                          <StatusBadge tone={s.verificationStatus === "VERIFIED" ? "success" : s.verificationStatus === "REJECTED" ? "danger" : s.hasMedicalCertificate ? "info" : "neutral"}>
+                            {VERIFY_LABELS[s.verificationStatus]?.[lang] ?? s.verificationStatus}
+                          </StatusBadge>
                         </td>
                       </tr>
                     ))
@@ -639,303 +1003,569 @@ export function LeaveView({ canReview, canRecord, canRequest }: { canReview: boo
       )}
 
       {/* Tab 4: Compensatory Rest (§ 11 ArbZG) */}
-      {tab === "compensatory" && (
+      {activeTab === "compensatory" && (
         <div className="space-y-4">
-          <div className="p-4 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+          <div className="ui-alert ui-alert-warn">
+            <Clock className="shrink-0 mt-0.5" size={18} aria-hidden="true" />
             <div>
-              <h3 className="font-semibold text-neutral-900 dark:text-neutral-100 flex items-center gap-2">
-                <Clock className="text-amber-600" />
-                {lang === "vi" ? "Quy định bố trí nghỉ bù theo § 11 Abs. 3 ArbZG" : "Gesetzliche Ausgleichsfristen (§ 11 Abs. 3 ArbZG)"}
-              </h3>
-              <p className="text-xs text-neutral-500 mt-1">
-                {lang === "vi"
-                  ? "• Làm việc vào Chủ nhật: Phải bố trí 1 ngày nghỉ bù trong vòng 2 tuần (14 ngày).\n• Làm việc vào Ngày lễ rơi vào ngày làm việc: Phải bố trí 1 ngày nghỉ bù trong vòng 8 tuần (56 ngày)."
-                  : "• Sonntagsarbeit: Ausgleich innerhalb von 2 Wochen.\n• Feiertagsarbeit: Ausgleich innerhalb von 8 Wochen."}
+              <div className="font-semibold">
+                {vi ? "Quy định bố trí ngày nghỉ bù theo § 11 Abs. 3 ArbZG" : "Gesetzliche Ausgleichsfristen (§ 11 Abs. 3 ArbZG)"}
+              </div>
+              <p className="text-xs opacity-90 mt-0.5">
+                {vi
+                  ? "Làm Chủ nhật: bố trí nghỉ bù trong 2 tuần (14 ngày). Làm Ngày lễ trùng ngày thường: trong 8 tuần (56 ngày). Ngày nghỉ bù phải là ngày làm việc (Thứ 2 – Thứ 7)."
+                  : "Sonntagsarbeit: Ausgleich binnen 2 Wochen (14 Tagen). Feiertagsarbeit: binnen 8 Wochen (56 Tagen). Der Ersatzruhetag muss ein Werktag (Mo–Sa) sein."}
               </p>
             </div>
           </div>
 
-          <div className="bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden shadow-sm">
-            <div className="px-5 py-4 border-b border-neutral-200 dark:border-neutral-800 flex justify-between items-center">
-              <h3 className="font-semibold text-neutral-900 dark:text-neutral-100">
-                {lang === "vi" ? "Danh sách nghĩa vụ bố trí ngày nghỉ bù" : "Offene Ersatzruhetags-Verpflichtungen"}
-              </h3>
-              <span className="text-xs text-neutral-500">
-                {compensatoryList.length} {lang === "vi" ? "nghĩa vụ" : "Verpflichtungen"}
-              </span>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full">
-                <thead className="bg-neutral-50 dark:bg-neutral-800/50 text-neutral-500">
-                  <tr>
-                    <th scope="col" className="px-5 py-3">{lang === "vi" ? "Mã số" : "ID"}</th>
-                    <th scope="col" className="px-5 py-3">{lang === "vi" ? "Nhân viên" : "Mitarbeiter"}</th>
-                    <th scope="col" className="px-5 py-3">{lang === "vi" ? "Ngày làm việc" : "Einsatztag"}</th>
-                    <th scope="col" className="px-5 py-3">{lang === "vi" ? "Nguồn phát sinh" : "Grund"}</th>
-                    <th scope="col" className="px-5 py-3">{lang === "vi" ? "Hạn chót luật định" : "Ausschlussfrist"}</th>
-                    <th scope="col" className="px-5 py-3">{lang === "vi" ? "Thời hạn còn lại" : "Verbleibende Frist"}</th>
-                    <th scope="col" className="px-5 py-3">{lang === "vi" ? "Tình trạng" : "Status"}</th>
-                    <th scope="col" className="px-5 py-3">{lang === "vi" ? "Thao tác" : "Aktionen"}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
-                  {compensatoryList.length === 0 ? (
+          {compensatoryList.length === 0 ? (
+            <EmptyPanel
+              icon={Clock}
+              title={vi ? "Không có nghĩa vụ nghỉ bù đang mở" : "Keine Ausgleichstage vorhanden"}
+              description={
+                vi
+                  ? "Khi duyệt ca làm việc Chủ nhật hoặc Ngày lễ, hệ thống sẽ tự tạo nghĩa vụ nghỉ bù tại đây."
+                  : "Bei Freigabe von Sonn- oder Feiertagsschichten werden Ausgleichspflichten automatisch erfasst."
+              }
+            />
+          ) : (
+            <div className="ui-table-card">
+              <div className="ui-table-scroll">
+                <table className="ui-table">
+                  <thead>
                     <tr>
-                      <td colSpan={8} className="px-5 py-8 text-neutral-500">
-                        {lang === "vi" ? "Không có nghĩa vụ nghỉ bù nào đang chờ xử lý" : "Keine offenen Ausgleichstage vorhanden"}
-                      </td>
+                      <th scope="col">{vi ? "Nhân viên" : "Mitarbeiter"}</th>
+                      <th scope="col">{vi ? "Ngày trực & Nguồn" : "Einsatz & Grund"}</th>
+                      <th scope="col">{vi ? "Hạn chót" : "Frist"}</th>
+                      <th scope="col">{vi ? "Tình trạng" : "Status"}</th>
+                      <th scope="col">{vi ? "Bố trí nghỉ (T2–T7)" : "Ersatzruhetag (Mo–Sa)"}</th>
                     </tr>
-                  ) : (
-                    compensatoryList.map((c) => (
-                      <tr key={c.restId} className="hover:bg-neutral-50 dark:hover:bg-neutral-800/40">
-                        <td className="px-5 py-3">#{c.restId}</td>
-                        <td className="px-5 py-3 font-medium text-neutral-900 dark:text-neutral-100">
-                          {c.employeeName || `EMP-${c.employeeId}`}
-                        </td>
-                        <td className="px-5 py-3">{c.relatedWorkDate}</td>
-                        <td className="px-5 py-3">
-                          {c.restKind === "SUNDAY_COMPENSATION" ? (
-                            <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300">
-                              {lang === "vi" ? "Chủ nhật (2 tuần)" : "Sonntag (2 W.)"}
-                            </span>
-                          ) : (
-                            <span className="px-2 py-0.5 rounded bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300">
-                              {lang === "vi" ? "Ngày lễ (8 tuần)" : "Feiertag (8 W.)"}
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-5 py-3">{c.deadlineDate}</td>
-                        <td className="px-5 py-3 font-medium">
-                          {c.status === "COMPLETED" ? (
-                            <span className="text-neutral-400">{lang === "vi" ? "Đã xong" : "Erledigt"}</span>
-                          ) : c.isOverdue ? (
-                            <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-400 font-bold flex items-center gap-1 w-fit">
-                              <AlertTriangle size={12} />
-                              {lang === "vi" ? "Quá hạn!" : "Überfällig!"}
-                            </span>
-                          ) : c.daysUntilDeadline <= 5 ? (
-                            <span className="text-amber-600 font-bold">
-                              {lang === "vi" ? `Còn ${c.daysUntilDeadline} ngày` : `Noch ${c.daysUntilDeadline} T.`}
-                            </span>
-                          ) : (
-                            <span className="text-emerald-600">
-                              {lang === "vi" ? `Còn ${c.daysUntilDeadline} ngày` : `Noch ${c.daysUntilDeadline} T.`}
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-5 py-3">
-                          {c.status === "COMPLETED" ? (
-                            <span className="inline-flex items-center gap-1 text-emerald-600 font-medium">
-                              <CheckCircle2 size={14} />
-                              {lang === "vi" ? "Đã bố trí nghỉ" : "Gewährt"}
-                            </span>
-                          ) : (
-                            <span className="text-amber-600 font-medium">
-                              {lang === "vi" ? "Chưa bố trí" : "Offen"}
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-5 py-3">
-                          {canReview && c.status !== "COMPLETED" && (
-                            <>
-                            <input type="date" aria-label={lang === "vi" ? "Ngày nghỉ bù" : "Ersatzruhetag"}
-                              value={restDates[c.restId] ?? ""} onChange={(e) => setRestDates({ ...restDates, [c.restId]: e.target.value })} />
-                            <button
-                              onClick={() => handleCompleteCompensatory(c.restId)}
-                              className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded font-medium transition"
+                  </thead>
+                  <tbody>
+                    {compensatoryList.map((c) => {
+                      const isDone = c.status === "COMPLETED";
+                      return (
+                        <tr key={c.restId}>
+                          <td>
+                            <div className="font-semibold text-[var(--ink)]">{c.employeeName || `EMP-${c.employeeId}`}</div>
+                            <div className="font-mono text-xs text-[var(--muted)]">#{c.restId}</div>
+                          </td>
+                          <td className="space-y-1">
+                            <div className="font-mono text-xs tabular-nums">{c.relatedWorkDate}</div>
+                            <StatusBadge
+                              tone={
+                                c.restKind === "SUNDAY_COMPENSATION"
+                                  ? "info"
+                                  : c.restKind === "REST_10H_COMPENSATION"
+                                    ? "warn"
+                                    : "violet"
+                              }
                             >
-                              {lang === "vi" ? "Xác nhận đã nghỉ" : "Als gewährt markieren"}
-                            </button>
-                            </>
-                          )}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
+                              {c.restKind === "SUNDAY_COMPENSATION"
+                                ? (vi ? "Chủ nhật (2 tuần)" : "Sonntag (2 W.)")
+                                : c.restKind === "REST_10H_COMPENSATION"
+                                  ? (vi ? "Bù nghỉ 12h (4 tuần · §5)" : "Ausgleich 12h (4 W. · §5)")
+                                  : (vi ? "Ngày lễ (8 tuần)" : "Feiertag (8 W.)")}
+                            </StatusBadge>
+                          </td>
+                          <td className="tabular-nums space-y-1">
+                            <div className="font-mono text-xs">{c.deadlineDate}</div>
+                            {!isDone && (
+                              c.isOverdue ? (
+                                <StatusBadge tone="danger" icon={AlertTriangle}>
+                                  {vi ? "Quá hạn!" : "Überfällig!"}
+                                </StatusBadge>
+                              ) : (
+                                <StatusBadge tone={c.daysUntilDeadline <= 5 ? "warn" : "success"}>
+                                  {vi ? `Còn ${c.daysUntilDeadline} ngày` : `Noch ${c.daysUntilDeadline} T.`}
+                                </StatusBadge>
+                              )
+                            )}
+                          </td>
+                          <td>
+                            <StatusBadge tone={isDone ? "success" : "warn"} icon={isDone ? CheckCircle2 : Clock}>
+                              {isDone ? (vi ? `Đã nghỉ ${c.restDate ?? ""}` : `Gewährt ${c.restDate ?? ""}`) : (vi ? "Chưa bố trí" : "Offen")}
+                            </StatusBadge>
+                          </td>
+                          <td>
+                            {canReview && !isDone ? (
+                              <div className="flex flex-wrap items-center gap-2">
+                                <input
+                                  type="date"
+                                  aria-label={vi ? "Ngày nghỉ bù" : "Ersatzruhetag"}
+                                  min={addCalendarDays(c.relatedWorkDate, 1)}
+                                  max={c.deadlineDate}
+                                  value={restDates[c.restId] ?? ""}
+                                  onChange={(e) =>
+                                    setRestDates((prev) => ({ ...prev, [c.restId]: e.target.value }))
+                                  }
+                                  className="ui-input"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={!restDates[c.restId] || savingRestId === c.restId}
+                                  onClick={() => void handleCompleteCompensatory(c)}
+                                  className="ui-btn ui-btn-primary ui-btn-sm whitespace-nowrap"
+                                >
+                                  {savingRestId === c.restId
+                                    ? (vi ? "Đang lưu..." : "Speichert...")
+                                    : (vi ? "Xác nhận" : "Gewähren")}
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-xs text-[var(--muted)]">{c.restDate ?? "—"}</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Modal: Approve / Update Annual Balance (HR only) */}
+      {showBalanceModal && (
+        <DraftModal
+          title={vi ? `Cấp & duyệt số dư phép · ${year}` : `Urlaubskonto genehmigen · ${year}`}
+          action={vi ? "Duyệt số dư" : "Urlaubskonto genehmigen"}
+          values={[effectiveBalEmpId, balEntitled, balCarried]}
+          onSubmit={handleSaveBalance}
+          onClose={() => {
+            setShowBalanceModal(false);
+            setModalError(null);
+          }}
+        >
+          <div className="space-y-3 text-sm">
+            <ModalAlert tone="danger" message={modalError} onDismiss={() => setModalError(null)} />
+            <div>
+              <label htmlFor="leave-bal-employee" className="ui-field-label">
+                {vi ? "Nhân viên *" : "Mitarbeiter *"}
+              </label>
+              <select
+                id="leave-bal-employee"
+                value={effectiveBalEmpId}
+                onChange={(e) => setBalEmployeeId(Number(e.target.value))}
+                className="ui-select w-full"
+              >
+                {employees.map((emp) => (
+                  <option key={emp.employeeId} value={emp.employeeId}>
+                    {emp.displayName} ({emp.employeeCode})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="leave-bal-entitled" className="ui-field-label">
+                  {vi ? "Ngày phép được cấp (Anspruch) *" : "Anspruch (Tage) *"}
+                </label>
+                <input
+                  id="leave-bal-entitled"
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  max="366"
+                  required
+                  value={balEntitled}
+                  onChange={(e) => setBalEntitled(e.target.value)}
+                  className="ui-input w-full"
+                />
+              </div>
+              <div>
+                <label htmlFor="leave-bal-carried" className="ui-field-label">
+                  {vi ? `Chuyển sang từ ${year - 1} (Übertrag)` : `Übertrag aus ${year - 1}`}
+                </label>
+                <input
+                  id="leave-bal-carried"
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  max="366"
+                  required
+                  value={balCarried}
+                  onChange={(e) => setBalCarried(e.target.value)}
+                  className="ui-input w-full"
+                />
+              </div>
+            </div>
+            <div className="ui-field-hint">
+              {vi
+                ? `Số ngày chuyển sang sẽ tự động hết hạn vào ngày ${carryOverDeadlineText} theo § 7 Abs. 3 BUrlG.`
+                : `Übertragener Resturlaub verfällt zum ${carryOverDeadlineText} (§ 7 Abs. 3 BUrlG).`}
             </div>
           </div>
-        </div>
+        </DraftModal>
       )}
 
       {/* Modal: New Leave Request */}
       {showRequestModal && (
-        <DraftModal title={lang === "vi" ? "Tạo đơn xin nghỉ phép" : "Neuen Urlaubsantrag stellen"}
-          action={lang === "vi" ? "Gửi đơn" : "Antrag einreichen"} values={[reqTypeCode, reqStartDate, reqEndDate, reqReason]} onSubmit={handleCreateRequest}
-          onClose={() => { setShowRequestModal(false); setReqTypeCode("ANNUAL"); setReqStartDate(""); setReqEndDate(""); setReqReason(""); }}>
+        <DraftModal
+          title={vi ? "Tạo đơn xin nghỉ phép" : "Neuen Urlaubsantrag stellen"}
+          action={vi ? "Gửi đơn" : "Antrag einreichen"}
+          values={[reqTypeCode, reqStartDate, reqEndDate, reqReason]}
+          onSubmit={handleCreateRequest}
+          onClose={() => {
+            setShowRequestModal(false);
+            setModalError(null);
+            setReqTypeCode("ANNUAL");
+            setReqStartDate("");
+            setReqEndDate("");
+            setReqReason("");
+          }}
+        >
           <div className="space-y-3 text-sm">
+            <ModalAlert tone="danger" message={modalError} onDismiss={() => setModalError(null)} />
+            <div>
+              <label htmlFor="leave-reqTypeCode" className="ui-field-label">
+                {vi ? "Loại nghỉ" : "Urlaubsart"}
+              </label>
+              <select
+                id="leave-reqTypeCode"
+                value={reqTypeCode}
+                onChange={(e) => setReqTypeCode(e.target.value)}
+                className="ui-select w-full"
+              >
+                {(leaveTypes.length > 0
+                  ? leaveTypes.filter((t) => !["SICK", "CHILD_SICK", "COMP_REST"].includes(t.leaveCode))
+                  : [
+                      { leaveCode: "ANNUAL", nameVi: "Nghỉ phép năm (BUrlG)", nameDe: "Erholungsurlaub (BUrlG)" },
+                      { leaveCode: "UNPAID", nameVi: "Nghỉ không lương", nameDe: "Unbezahlter Urlaub" },
+                    ]
+                ).map((t) => (
+                  <option key={t.leaveCode} value={t.leaveCode}>
+                    {vi ? t.nameVi || t.nameDe : t.nameDe}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label htmlFor="leave-reqTypeCode" className="block text-xs font-semibold text-neutral-500 uppercase mb-1">
-              {lang === "vi" ? "Loại nghỉ" : "Urlaubsart"}
-            </label>
-                <select id="leave-reqTypeCode"
-                  value={reqTypeCode}
-                  onChange={(e) => setReqTypeCode(e.target.value)}
-                  className="w-full px-3 py-2 bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 rounded-lg"
-                >
-                  {(leaveTypes.length > 0
-                    ? leaveTypes.filter((t) => !["SICK", "CHILD_SICK", "COMP_REST"].includes(t.leaveCode))
-                    : [
-                        { leaveCode: "ANNUAL", nameVi: "Nghỉ phép năm (BUrlG)", nameDe: "Erholungsurlaub (BUrlG)" },
-                        { leaveCode: "UNPAID", nameVi: "Nghỉ không lương", nameDe: "Unbezahlter Urlaub" },
-                      ]
-                  ).map((t) => (
-                    <option key={t.leaveCode} value={t.leaveCode}>
-                      {lang === "vi" ? t.nameVi || t.nameDe : t.nameDe}
-                    </option>
-                  ))}
-                </select>
+                <label htmlFor="leave-reqStartDate" className="ui-field-label">
+                  {vi ? "Từ ngày *" : "Von *"}
+                </label>
+                <input
+                  id="leave-reqStartDate"
+                  type="date"
+                  required
+                  value={reqStartDate}
+                  onChange={(e) => setReqStartDate(e.target.value)}
+                  className="ui-input w-full"
+                />
               </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="leave-reqStartDate" className="block text-xs font-semibold text-neutral-500 uppercase mb-1">
-              {lang === "vi" ? "Từ ngày" : "Von"}
-            </label>
-                  <input id="leave-reqStartDate"
-                    type="date"
-                    required value={reqStartDate}
-                    onChange={(e) => setReqStartDate(e.target.value)}
-                    className="w-full px-3 py-2 bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="leave-reqEndDate" className="block text-xs font-semibold text-neutral-500 uppercase mb-1">
-              {lang === "vi" ? "Đến ngày" : "Bis"}
-            </label>
-                  <input id="leave-reqEndDate"
-                    type="date"
-                    required min={reqStartDate} value={reqEndDate}
-                    onChange={(e) => setReqEndDate(e.target.value)}
-                    className="w-full px-3 py-2 bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 rounded-lg"
-                  />
-                </div>
-              </div>
-
               <div>
-                <label htmlFor="leave-reqReason" className="block text-xs font-semibold text-neutral-500 uppercase mb-1">
-              {lang === "vi" ? "Lý do xin nghỉ" : "Begründung"}
-            </label>
-                <textarea id="leave-reqReason"
-                  value={reqReason}
-                  onChange={(e) => setReqReason(e.target.value)}
-                  rows={2}
-                  placeholder={lang === "vi" ? "Ví dụ: Nghỉ du lịch cùng gia đình..." : "Grund des Antrags..."}
-                  className="w-full px-3 py-2 bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 rounded-lg"
+                <label htmlFor="leave-reqEndDate" className="ui-field-label">
+                  {vi ? "Đến ngày *" : "Bis *"}
+                </label>
+                <input
+                  id="leave-reqEndDate"
+                  type="date"
+                  required
+                  min={reqStartDate || undefined}
+                  value={reqEndDate}
+                  onChange={(e) => setReqEndDate(e.target.value)}
+                  className="ui-input w-full"
                 />
               </div>
             </div>
+
+            {reqStartDate && reqStartDate === reqEndDate && (
+              <div>
+                <label htmlFor="leave-reqDayFraction" className="ui-field-label">
+                  {vi ? "Thời lượng trong ngày (D07)" : "Tagesanteil (D07)"}
+                </label>
+                <select
+                  id="leave-reqDayFraction"
+                  value={reqDayFraction}
+                  onChange={(e) => setReqDayFraction(e.target.value as typeof reqDayFraction)}
+                  className="ui-select w-full"
+                >
+                  <option value="FULL_DAY">{vi ? "Cả ngày (1.0 ngày)" : "Ganzer Tag (1,0 T.)"}</option>
+                  <option value="HALF_DAY_AM">{vi ? "Nửa ngày sáng (0.5 ngày · Trước 13:00)" : "Vormittag (0,5 T. · bis 13:00)"}</option>
+                  <option value="HALF_DAY_PM">{vi ? "Nửa ngày chiều (0.5 ngày · Từ 13:00)" : "Nachmittag (0,5 T. · ab 13:00)"}</option>
+                </select>
+              </div>
+            )}
+
+            <div>
+              <label htmlFor="leave-reqReason" className="ui-field-label">
+                {vi ? "Lý do xin nghỉ" : "Begründung"}
+              </label>
+              <textarea
+                id="leave-reqReason"
+                value={reqReason}
+                onChange={(e) => setReqReason(e.target.value)}
+                rows={2}
+                placeholder={vi ? "Ví dụ: Nghỉ du lịch cùng gia đình..." : "Grund des Antrags..."}
+                className="ui-textarea w-full"
+              />
+            </div>
+          </div>
         </DraftModal>
       )}
 
-      {/* Modal: New Sickness Absence */}
+      {/* Modal: Record Sickness Absence */}
       {showSicknessModal && (
-        <DraftModal title={lang === "vi" ? "Ghi nhận Nghỉ ốm eAU (EntgFG)" : "Krankmeldung erfassen (eAU)"}
-          action={lang === "vi" ? "Lưu nghỉ ốm" : "Krankmeldung speichern"} values={[sickEmpId, sickStartDate, sickEndDate, sickEauNumber, childSick, certificateDate]} onSubmit={handleRecordSickness}
-          onClose={() => { setShowSicknessModal(false); setSickEmpId(employees[0]?.employeeId ?? 0); setSickStartDate(""); setSickEndDate(""); setSickEauNumber(""); setChildSick(false); setCertificateDate(""); }}>
+        <DraftModal
+          title={vi ? "Ghi nhận Nghỉ ốm eAU (EntgFG)" : "Krankmeldung erfassen (eAU)"}
+          action={vi ? "Lưu nghỉ ốm" : "Krankmeldung speichern"}
+          values={[effectiveSickEmpId, sickStartDate, sickEndDate, sickEauNumber, childSick, hasMedCert, certificateDate]}
+          onSubmit={handleRecordSickness}
+          onClose={() => {
+            setShowSicknessModal(false);
+            setModalError(null);
+            setSickEmpId(employees[0]?.employeeId ?? 0);
+            setSickStartDate("");
+            setSickEndDate("");
+            setSickEauNumber("");
+            setChildSick(false);
+            setHasMedCert(true);
+            setCertificateDate("");
+          }}
+        >
           <div className="space-y-3 text-sm">
-              <div>
-                <label htmlFor="leave-sickEmpId" className="block text-xs font-semibold text-neutral-500 uppercase mb-1">
-              {lang === "vi" ? "Nhân viên" : "Mitarbeiter"}
-            </label>
-                <select id="leave-sickEmpId"
-                  value={sickEmpId}
-                  onChange={(e) => setSickEmpId(Number(e.target.value))}
-                  className="w-full px-3 py-2 bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 rounded-lg"
-                >
-                  {employees.map((e) => (
-                    <option key={e.employeeId} value={e.employeeId}>
-                      {e.displayName} ({e.employeeCode})
-                    </option>
-                  ))}
-                </select>
-              </div>
+            <ModalAlert tone="danger" message={modalError} onDismiss={() => setModalError(null)} />
+            <div>
+              <label htmlFor="leave-sickEmpId" className="ui-field-label">
+                {vi ? "Nhân viên *" : "Mitarbeiter *"}
+              </label>
+              <select
+                id="leave-sickEmpId"
+                value={effectiveSickEmpId}
+                onChange={(e) => setSickEmpId(Number(e.target.value))}
+                className="ui-select w-full"
+              >
+                {employees.map((emp) => (
+                  <option key={emp.employeeId} value={emp.employeeId}>
+                    {emp.displayName} ({emp.employeeCode})
+                  </option>
+                ))}
+              </select>
+            </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="leave-sickStartDate" className="block text-xs font-semibold text-neutral-500 uppercase mb-1">
-              {lang === "vi" ? "Từ ngày" : "Von"}
-            </label>
-                  <input id="leave-sickStartDate"
-                    type="date"
-                    required value={sickStartDate}
-                    onChange={(e) => setSickStartDate(e.target.value)}
-                    className="w-full px-3 py-2 bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="leave-sickEndDate" className="block text-xs font-semibold text-neutral-500 uppercase mb-1">
-              {lang === "vi" ? "Đến ngày" : "Bis"}
-            </label>
-                  <input id="leave-sickEndDate"
-                    type="date"
-                    required min={sickStartDate} value={sickEndDate}
-                    onChange={(e) => setSickEndDate(e.target.value)}
-                    className="w-full px-3 py-2 bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 rounded-lg"
-                  />
-                </div>
-              </div>
-
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label htmlFor="leave-sickEauNumber" className="block text-xs font-semibold text-neutral-500 uppercase mb-1">
-              {lang === "vi" ? "Mã tra cứu eAU từ BHYT (Tùy chọn)" : "eAU-Referenznummer (Krankenkasse)"}
-            </label>
-                <input id="leave-sickEauNumber"
+                <label htmlFor="leave-sickStartDate" className="ui-field-label">
+                  {vi ? "Từ ngày *" : "Von *"}
+                </label>
+                <input
+                  id="leave-sickStartDate"
+                  type="date"
+                  required
+                  value={sickStartDate}
+                  onChange={(e) => setSickStartDate(e.target.value)}
+                  className="ui-input w-full"
+                />
+              </div>
+              <div>
+                <label htmlFor="leave-sickEndDate" className="ui-field-label">
+                  {vi ? "Đến ngày *" : "Bis *"}
+                </label>
+                <input
+                  id="leave-sickEndDate"
+                  type="date"
+                  required
+                  min={sickStartDate || undefined}
+                  value={sickEndDate}
+                  onChange={(e) => setSickEndDate(e.target.value)}
+                  className="ui-input w-full"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="leave-sickEauNumber" className="ui-field-label">
+                  {vi ? "Mã tra cứu eAU từ BHYT" : "eAU-Referenznummer"}
+                </label>
+                <input
+                  id="leave-sickEauNumber"
                   type="text"
                   value={sickEauNumber}
                   onChange={(e) => setSickEauNumber(e.target.value)}
                   placeholder="eAU-2026-TK-..."
-                  className="w-full px-3 py-2 bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 rounded-lg font-mono text-xs"
+                  className="ui-input w-full font-mono text-xs"
                 />
               </div>
-
-              <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={childSick} onChange={(e) => setChildSick(e.target.checked)} />
-                {lang === "vi" ? "Nghỉ chăm con ốm" : "Kind krank"}
-              </label>
-              <label className="block text-sm">
-                {lang === "vi" ? "Ngày chứng từ" : "Nachweisdatum"}
-                <input type="date" value={certificateDate} onChange={(e) => setCertificateDate(e.target.value)}
-                  className="block w-full px-3 py-2 border rounded-lg dark:bg-neutral-800" />
-              </label>
-
-              <div className="p-3 bg-neutral-100 dark:bg-neutral-800/60 rounded-lg text-xs text-neutral-500">
-                {lang === "vi"
-                  ? "Chỉ nhập thông tin chứng từ cần thiết. Các ca trùng khoảng nghỉ sẽ được cập nhật."
-                  : "Nur erforderliche Nachweisdaten eingeben. Betroffene Schichten werden aktualisiert."}
+              <div>
+                <label htmlFor="leave-certDate" className="ui-field-label">
+                  {vi ? "Ngày chứng từ y tế" : "Nachweisdatum"}
+                </label>
+                <input
+                  id="leave-certDate"
+                  type="date"
+                  value={certificateDate}
+                  onChange={(e) => setCertificateDate(e.target.value)}
+                  className="ui-input w-full"
+                />
               </div>
             </div>
+
+            <div className="flex flex-wrap gap-4 pt-1">
+              <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
+                <input type="checkbox" checked={hasMedCert} onChange={(e) => setHasMedCert(e.target.checked)} />
+                {vi ? "Có chứng nhận y tế (eAU / giấy AU)" : "Ärztliches Attest / eAU liegt vor"}
+              </label>
+              <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
+                <input type="checkbox" checked={childSick} onChange={(e) => setChildSick(e.target.checked)} />
+                {vi ? "Nghỉ chăm con ốm (§ 45 SGB V)" : "Kind krank (§ 45 SGB V)"}
+              </label>
+            </div>
+
+            <div className="ui-alert ui-alert-info text-xs">
+              {vi
+                ? "DSGVO: Không nhập chẩn đoán y khoa. Hệ thống sẽ tính tích lũy 42 ngày EntgFG và đánh dấu các ca trùng lịch."
+                : "DSGVO: Keine Diagnoseangaben. Die 42-Tage-EntgFG-Frist wird automatisch kumulativ geprüft."}
+            </div>
+          </div>
         </DraftModal>
       )}
 
-      {/* Modal: Approval / Rejection Decision */}
+      {/* Modal: Approve / Reject Leave Request */}
       {decisionModal && (
-        <DraftModal title={decisionModal.action === "approve"
-                ? (lang === "vi" ? "Phê duyệt đơn xin nghỉ phép" : "Urlaubsantrag genehmigen")
-                : (lang === "vi" ? "Từ chối đơn xin nghỉ phép" : "Urlaubsantrag ablehnen")}
-          action={decisionModal.action === "approve" ? (lang === "vi" ? "Xác nhận duyệt" : "Genehmigen") : (lang === "vi" ? "Từ chối" : "Ablehnen")} values={[decisionNote]} onSubmit={handleDecision}
-          onClose={() => { setDecisionModal(null); setDecisionNote(""); }}>
-          <div className="p-3 bg-neutral-100 dark:bg-neutral-800 rounded-lg text-xs space-y-1">
-              <p><strong>{lang === "vi" ? "Nhân viên:" : "Mitarbeiter:"}</strong> {decisionModal.request.employeeName} ({decisionModal.request.employeeCode})</p>
-              <p><strong>{lang === "vi" ? "Thời gian:" : "Zeitraum:"}</strong> {decisionModal.request.startDate} ➔ {decisionModal.request.endDate} ({decisionModal.request.requestedDays} {lang === "vi" ? "ngày" : "Tage"})</p>
-              <p><strong>{lang === "vi" ? "Lý do:" : "Grund:"}</strong> {decisionModal.request.reason || "—"}</p>
+        <DraftModal
+          title={
+            decisionModal.action === "approve"
+              ? (vi ? "Phê duyệt đơn xin nghỉ phép" : "Urlaubsantrag genehmigen")
+              : (vi ? "Từ chối đơn xin nghỉ phép" : "Urlaubsantrag ablehnen")
+          }
+          action={
+            decisionModal.action === "approve"
+              ? (vi ? "Xác nhận duyệt" : "Genehmigen")
+              : (vi ? "Từ chối" : "Ablehnen")
+          }
+          values={[decisionNote]}
+          onSubmit={handleDecision}
+          onClose={() => {
+            setDecisionModal(null);
+            setDecisionNote("");
+            setModalError(null);
+          }}
+        >
+          <div className="space-y-3 text-sm">
+            <ModalAlert tone="danger" message={modalError} onDismiss={() => setModalError(null)} />
+            <div className="ui-card text-xs space-y-1">
+              <p>
+                <strong>{vi ? "Nhân viên:" : "Mitarbeiter:"}</strong> {decisionModal.request.employeeName} (
+                {decisionModal.request.employeeCode})
+              </p>
+              <p>
+                <strong>{vi ? "Thời gian:" : "Zeitraum:"}</strong> {decisionModal.request.startDate} →{" "}
+                {decisionModal.request.endDate} ({decisionModal.request.requestedDays} {vi ? "ngày" : "Tage"})
+              </p>
+              <p>
+                <strong>{vi ? "Lý do:" : "Grund:"}</strong> {decisionModal.request.reason || "—"}
+              </p>
             </div>
 
             <div>
-              <label htmlFor="leave-decisionNote" className="block text-xs font-semibold text-neutral-500 uppercase mb-1">
-              {lang === "vi" ? "Ghi chú phê duyệt / lý do từ chối" : "Entscheidungsbegründung"}
-            </label>
-              <textarea id="leave-decisionNote"
+              <label htmlFor="leave-decisionNote" className="ui-field-label">
+                {vi ? "Ghi chú phê duyệt / lý do từ chối" : "Entscheidungsbegründung"}
+              </label>
+              <textarea
+                id="leave-decisionNote"
                 value={decisionNote}
                 onChange={(e) => setDecisionNote(e.target.value)}
                 rows={2}
-                placeholder={lang === "vi" ? "Nhập ghi chú cho nhân viên..." : "Begründung eingeben..."}
-                className="w-full px-3 py-2 bg-neutral-50 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 rounded-lg text-sm"
+                placeholder={vi ? "Nhập ghi chú cho nhân viên..." : "Begründung eingeben..."}
+                className="ui-textarea w-full"
               />
             </div>
+          </div>
+        </DraftModal>
+      )}
+
+      {/* Modal: Request Leave Cancellation (2-Step D07) */}
+      {cancelModalReq && (
+        <DraftModal
+          title={vi ? `Hủy đơn nghỉ #${cancelModalReq.leaveRequestId}` : `Antrag #${cancelModalReq.leaveRequestId} stornieren`}
+          action={
+            cancelModalReq.status === "APPROVED"
+              ? (vi ? "Gửi yêu cầu hủy" : "Storno anfragen")
+              : (vi ? "Xác nhận hủy đơn" : "Stornierung bestätigen")
+          }
+          values={[cancelReason]}
+          onSubmit={handleSubmitCancelRequest}
+          onClose={() => {
+            setCancelModalReq(null);
+            setCancelReason("");
+          }}
+        >
+          <div className="space-y-3 text-sm">
+            <div className="ui-alert ui-alert-warn text-xs">
+              {cancelModalReq.status === "APPROVED"
+                ? (vi
+                    ? "Đơn đã được phê duyệt: yêu cầu hủy sẽ chuyển sang trạng thái CANCEL_REQUESTED để Quản lý/HR xác nhận hoàn số dư phép & mở lại ca (nếu kỳ công chưa khóa)."
+                    : "Bereits genehmigt: Stornierung erfordert eine Freigabe durch Leitung/HR (Saldo- und Schichtwiederherstellung).")
+                : (vi ? "Đơn đang chờ duyệt sẽ chuyển sang CANCELLED ngay lập tức." : "Ausstehender Antrag wird sofort auf CANCELLED gesetzt.")}
+            </div>
+            <div className="ui-card text-xs space-y-1">
+              <p><strong>{vi ? "Nhân viên:" : "Mitarbeiter:"}</strong> {cancelModalReq.employeeName}</p>
+              <p><strong>{vi ? "Thời gian:" : "Zeitraum:"}</strong> {cancelModalReq.startDate} → {cancelModalReq.endDate} ({cancelModalReq.requestedDays} {vi ? "ngày" : "T."})</p>
+            </div>
+            <div>
+              <label htmlFor="leave-cancelReason" className="ui-field-label">
+                {vi ? "Lý do hủy đơn" : "Stornierungsgrund"}
+              </label>
+              <textarea
+                id="leave-cancelReason"
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+                rows={2}
+                placeholder={vi ? "Nhập lý do..." : "Grund eingeben..."}
+                className="ui-textarea w-full"
+              />
+            </div>
+          </div>
+        </DraftModal>
+      )}
+
+      {/* Modal: Manager/HR Approve or Reject Leave Cancellation */}
+      {cancelDecisionModal && (
+        <DraftModal
+          title={
+            cancelDecisionModal.mode === "approve"
+              ? (vi ? "Duyệt hủy đơn đã phê duyệt" : "Stornierung genehmigen")
+              : (vi ? "Từ chối yêu cầu hủy đơn" : "Stornierung ablehnen")
+          }
+          action={
+            cancelDecisionModal.mode === "approve"
+              ? (vi ? "Xác nhận duyệt hủy" : "Stornierung freigeben")
+              : (vi ? "Xác nhận từ chối" : "Ablehnung bestätigen")
+          }
+          values={[cancelReason]}
+          onSubmit={handleConfirmCancelDecision}
+          onClose={() => {
+            setCancelDecisionModal(null);
+            setCancelReason("");
+          }}
+        >
+          <div className="space-y-3 text-sm">
+            <div className="ui-card text-xs space-y-1">
+              <p><strong>{vi ? "Nhân viên:" : "Mitarbeiter:"}</strong> {cancelDecisionModal.req.employeeName}</p>
+              <p><strong>{vi ? "Thời gian:" : "Zeitraum:"}</strong> {cancelDecisionModal.req.startDate} → {cancelDecisionModal.req.endDate}</p>
+              {cancelDecisionModal.req.reason && (
+                <p><strong>{vi ? "Ghi chú:" : "Notiz:"}</strong> {cancelDecisionModal.req.reason}</p>
+              )}
+            </div>
+            <div>
+              <label htmlFor="leave-cancelDecisionNote" className="ui-field-label">
+                {vi ? "Ghi chú quyết định" : "Entscheidungsnotiz"}
+              </label>
+              <textarea
+                id="leave-cancelDecisionNote"
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+                rows={2}
+                className="ui-textarea w-full"
+              />
+            </div>
+          </div>
         </DraftModal>
       )}
     </div>

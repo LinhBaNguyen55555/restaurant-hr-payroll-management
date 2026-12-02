@@ -230,6 +230,7 @@
   max-width: 100%;
   overflow: auto;
   container: branch-table / inline-size;
+  border-top: 1.5px solid var(--grid-line-strong);
 }
 .ops-table {
   table-layout: fixed;
@@ -247,8 +248,10 @@
   .ops-col-manager { width: 26%; }
   .ops-col-status { width: 20%; }
 }
+.ops-table th.ops-number,
 .ops-table td.ops-number {
   font-weight: 600;
+  text-align: center;
 }
 .ops-table .status {
   white-space: normal;
@@ -336,7 +339,7 @@
 :root:not(.dark) .app-shell .status-muted {
   color: #5f6056;
 }
-@media (max-width: 760px) {
+@media (max-width: 900px) {
   .sidebar:not(.sidebar-open) {
     visibility: hidden;
   }

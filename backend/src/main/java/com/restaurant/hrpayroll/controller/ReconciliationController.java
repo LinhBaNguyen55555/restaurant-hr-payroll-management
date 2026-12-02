@@ -48,8 +48,11 @@ public class ReconciliationController {
     @RequestParam(required = false) String fromDate,
     @RequestParam(required = false) String toDate
   ) {
-    LocalDate from = (fromDate != null && !fromDate.isBlank()) ? LocalDate.parse(fromDate) : null;
-    LocalDate to = (toDate != null && !toDate.isBlank()) ? LocalDate.parse(toDate) : null;
+    LocalDate from = parseLocalDate(fromDate);
+    LocalDate to = parseLocalDate(toDate);
+    if (from != null && to != null && to.isBefore(from)) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Khoảng ngày không hợp lệ.");
+    }
     access.requireScheduleBranch(branchId);
     return reconciliationService.getKpis(branchId, from, to);
   }
@@ -61,8 +64,11 @@ public class ReconciliationController {
     @RequestParam(required = false) String toDate,
     @RequestParam(required = false, defaultValue = "ALL") String filterStatus
   ) {
-    LocalDate from = (fromDate != null && !fromDate.isBlank()) ? LocalDate.parse(fromDate) : null;
-    LocalDate to = (toDate != null && !toDate.isBlank()) ? LocalDate.parse(toDate) : null;
+    LocalDate from = parseLocalDate(fromDate);
+    LocalDate to = parseLocalDate(toDate);
+    if (from != null && to != null && to.isBefore(from)) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Khoảng ngày không hợp lệ.");
+    }
     access.requireScheduleBranch(branchId);
     return reconciliationService.getReconciliationItems(branchId, from, to, filterStatus);
   }
@@ -79,9 +85,12 @@ public class ReconciliationController {
 
   @PostMapping("/change-requests")
   public AttendanceChangeRequestEntity createChangeRequest(@RequestBody CreateChangeRequestInput in) {
+    if (in == null || in.timesheetId() == null) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Thiếu mã bảng công cần điều chỉnh.");
+    }
     Long empId = access.requireSelf(in.employeeId());
-    Instant start = (in.requestedStartUtc() != null && !in.requestedStartUtc().isBlank()) ? Instant.parse(in.requestedStartUtc()) : null;
-    Instant end = (in.requestedEndUtc() != null && !in.requestedEndUtc().isBlank()) ? Instant.parse(in.requestedEndUtc()) : null;
+    Instant start = (in.requestedStartUtc() != null && !in.requestedStartUtc().isBlank()) ? parseInstant(in.requestedStartUtc()) : null;
+    Instant end = (in.requestedEndUtc() != null && !in.requestedEndUtc().isBlank()) ? parseInstant(in.requestedEndUtc()) : null;
 
     return reconciliationService.createChangeRequest(
       empId,
@@ -92,6 +101,14 @@ public class ReconciliationController {
       in.reason(),
       in.evidenceUrl()
     );
+  }
+
+  @GetMapping("/my-change-requests")
+  public List<ReconciliationService.ChangeRequestDto> getMyChangeRequests(
+    @RequestParam(required = false) Long employeeId
+  ) {
+    Long empId = access.requireSelf(employeeId);
+    return reconciliationService.getMyChangeRequests(empId);
   }
 
   @GetMapping("/change-requests")
@@ -157,8 +174,13 @@ public class ReconciliationController {
 
   @PostMapping("/lock-period")
   public Map<String, Object> lockPeriod(@RequestBody LockPeriodInput in) {
+    if (in == null || in.branchId() == null || in.branchId().isBlank()) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Thiếu mã chi nhánh.");
+    }
     access.requireScheduleBranch(in.branchId());
-    LocalDate upTo = (in.lockUpToDate() != null) ? LocalDate.parse(in.lockUpToDate()) : LocalDate.now(java.time.ZoneId.of("Europe/Berlin"));
+    LocalDate upTo = (in.lockUpToDate() != null && !in.lockUpToDate().isBlank())
+      ? parseLocalDate(in.lockUpToDate())
+      : LocalDate.now(java.time.ZoneId.of("Europe/Berlin"));
     reconciliationService.lockPeriod(in.branchId(), upTo, access.actorId());
     auth.audit(auth.current(), "TIMESHEETS_LOCKED", upTo.toString(), in.branchId(), "");
     return Map.of("success", true, "message", "Đã chốt và khóa kỳ công thành công đến ngày " + upTo);
@@ -174,8 +196,25 @@ public class ReconciliationController {
     var exception = em.find(AttendanceExceptionEntity.class, id);
     var timesheet = scopedTimesheet(exception == null ? null : exception.timesheetId);
     String notes = in != null ? in.notes() : null;
-    reconciliationService.resolveException(id, notes, access.actorId());
+    reconciliationService.resolveException(id, notes, access.actorId(), access.selfEmployee());
     auth.audit(auth.current(), "ATTENDANCE_EXCEPTION_RESOLVED", id.toString(), timesheet.branchId, "");
     return Map.of("success", true, "message", "Đã giải quyết bất thường chấm công #" + id);
+  }
+
+  private LocalDate parseLocalDate(String value) {
+    if (value == null || value.isBlank()) return null;
+    try {
+      return LocalDate.parse(value.trim());
+    } catch (java.time.format.DateTimeParseException ex) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Định dạng ngày không hợp lệ: " + value);
+    }
+  }
+
+  private Instant parseInstant(String value) {
+    try {
+      return Instant.parse(value.trim());
+    } catch (java.time.format.DateTimeParseException ex) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Định dạng thời gian không hợp lệ: " + value);
+    }
   }
 }

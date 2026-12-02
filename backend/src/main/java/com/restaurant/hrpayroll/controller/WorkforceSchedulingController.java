@@ -111,8 +111,13 @@ public class WorkforceSchedulingController {
     HttpServletRequest req
   ) {
     access.require("workforce.write");
+    if (payload == null || payload.csv() == null) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Nội dung CSV không được để trống.");
+    }
     var result = importService.processEmployeeCsv(payload.csv(), access.actorId(), payload.dryRun());
-    if (!payload.dryRun()) auth.audit(auth.current(), "WORKFORCE_IMPORTED", String.valueOf(result.jobId()), null, "");
+    if (!payload.dryRun()) {
+      auth.audit(auth.current(), "WORKFORCE_IMPORTED", String.valueOf(result.jobId()), null, "rows=" + result.totalRows() + ",ok=" + result.successRows());
+    }
     return result;
   }
 
@@ -127,12 +132,19 @@ public class WorkforceSchedulingController {
 
   @GetMapping("/scheduling/templates")
   public List<ShiftTemplateEntity> listTemplates(@RequestParam(required = false) String branchId) {
-    access.requireScheduleBranch(branchId);
-    return schedulingService.listTemplates(branchId);
+    if (branchId != null && !branchId.isBlank()) {
+      access.requireScheduleBranch(branchId);
+      return schedulingService.listTemplates(branchId);
+    }
+    access.require("schedule.write");
+    return schedulingService.listTemplates(null).stream()
+      .filter(t -> access.canScheduleBranch(t.branchId))
+      .toList();
   }
 
   @PostMapping("/scheduling/templates")
   public ShiftTemplateEntity createTemplate(@RequestBody ShiftTemplateEntity template) {
+    if (template == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Mẫu ca không hợp lệ.");
     access.requireScheduleBranch(template.branchId);
     return schedulingService.createTemplate(template);
   }
@@ -144,17 +156,32 @@ public class WorkforceSchedulingController {
     @RequestParam String end
   ) {
     access.require("schedule.read");
-    Instant s = Instant.parse(start);
-    Instant e = Instant.parse(end);
-    Long employee = access.canScheduleBranch(branchId) ? null : access.requireSelf(null);
-    if (branchId != null && employee != null && !access.assignedTo(employee, branchId, LocalDate.now(java.time.ZoneId.of("Europe/Berlin")))) AuthService.forbidden();
-    return schedulingService.listShifts(branchId, s, e, employee);
+    Instant s = parseInstant(start);
+    Instant e = parseInstant(end);
+    if (!e.isAfter(s)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Khoảng thời gian không hợp lệ.");
+    String cleanBranch = (branchId != null && !branchId.isBlank()) ? branchId : null;
+    if (cleanBranch != null) {
+      if (access.canScheduleBranch(cleanBranch)) {
+        return schedulingService.listShifts(cleanBranch, s, e, null);
+      }
+      Long employee = access.requireSelf(null);
+      if (!assignedInRange(employee, cleanBranch, s, e)) AuthService.forbidden();
+      return schedulingService.listShifts(cleanBranch, s, e, employee);
+    }
+    if (access.permissions(auth.current()).contains("schedule.write")) {
+      return schedulingService.listShifts(null, s, e, null).stream()
+        .filter(dto -> access.canScheduleBranch(dto.branchId()))
+        .toList();
+    }
+    Long employee = access.requireSelf(null);
+    return schedulingService.listShifts(null, s, e, employee);
   }
 
   public record CreateShiftInput(
     String branchId,
     Long employeeId,
     Long templateId,
+    String workLocationId,
     String start,
     String end,
     Integer breakMinutes
@@ -162,26 +189,163 @@ public class WorkforceSchedulingController {
 
   @PostMapping("/scheduling/shifts")
   public ShiftScheduleEntity createShift(@RequestBody CreateShiftInput in) {
+    if (in == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
     access.requireScheduleBranch(in.branchId());
-    Instant s = Instant.parse(in.start());
-    Instant e = Instant.parse(in.end());
-    if (!access.assignedTo(in.employeeId(), in.branchId(), s.atZone(java.time.ZoneId.of("Europe/Berlin")).toLocalDate())) AuthService.forbidden();
-    return schedulingService.createShift(in.branchId(), in.employeeId(), in.templateId(), s, e, in.breakMinutes());
+    Instant s = parseInstant(in.start());
+    Instant e = parseInstant(in.end());
+    if (!e.isAfter(s)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Giờ kết thúc ca phải sau giờ bắt đầu.");
+    if (in.employeeId() != null) {
+      LocalDate startDay = s.atZone(java.time.ZoneId.of("Europe/Berlin")).toLocalDate();
+      LocalDate endDay = e.minusNanos(1).atZone(java.time.ZoneId.of("Europe/Berlin")).toLocalDate();
+      if (!access.assignedTo(in.employeeId(), in.branchId(), startDay) || !access.assignedTo(in.employeeId(), in.branchId(), endDay)) {
+        AuthService.forbidden();
+      }
+    }
+    var created = schedulingService.createShift(in.branchId(), in.employeeId(), in.templateId(), in.workLocationId(), s, e, in.breakMinutes(), access.actorId());
+    auth.audit(auth.current(), "SHIFT_CREATED", created.shiftId.toString(), in.branchId(), "");
+    return created;
+  }
+
+  public record RecurringShiftInput(
+    String branchId,
+    Long employeeId,
+    Long templateId,
+    String workLocationId,
+    String startDate,
+    String endDate,
+    List<Integer> daysOfWeek,
+    Integer headcount
+  ) {}
+
+  @PostMapping("/scheduling/shifts/recurring")
+  public List<ShiftScheduleEntity> createRecurringShifts(@RequestBody RecurringShiftInput in) {
+    if (in == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+    access.requireScheduleBranch(in.branchId());
+    LocalDate startD = LocalDate.parse(in.startDate().trim());
+    LocalDate endD = LocalDate.parse(in.endDate().trim());
+    if (in.employeeId() != null) {
+      if (!access.assignedTo(in.employeeId(), in.branchId(), startD) || !access.assignedTo(in.employeeId(), in.branchId(), endD)) {
+        AuthService.forbidden();
+      }
+    }
+    var list = schedulingService.createRecurringShifts(
+      in.branchId(), in.employeeId(), in.templateId(), in.workLocationId(),
+      startD, endD, in.daysOfWeek(), in.headcount(), access.actorId()
+    );
+    auth.audit(auth.current(), "RECURRING_SHIFTS_CREATED", in.branchId(), in.branchId(), "count=" + list.size());
+    return list;
+  }
+
+  public record UpdateShiftInput(
+    String start,
+    String end,
+    Integer breakMinutes,
+    String workLocationId,
+    String changeReason
+  ) {}
+
+  @PutMapping("/scheduling/shifts/{id}")
+  public ShiftScheduleEntity updateShift(@PathVariable Long id, @RequestBody UpdateShiftInput in) {
+    var existing = shift(id);
+    access.requireScheduleBranch(existing.branchId);
+    if (in == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+    Instant s = in.start() != null && !in.start().isBlank() ? parseInstant(in.start()) : null;
+    Instant e = in.end() != null && !in.end().isBlank() ? parseInstant(in.end()) : null;
+    var updated = schedulingService.updateShift(id, s, e, in.breakMinutes(), in.workLocationId(), in.changeReason(), access.actorId());
+    auth.audit(auth.current(), "SHIFT_UPDATED", id.toString(), existing.branchId, in.changeReason() != null ? in.changeReason() : "");
+    return updated;
   }
 
   @DeleteMapping("/scheduling/shifts/{id}")
-  public void deleteShift(@PathVariable Long id) {
-    access.requireScheduleBranch(shift(id).branchId);
-    schedulingService.deleteShift(id);
+  public void deleteShift(@PathVariable Long id, @RequestParam(required = false) String reason) {
+    var existing = shift(id);
+    access.requireScheduleBranch(existing.branchId);
+    schedulingService.deleteOrCancelShift(id, reason, access.actorId());
+    auth.audit(auth.current(), "SHIFT_REMOVED_OR_CANCELLED", id.toString(), existing.branchId, reason != null ? reason : "");
+  }
+
+  @GetMapping("/scheduling/revisions")
+  public List<SchedulingService.ShiftRevisionDto> listRevisions(@RequestParam String branchId) {
+    access.requireScheduleBranch(branchId);
+    return schedulingService.listShiftRevisions(branchId);
+  }
+
+  @GetMapping("/scheduling/open-shifts")
+  public List<SchedulingService.ShiftDto> listOpenShifts(
+    @RequestParam(required = false) String branchId,
+    @RequestParam String start,
+    @RequestParam String end
+  ) {
+    access.require("schedule.read");
+    Instant s = parseInstant(start);
+    Instant e = parseInstant(end);
+    if (!e.isAfter(s)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Khoảng thời gian không hợp lệ.");
+    if (branchId != null && !branchId.isBlank()) {
+      if (access.canScheduleBranch(branchId) || assignedInRange(access.requireSelf(null), branchId, s, e)) {
+        return schedulingService.listOpenShifts(List.of(branchId), s, e);
+      }
+      AuthService.forbidden();
+    }
+    Long selfEmp = access.requireSelf(null);
+    LocalDate today = LocalDate.now(java.time.ZoneId.of("Europe/Berlin"));
+    List<String> branches = access.assignments(selfEmp, today).stream().map(a -> a.branchId).distinct().toList();
+    return schedulingService.listOpenShifts(branches, s, e);
+  }
+
+  public record ClaimOpenShiftInput(String note) {}
+
+  @PostMapping("/scheduling/open-shifts/{id}/claim")
+  public ShiftClaimRequestEntity claimOpenShift(@PathVariable Long id, @RequestBody(required = false) ClaimOpenShiftInput in) {
+    access.require("schedule.read");
+    Long selfEmp = access.requireSelf(null);
+    return schedulingService.claimOpenShift(id, selfEmp, in != null ? in.note() : null);
+  }
+
+  @GetMapping("/scheduling/claim-requests")
+  public List<SchedulingService.ClaimRequestDto> listClaimRequests(@RequestParam(required = false) String branchId) {
+    access.require("schedule.read");
+    String clean = (branchId != null && !branchId.isBlank()) ? branchId : null;
+    if (clean != null) {
+      if (access.canScheduleBranch(clean)) return schedulingService.listClaimRequests(clean, null);
+      Long emp = access.requireSelf(null);
+      return schedulingService.listClaimRequests(clean, emp);
+    }
+    if (access.permissions(auth.current()).contains("schedule.write")) {
+      return schedulingService.listClaimRequests(null, null).stream()
+        .filter(c -> access.canScheduleBranch(c.branchId())).toList();
+    }
+    return schedulingService.listClaimRequests(null, access.requireSelf(null));
+  }
+
+  @PostMapping("/scheduling/claim-requests/{id}/approve")
+  public ShiftClaimRequestEntity approveClaim(@PathVariable Long id, @RequestBody(required = false) DecisionInput decision) {
+    var claim = em.find(ShiftClaimRequestEntity.class, id);
+    if (claim == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+    access.requireScheduleBranch(claim.branchId);
+    var res = schedulingService.approveClaimRequest(id, access.actorId(), access.selfEmployee(), decision != null ? decision.reason() : null);
+    auth.audit(auth.current(), "OPEN_SHIFT_CLAIM_APPROVED", id.toString(), claim.branchId, "");
+    return res;
+  }
+
+  @PostMapping("/scheduling/claim-requests/{id}/reject")
+  public ShiftClaimRequestEntity rejectClaim(@PathVariable Long id, @RequestBody(required = false) DecisionInput decision) {
+    var claim = em.find(ShiftClaimRequestEntity.class, id);
+    if (claim == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+    access.requireScheduleBranch(claim.branchId);
+    var res = schedulingService.rejectClaimRequest(id, access.actorId(), access.selfEmployee(), decision != null ? decision.reason() : null);
+    auth.audit(auth.current(), "OPEN_SHIFT_CLAIM_REJECTED", id.toString(), claim.branchId, "");
+    return res;
   }
 
   public record CheckPayload(String branchId, String start, String end) {}
 
   @PostMapping("/scheduling/check")
   public LaborLawChecker.CheckSummary checkSchedule(@RequestBody CheckPayload in) {
+    if (in == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
     access.requireScheduleBranch(in.branchId());
-    Instant s = Instant.parse(in.start());
-    Instant e = Instant.parse(in.end());
+    Instant s = parseInstant(in.start());
+    Instant e = parseInstant(in.end());
+    if (!e.isAfter(s)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Khoảng thời gian không hợp lệ.");
     return lawChecker.validateSchedule(in.branchId(), s, e);
   }
 
@@ -189,9 +353,10 @@ public class WorkforceSchedulingController {
 
   @PostMapping("/scheduling/publish")
   public SchedulingService.PublishResult publishSchedule(@RequestBody PublishPayload in) {
+    if (in == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
     access.requireScheduleBranch(in.branchId());
-    Instant s = Instant.parse(in.start());
-    Instant e = Instant.parse(in.end());
+    Instant s = parseInstant(in.start());
+    Instant e = parseInstant(in.end());
     var result = schedulingService.publishSchedule(in.branchId(), s, e, access.actorId(), in.changeReason());
     auth.audit(auth.current(), "SCHEDULE_PUBLISHED", s.toString(), in.branchId(), "");
     return result;
@@ -202,8 +367,24 @@ public class WorkforceSchedulingController {
   @GetMapping("/scheduling/swap-requests")
   public List<SchedulingService.SwapRequestDto> listSwapRequests(@RequestParam(required = false) String branchId) {
     access.require("schedule.read");
-    Long employee = access.canScheduleBranch(branchId) ? null : access.requireSelf(null);
-    return schedulingService.listSwapRequests(branchId, employee);
+    String cleanBranch = (branchId != null && !branchId.isBlank()) ? branchId : null;
+    if (cleanBranch != null) {
+      if (access.canScheduleBranch(cleanBranch)) {
+        return schedulingService.listSwapRequests(cleanBranch, null);
+      }
+      Long employee = access.requireSelf(null);
+      return schedulingService.listSwapRequests(cleanBranch, employee);
+    }
+    if (access.permissions(auth.current()).contains("schedule.write")) {
+      return schedulingService.listSwapRequests(null, null).stream()
+        .filter(r -> {
+          var s = em.find(ShiftScheduleEntity.class, r.sourceShiftId());
+          return s != null && access.canScheduleBranch(s.branchId);
+        })
+        .toList();
+    }
+    Long employee = access.requireSelf(null);
+    return schedulingService.listSwapRequests(null, employee);
   }
 
   public record SwapRequestInput(Long sourceShiftId, Long targetEmployeeId, String reason) {}
@@ -211,10 +392,36 @@ public class WorkforceSchedulingController {
   @PostMapping("/scheduling/swap-requests")
   public ShiftSwapRequestEntity requestSwap(@RequestBody SwapRequestInput in) {
     access.require("schedule.read");
+    if (in == null || in.targetEmployeeId() == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Thiếu thông tin người nhận ca.");
     Long empId = access.requireSelf(null);
     var shift = shift(in.sourceShiftId());
-    if (!access.assignedTo(in.targetEmployeeId(), shift.branchId, shift.plannedStartUtc.atZone(java.time.ZoneId.of("Europe/Berlin")).toLocalDate())) AuthService.forbidden();
+    var tz = java.time.ZoneId.of("Europe/Berlin");
+    LocalDate startDay = shift.plannedStartUtc.atZone(tz).toLocalDate();
+    LocalDate endDay = shift.plannedEndUtc.minusNanos(1).atZone(tz).toLocalDate();
+    if (!access.assignedTo(in.targetEmployeeId(), shift.branchId, startDay) || !access.assignedTo(in.targetEmployeeId(), shift.branchId, endDay)) {
+      AuthService.forbidden();
+    }
     return schedulingService.requestSwap(in.sourceShiftId(), in.targetEmployeeId(), empId, in.reason());
+  }
+
+  private Instant parseInstant(String value) {
+    if (value == null || value.isBlank()) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Thiếu mốc thời gian ISO-8601.");
+    }
+    try {
+      return Instant.parse(value.trim());
+    } catch (java.time.format.DateTimeParseException ex) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Định dạng thời gian không hợp lệ: " + value);
+    }
+  }
+
+  private boolean assignedInRange(Long employeeId, String branchId, Instant start, Instant end) {
+    var tz = java.time.ZoneId.of("Europe/Berlin");
+    LocalDate from = start.atZone(tz).toLocalDate();
+    LocalDate to = end.minusNanos(1).atZone(tz).toLocalDate();
+    return access.assignedTo(employeeId, branchId, LocalDate.now(tz))
+      || access.assignedTo(employeeId, branchId, from)
+      || access.assignedTo(employeeId, branchId, to);
   }
 
   public record DecisionInput(String reason) {}

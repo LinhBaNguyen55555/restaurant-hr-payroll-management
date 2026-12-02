@@ -66,12 +66,16 @@ public class LeaveService {
     LocalDate startDate,
     LocalDate endDate,
     BigDecimal requestedDays,
+    String dayFraction,
     String reason,
     String status,
     String reviewedByUserId,
     String reviewedByName,
     String reviewNotes,
     Instant reviewedAtUtc,
+    String cancelReason,
+    String cancelledByUserId,
+    Instant cancelledAtUtc,
     Instant createdAtUtc
   ) {}
 
@@ -170,7 +174,7 @@ public class LeaveService {
     }).toList();
   }
 
-  // 3. Nhân viên gửi đơn xin nghỉ phép (F06.02)
+  // 3. Nhân viên gửi đơn xin nghỉ phép (F06.02 + D07 nửa ngày)
   public LeaveRequestEntity createLeaveRequest(
     Long employeeId,
     Integer leaveTypeId,
@@ -178,11 +182,30 @@ public class LeaveService {
     LocalDate end,
     String reason
   ) {
+    return createLeaveRequest(employeeId, leaveTypeId, start, end, "FULL_DAY", reason);
+  }
+
+  public LeaveRequestEntity createLeaveRequest(
+    Long employeeId,
+    Integer leaveTypeId,
+    LocalDate start,
+    LocalDate end,
+    String dayFraction,
+    String reason
+  ) {
     if (employeeId == null || leaveTypeId == null || start == null || end == null) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Thiếu thông tin bắt buộc của đơn xin nghỉ phép!");
     }
     if (end.isBefore(start)) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Ngày kết thúc nghỉ phép không được trước ngày bắt đầu!");
+    }
+    String normFraction = (dayFraction == null || dayFraction.isBlank()) ? "FULL_DAY" : dayFraction.trim().toUpperCase(Locale.ROOT);
+    if (!List.of("FULL_DAY", "HALF_DAY_AM", "HALF_DAY_PM").contains(normFraction)) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Loại ca nghỉ (cả ngày / nửa ngày) không hợp lệ.");
+    }
+    boolean isHalfDay = !"FULL_DAY".equals(normFraction);
+    if (isHalfDay && !start.equals(end)) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Nghỉ nửa ngày chỉ áp dụng cho đơn trong đúng 1 ngày.");
     }
 
     LeaveTypeEntity type = em.find(LeaveTypeEntity.class, leaveTypeId);
@@ -195,28 +218,33 @@ public class LeaveService {
     if (List.of("SICK", "CHILD_SICK", "COMP_REST").contains(type.leaveCode))
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Hãy sử dụng quy trình nghỉ ốm hoặc nghỉ bù riêng.");
     var employee = em.find(EmployeeEntity.class, employeeId, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
-    if (employee == null || start.isBefore(employee.hireDate) || (employee.terminationDate != null && end.isAfter(employee.terminationDate)))
+    if (employee == null || !"ACTIVE".equalsIgnoreCase(employee.employmentStatus)
+      || start.isBefore(employee.hireDate) || (employee.terminationDate != null && end.isAfter(employee.terminationDate)))
       throw new ResponseStatusException(HttpStatus.CONFLICT, "Ngày nghỉ nằm ngoài thời gian làm việc.");
-    Long overlap = em.createQuery("""
-      select count(r) from LeaveRequestEntity r where r.employeeId=:id and r.status in ('PENDING','APPROVED')
+    List<LeaveRequestEntity> activeSamePeriod = em.createQuery("""
+      select r from LeaveRequestEntity r where r.employeeId=:id and r.status in ('PENDING','APPROVED','CANCEL_REQUESTED')
       and r.startDate<=:end and r.endDate>=:start
-      """, Long.class).setParameter("id", employeeId).setParameter("start", start).setParameter("end", end).getSingleResult();
+      """, LeaveRequestEntity.class).setParameter("id", employeeId).setParameter("start", start).setParameter("end", end).getResultList();
+    boolean hasLeaveOverlap = activeSamePeriod.stream().anyMatch(r -> {
+      if ("FULL_DAY".equals(normFraction) || "FULL_DAY".equalsIgnoreCase(r.dayFraction)) return true;
+      return normFraction.equalsIgnoreCase(r.dayFraction);
+    });
     Long sickOverlap = em.createQuery("""
       select count(a) from SicknessAbsenceEntity a where a.employeeId=:id and a.verificationStatus<>'REJECTED'
       and a.startDate<=:end and a.endDate>=:start
       """, Long.class).setParameter("id", employeeId).setParameter("start", start).setParameter("end", end).getSingleResult();
-    if (overlap > 0 || sickOverlap > 0) throw new ResponseStatusException(HttpStatus.CONFLICT, "Đã có đơn nghỉ hoặc hồ sơ nghỉ ốm trùng khoảng ngày.");
+    Long restOverlap = em.createQuery("""
+      select count(c) from CompensatoryRestDayEntity c where c.employeeId=:id and c.restDate is not null
+      and c.restDate<=:end and c.restDate>=:start and c.status in ('PENDING','SCHEDULED','COMPLETED')
+      """, Long.class).setParameter("id", employeeId).setParameter("start", start).setParameter("end", end).getSingleResult();
+    if (hasLeaveOverlap || sickOverlap > 0 || restOverlap > 0)
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "Đã có đơn nghỉ, hồ sơ nghỉ ốm hoặc ngày nghỉ bù trùng khoảng ngày.");
 
-    long totalDays = 0;
-    for (LocalDate day = start; !day.isAfter(end); day = day.plusDays(1)) {
-      boolean scheduled = hasShift(employeeId, day, false);
-      boolean businessDay = day.getDayOfWeek().getValue() <= 5 && !isHoliday(employeeId, null, day);
-      if (scheduled || businessDay) totalDays++;
-    }
+    long totalDays = countChargeableDays(employeeId, start, end);
     if (totalDays == 0) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Khoảng ngày không có ngày làm việc.");
-    BigDecimal reqDays = BigDecimal.valueOf(totalDays);
+    BigDecimal reqDays = isHalfDay ? new BigDecimal("0.50") : BigDecimal.valueOf(totalDays);
     if (Boolean.TRUE.equals(type.countsAgainstAnnualLeave))
-      leaveBalance(employeeId, leaveTypeId, start.getYear(), reqDays, start);
+      leaveBalance(employeeId, leaveTypeId, start.getYear(), reqDays, start, end);
 
     LeaveRequestEntity req = new LeaveRequestEntity();
     req.employeeId = employeeId;
@@ -224,7 +252,8 @@ public class LeaveService {
     req.startDate = start;
     req.endDate = end;
     req.requestedDays = reqDays;
-    req.reason = reason;
+    req.dayFraction = normFraction;
+    req.reason = reason != null && reason.length() > 500 ? reason.substring(0, 500) : reason;
     req.status = "PENDING";
     req.createdAtUtc = Instant.now();
 
@@ -275,12 +304,16 @@ public class LeaveService {
         r.startDate,
         r.endDate,
         r.requestedDays,
+        r.dayFraction != null ? r.dayFraction : "FULL_DAY",
         r.reason,
         r.status,
         r.reviewedByUserId,
         reviewerName,
         r.reviewNotes,
         r.reviewedAtUtc,
+        r.cancelReason,
+        r.cancelledByUserId,
+        r.cancelledAtUtc,
         r.createdAtUtc
       );
     }).toList();
@@ -311,27 +344,118 @@ public class LeaveService {
     }
 
     req.reviewedByUserId = currentUserId;
-    req.reviewNotes = notes;
+    req.reviewNotes = notes != null && notes.length() > 500 ? notes.substring(0, 500) : notes;
     req.reviewedAtUtc = Instant.now();
 
     if (approve) {
+      List<LeaveRequestEntity> approvedOverlaps = em.createQuery("""
+        select r from LeaveRequestEntity r where r.employeeId=:id and r.leaveRequestId<>:cur
+        and r.status='APPROVED' and r.startDate<=:end and r.endDate>=:start
+        """, LeaveRequestEntity.class).setParameter("id", req.employeeId).setParameter("cur", req.leaveRequestId)
+        .setParameter("start", req.startDate).setParameter("end", req.endDate).getResultList();
+      String reqFrac = req.dayFraction != null ? req.dayFraction : "FULL_DAY";
+      boolean conflict = approvedOverlaps.stream().anyMatch(o ->
+        "FULL_DAY".equals(reqFrac) || "FULL_DAY".equalsIgnoreCase(o.dayFraction) || reqFrac.equalsIgnoreCase(o.dayFraction)
+      );
+      if (conflict) {
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "Đã có đơn nghỉ phép được duyệt trùng khoảng ngày.");
+      }
+
       req.status = "APPROVED";
 
       // If counts against annual leave, deduct balance
       LeaveTypeEntity type = em.find(LeaveTypeEntity.class, req.leaveTypeId);
       if (type != null && Boolean.TRUE.equals(type.countsAgainstAnnualLeave)) {
-        var balance = leaveBalance(req.employeeId, req.leaveTypeId, req.startDate.getYear(), req.requestedDays, req.startDate);
+        var balance = leaveBalance(req.employeeId, req.leaveTypeId, req.startDate.getYear(), req.requestedDays, req.startDate, req.endDate);
         balance.usedDays = balance.usedDays.add(req.requestedDays);
         balance.remainingDays = balance.remainingDays.subtract(req.requestedDays);
         balance.updatedAtUtc = Instant.now();
       }
 
-      markAbsence(req.employeeId, req.startDate, req.endDate, "LEAVE_APPROVED");
+      markAbsence(req.employeeId, req.startDate, req.endDate, reqFrac, "LEAVE_APPROVED");
 
     } else {
       req.status = "REJECTED";
     }
 
+    return req;
+  }
+
+  // 5b. Quy trình hủy đơn nghỉ phép 2 cấp (D07)
+  public LeaveRequestEntity requestLeaveCancellation(Long requestId, Long employeeId, String cancelReason, String actorUserId) {
+    LeaveRequestEntity req = em.find(LeaveRequestEntity.class, requestId, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+    if (req == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy đơn xin nghỉ phép ID #" + requestId);
+    if (!req.employeeId.equals(employeeId)) AuthService.forbidden();
+    if (!List.of("PENDING", "APPROVED").contains(req.status)) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "Chỉ có thể hủy đơn đang chờ duyệt hoặc đã được duyệt.");
+    }
+    long lockedSheets = em.createQuery(
+      "SELECT COUNT(t) FROM AttendanceTimesheetEntity t WHERE t.employeeId = :e AND t.workDate BETWEEN :s AND :end AND t.isLocked = TRUE",
+      Long.class
+    ).setParameter("e", employeeId).setParameter("s", req.startDate).setParameter("end", req.endDate).getSingleResult();
+    if (lockedSheets > 0) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "Không thể hủy đơn nghỉ do khoảng ngày đã có bảng công khóa chốt.");
+    }
+
+    String cleanReason = cancelReason != null && !cancelReason.isBlank() ? cancelReason.trim() : "Nhân viên hủy đơn nghỉ phép";
+    req.cancelReason = cleanReason.length() > 500 ? cleanReason.substring(0, 500) : cleanReason;
+    if ("PENDING".equals(req.status)) {
+      req.status = "CANCELLED";
+      req.cancelledByUserId = actorUserId;
+      req.cancelledAtUtc = Instant.now();
+    } else {
+      req.status = "CANCEL_REQUESTED";
+    }
+    return req;
+  }
+
+  public LeaveRequestEntity reviewLeaveCancellation(Long requestId, boolean approve, String notes, String actorUserId, Long selfEmployeeId) {
+    LeaveRequestEntity req = em.find(LeaveRequestEntity.class, requestId, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+    if (req == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy đơn nghỉ.");
+    if (!"CANCEL_REQUESTED".equals(req.status)) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "Đơn này không ở trạng thái chờ duyệt hủy.");
+    }
+    if (selfEmployeeId != null && selfEmployeeId.equals(req.employeeId)) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "SoD: Không thể tự phê duyệt hủy đơn nghỉ của chính mình.");
+    }
+
+    if (approve) {
+      long lockedSheets = em.createQuery(
+        "SELECT COUNT(t) FROM AttendanceTimesheetEntity t WHERE t.employeeId = :e AND t.workDate BETWEEN :s AND :end AND t.isLocked = TRUE",
+        Long.class
+      ).setParameter("e", req.employeeId).setParameter("s", req.startDate).setParameter("end", req.endDate).getSingleResult();
+      if (lockedSheets > 0) {
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "Không thể hoàn phép vì bảng công trong khoảng ngày đã khóa.");
+      }
+      LeaveTypeEntity type = em.find(LeaveTypeEntity.class, req.leaveTypeId);
+      if (type != null && Boolean.TRUE.equals(type.countsAgainstAnnualLeave)) {
+        var balances = em.createQuery(
+          "SELECT b FROM LeaveBalanceEntity b WHERE b.employeeId = :e AND b.leaveTypeId = :t AND b.leaveYear = :y",
+          LeaveBalanceEntity.class
+        ).setParameter("e", req.employeeId).setParameter("t", req.leaveTypeId).setParameter("y", req.startDate.getYear())
+          .setLockMode(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE).getResultList();
+        if (!balances.isEmpty()) {
+          LeaveBalanceEntity b = balances.getFirst();
+          b.usedDays = b.usedDays.subtract(req.requestedDays).max(BigDecimal.ZERO);
+          b.remainingDays = b.entitledDays.add(b.carriedDays).subtract(b.usedDays);
+          b.updatedAtUtc = Instant.now();
+        }
+      }
+      restoreAbsenceShifts(req.employeeId, req.startDate, req.endDate, req.dayFraction);
+      req.status = "CANCELLED";
+      req.cancelledByUserId = actorUserId;
+      req.cancelledAtUtc = Instant.now();
+      if (notes != null && !notes.isBlank()) {
+        req.reviewNotes = notes.length() > 500 ? notes.substring(0, 500) : notes.trim();
+      }
+    } else {
+      req.status = "APPROVED";
+      req.reviewNotes = notes != null && !notes.isBlank()
+        ? (notes.length() > 500 ? notes.substring(0, 500) : notes.trim())
+        : "Từ chối yêu cầu hủy đơn nghỉ đã duyệt";
+      req.reviewedByUserId = actorUserId;
+      req.reviewedAtUtc = Instant.now();
+    }
     return req;
   }
 
@@ -372,14 +496,37 @@ public class LeaveService {
     if (sickOverlap > 0 || leaveOverlap > 0) {
       throw new ResponseStatusException(HttpStatus.CONFLICT, "Đã có hồ sơ nghỉ ốm hoặc đơn nghỉ phép trùng khoảng ngày.");
     }
-    boolean eligible = !childSick && !start.isBefore(employee.hireDate.plusWeeks(4));
-    BigDecimal payPercent = new BigDecimal("100.00");
-    if (eligible && days > 42) {
-      payPercent = BigDecimal.valueOf(4200).divide(BigDecimal.valueOf(days), 2, RoundingMode.HALF_UP);
-    } else if (!eligible) {
-      // Waiting period from the start of employment
-      payPercent = BigDecimal.ZERO;
+    LocalDate waitingEnd = employee.hireDate.plusWeeks(4);
+    long eligibleWindowDays = 0;
+    if (!childSick && !end.isBefore(waitingEnd)) {
+      LocalDate eligStart = start.isBefore(waitingEnd) ? waitingEnd : start;
+      eligibleWindowDays = ChronoUnit.DAYS.between(eligStart, end) + 1;
     }
+
+    long priorLfzDays = 0;
+    if (eligibleWindowDays > 0) {
+      List<SicknessAbsenceEntity> priorList = em.createQuery("""
+        select a from SicknessAbsenceEntity a where a.employeeId=:id and a.verificationStatus<>'REJECTED'
+        and a.isContinuedPayEligible=true and a.endDate>=:cutoff and a.startDate<:start
+        """, SicknessAbsenceEntity.class)
+        .setParameter("id", employeeId)
+        .setParameter("cutoff", start.minusMonths(6))
+        .setParameter("start", start)
+        .getResultList();
+      for (SicknessAbsenceEntity prev : priorList) {
+        long prevDur = ChronoUnit.DAYS.between(prev.startDate, prev.endDate) + 1;
+        BigDecimal pct = prev.grossPayImpactPercent != null ? prev.grossPayImpactPercent : new BigDecimal("100.00");
+        priorLfzDays += pct.multiply(BigDecimal.valueOf(prevDur))
+          .divide(BigDecimal.valueOf(100), 0, RoundingMode.HALF_UP).longValue();
+      }
+    }
+
+    long remainingLfzQuota = Math.max(0L, 42L - priorLfzDays);
+    long paidDays = Math.min(eligibleWindowDays, remainingLfzQuota);
+    boolean eligible = !childSick && paidDays > 0;
+    BigDecimal payPercent = paidDays == 0
+      ? BigDecimal.ZERO
+      : BigDecimal.valueOf(paidDays * 100L).divide(BigDecimal.valueOf(days), 2, RoundingMode.HALF_UP);
 
     SicknessAbsenceEntity s = new SicknessAbsenceEntity();
     s.employeeId = employeeId;
@@ -392,14 +539,15 @@ public class LeaveService {
     s.isContinuedPayEligible = eligible;
     s.grossPayImpactPercent = payPercent;
     s.confidentialDocumentRef = documentRef == null || documentRef.isBlank() ? null : documentRef.trim();
-    s.notes = notes != null ? notes : "Ghi nhận nghỉ ốm theo quy định EntgFG";
+    String finalNotes = notes != null ? notes : "Ghi nhận nghỉ ốm theo quy định EntgFG";
+    s.notes = finalNotes.length() > 500 ? finalNotes.substring(0, 500) : finalNotes;
     s.recordedByUserId = recorderUserId;
-    s.verificationStatus = hasCert && eligible && days <= 42 ? "VERIFIED" : "PENDING_REVIEW";
+    s.verificationStatus = hasCert && eligible && paidDays == days ? "VERIFIED" : "PENDING_REVIEW";
     s.createdAtUtc = Instant.now();
 
     em.persist(s);
 
-    markAbsence(employeeId, start, end, "SICK_LEAVE");
+    markAbsence(employeeId, start, end, "FULL_DAY", "SICK_LEAVE");
 
     return s;
   }
@@ -520,12 +668,28 @@ public class LeaveService {
     }
   }
 
+  private long countChargeableDays(Long employeeId, LocalDate start, LocalDate end) {
+    if (end.isBefore(start)) return 0L;
+    long totalDays = 0L;
+    for (LocalDate day = start; !day.isAfter(end); day = day.plusDays(1)) {
+      boolean holiday = isHoliday(employeeId, null, day);
+      boolean scheduled = hasShift(employeeId, day, false);
+      boolean businessDay = day.getDayOfWeek().getValue() <= 5;
+      if (!holiday && (scheduled || businessDay)) totalDays++;
+    }
+    return totalDays;
+  }
+
   private boolean isHoliday(Long employee, String branchId, LocalDate day) {
-    var assignment = access.assignments(employee, day).stream()
-      .filter(a -> branchId == null || branchId.equals(a.branchId)).findFirst().orElse(null);
+    var assignments = access.assignments(employee, day);
+    var assignment = assignments.stream()
+      .filter(a -> branchId == null || branchId.equals(a.branchId))
+      .findFirst()
+      .orElse(assignments.isEmpty() ? null : assignments.get(0));
     String state = assignment == null ? null : assignment.stateCode;
-    if (state == null && branchId != null) {
-      var branch = em.find(Domain.Branch.class, branchId);
+    String resolvedBranch = branchId != null ? branchId : (assignment != null ? assignment.branchId : null);
+    if (state == null && resolvedBranch != null) {
+      var branch = em.find(Domain.Branch.class, resolvedBranch);
       if (branch != null) state = branch.stateCode;
     }
     if (state == null) return false;
@@ -567,7 +731,7 @@ public class LeaveService {
     return balance;
   }
 
-  private LeaveBalanceEntity leaveBalance(Long employee, Integer type, int year, BigDecimal days, LocalDate requestStart) {
+  private LeaveBalanceEntity leaveBalance(Long employee, Integer type, int year, BigDecimal days, LocalDate requestStart, LocalDate requestEnd) {
     var balances = em.createQuery("""
       select b from LeaveBalanceEntity b where b.employeeId=:employee and b.leaveTypeId=:type
       and b.leaveYear=:year and b.approvalStatus='APPROVED'
@@ -577,19 +741,39 @@ public class LeaveService {
     if (balances.size() != 1) throw new ResponseStatusException(HttpStatus.CONFLICT, "Chưa có số dư phép năm đã duyệt.");
     var balance = balances.getFirst();
     BigDecimal effectiveRemaining = balance.remainingDays;
-    if (balance.carriedDays.signum() > 0 && balance.expiryDate != null && requestStart.isAfter(balance.expiryDate)) {
-      BigDecimal usedBeforeExpiry = em.createQuery("""
-        select coalesce(sum(r.requestedDays), 0) from LeaveRequestEntity r
+    if (balance.carriedDays.signum() > 0 && balance.expiryDate != null && requestEnd.isAfter(balance.expiryDate)) {
+      List<LeaveRequestEntity> priorReqs = em.createQuery("""
+        select r from LeaveRequestEntity r
         where r.employeeId=:employee and r.leaveTypeId=:type and r.status='APPROVED'
-        and r.startDate>=:yrStart and r.startDate<=:exp
-        """, BigDecimal.class)
+        and r.endDate>=:yrStart and r.startDate<=:exp
+        """, LeaveRequestEntity.class)
         .setParameter("employee", employee)
         .setParameter("type", type)
         .setParameter("yrStart", LocalDate.of(year, 1, 1))
         .setParameter("exp", balance.expiryDate)
-        .getSingleResult();
+        .getResultList();
+      BigDecimal usedBeforeExpiry = BigDecimal.ZERO;
+      for (LeaveRequestEntity prior : priorReqs) {
+        if (prior.endDate == null || !prior.endDate.isAfter(balance.expiryDate)) {
+          usedBeforeExpiry = usedBeforeExpiry.add(prior.requestedDays);
+        } else {
+          usedBeforeExpiry = usedBeforeExpiry.add(BigDecimal.valueOf(countChargeableDays(employee, prior.startDate, balance.expiryDate)));
+        }
+      }
       BigDecimal usableCarried = usedBeforeExpiry.min(balance.carriedDays);
-      effectiveRemaining = balance.entitledDays.add(usableCarried).subtract(balance.usedDays).max(BigDecimal.ZERO);
+      BigDecimal usedFromEntitled = balance.usedDays.subtract(usableCarried).max(BigDecimal.ZERO);
+      BigDecimal entitledRemaining = balance.entitledDays.subtract(usedFromEntitled).max(BigDecimal.ZERO);
+      BigDecimal daysAfterExpiry = !requestStart.isAfter(balance.expiryDate)
+        ? BigDecimal.valueOf(countChargeableDays(employee, balance.expiryDate.plusDays(1), requestEnd)).min(days)
+        : days;
+      if (daysAfterExpiry.compareTo(entitledRemaining) > 0) {
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "Số ngày nghỉ sau ngày hết hạn phép chuyển tiếp (" + balance.expiryDate + ") vượt số phép năm còn lại.");
+      }
+      if (!requestStart.isAfter(balance.expiryDate)) {
+        effectiveRemaining = balance.remainingDays;
+      } else {
+        effectiveRemaining = entitledRemaining;
+      }
     }
     if (effectiveRemaining.compareTo(days) < 0) {
       throw new ResponseStatusException(HttpStatus.CONFLICT, "Số ngày yêu cầu vượt số dư phép hiệu lực.");
@@ -610,13 +794,36 @@ public class LeaveService {
       """, Long.class).setParameter("id", employee).setParameter("start", start).setParameter("end", end).getSingleResult() > 0;
   }
 
-  private void markAbsence(Long employee, LocalDate from, LocalDate to, String status) {
+  private void markAbsence(Long employee, LocalDate from, LocalDate to, String dayFraction, String status) {
+    Instant winStart = from.atStartOfDay(BERLIN_ZONE).toInstant();
+    Instant winEnd = to.plusDays(1).atStartOfDay(BERLIN_ZONE).toInstant();
+    if ("HALF_DAY_AM".equalsIgnoreCase(dayFraction) && from.equals(to)) {
+      winEnd = from.atTime(13, 0).atZone(BERLIN_ZONE).toInstant();
+    } else if ("HALF_DAY_PM".equalsIgnoreCase(dayFraction) && from.equals(to)) {
+      winStart = from.atTime(13, 0).atZone(BERLIN_ZONE).toInstant();
+    }
     em.createQuery("""
       update ShiftScheduleEntity s set s.status=:status where s.employeeId=:id and s.status in ('DRAFT','PUBLISHED')
       and s.plannedStartUtc<:end and s.plannedEndUtc>:start
       """).setParameter("id", employee).setParameter("status", status)
-      .setParameter("start", from.atStartOfDay(BERLIN_ZONE).toInstant())
-      .setParameter("end", to.plusDays(1).atStartOfDay(BERLIN_ZONE).toInstant()).executeUpdate();
+      .setParameter("start", winStart)
+      .setParameter("end", winEnd).executeUpdate();
+  }
+
+  private void restoreAbsenceShifts(Long employee, LocalDate from, LocalDate to, String dayFraction) {
+    Instant winStart = from.atStartOfDay(BERLIN_ZONE).toInstant();
+    Instant winEnd = to.plusDays(1).atStartOfDay(BERLIN_ZONE).toInstant();
+    if ("HALF_DAY_AM".equalsIgnoreCase(dayFraction) && from.equals(to)) {
+      winEnd = from.atTime(13, 0).atZone(BERLIN_ZONE).toInstant();
+    } else if ("HALF_DAY_PM".equalsIgnoreCase(dayFraction) && from.equals(to)) {
+      winStart = from.atTime(13, 0).atZone(BERLIN_ZONE).toInstant();
+    }
+    em.createQuery("""
+      update ShiftScheduleEntity s set s.status='DRAFT' where s.employeeId=:id and s.status='LEAVE_APPROVED'
+      and s.plannedStartUtc<:end and s.plannedEndUtc>:start
+      """).setParameter("id", employee)
+      .setParameter("start", winStart)
+      .setParameter("end", winEnd).executeUpdate();
   }
 
   // 9. Xác nhận / xếp lịch ngày nghỉ bù thực tế (F06.04)
@@ -625,10 +832,19 @@ public class LeaveService {
     if (r == null) {
       throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy nghĩa vụ nghỉ bù ID #" + restId);
     }
-    LocalDate deadline = r.deadlineDate != null ? r.deadlineDate : r.relatedWorkDate.plusWeeks("HOLIDAY_COMPENSATION".equals(r.restKind) ? 8 : 2);
+    int defaultWeeks = "HOLIDAY_COMPENSATION".equals(r.restKind) ? 8 : ("REST_10H_COMPENSATION".equals(r.restKind) ? 4 : 2);
+    LocalDate deadline = r.deadlineDate != null ? r.deadlineDate : r.relatedWorkDate.plusWeeks(defaultWeeks);
     if ("COMPLETED".equals(r.status) || restDate == null || !restDate.isAfter(r.relatedWorkDate)
       || restDate.isAfter(deadline) || hasShift(r.employeeId, restDate, true)) {
       throw new ResponseStatusException(HttpStatus.CONFLICT, "Ngày nghỉ bù phải sau ngày làm việc, trong hạn luật định và không có ca hoặc bảng công.");
+    }
+    if (restDate.getDayOfWeek() == DayOfWeek.SUNDAY) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "Ngày nghỉ bù phải là ngày làm việc từ Thứ 2 đến Thứ 7 (Werktag), không thể chọn Chủ nhật.");
+    }
+    EmployeeEntity emp = em.find(EmployeeEntity.class, r.employeeId);
+    if (emp == null || (emp.hireDate != null && restDate.isBefore(emp.hireDate))
+      || (emp.terminationDate != null && restDate.isAfter(emp.terminationDate))) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "Ngày nghỉ bù nằm ngoài thời gian hiệu lực hợp đồng của nhân viên.");
     }
     if (isHoliday(r.employeeId, r.branchId, restDate)) {
       throw new ResponseStatusException(HttpStatus.CONFLICT, "Không thể chọn ngày lễ làm ngày nghỉ bù.");
@@ -650,7 +866,8 @@ public class LeaveService {
     r.restDate = restDate;
     r.status = "COMPLETED";
     if (notes != null && !notes.isBlank()) {
-      r.notes = notes;
+      String clean = notes.trim();
+      r.notes = clean.length() > 500 ? clean.substring(0, 500) : clean;
     }
     return r;
   }

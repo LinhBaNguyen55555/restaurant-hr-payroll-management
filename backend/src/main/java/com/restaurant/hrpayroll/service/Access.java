@@ -41,7 +41,13 @@ public class Access {
             "assignment.write",
             "iam.read",
             "iam.write",
-            "audit.read"
+            "audit.read",
+            "compliance.read",
+            "compliance.resolve",
+            "compliance.signoff",
+            "allowance.read",
+            "allowance.write",
+            "biometric.read"
           )
         );
         case HR_OFFICER -> out.addAll(
@@ -55,18 +61,42 @@ public class Access {
             "allowance.read",
             "allowance.write",
             "assignment.write",
-            "audit.read"
+            "audit.read",
+            "compliance.read",
+            "compliance.resolve",
+            "compliance.signoff",
+            "biometric.read",
+            "biometric.review"
           )
         );
         case RESTAURANT_MANAGER -> out.addAll(
-          Set.of("org.read", "workforce.read", "schedule.read", "schedule.write")
+          Set.of(
+            "org.read",
+            "workforce.read",
+            "schedule.read",
+            "schedule.write",
+            "compliance.read",
+            "compliance.resolve",
+            "biometric.read",
+            "biometric.review"
+          )
         );
-        case AUDITOR, DPO -> out.addAll(Set.of("org.read", "audit.read"));
-        case PAYROLL_OFFICER -> out.addAll(Set.of("org.read", "allowance.read", "allowance.write"));
+        case AUDITOR -> out.addAll(Set.of("org.read", "audit.read", "compliance.read"));
+        case DPO -> out.addAll(Set.of("org.read", "audit.read", "compliance.read", "biometric.read", "biometric.review"));
+        case PAYROLL_OFFICER -> out.addAll(Set.of("org.read", "allowance.read", "allowance.write", "compliance.read"));
         case FINANCE_APPROVER -> out.add("org.read");
         case EMPLOYEE -> out.add("schedule.read");
       }
     return out;
+  }
+
+  public boolean canViewSensitiveRestrictions() {
+    var roles = csv(auth.current().roles);
+    return roles.contains("HR_OFFICER") || roles.contains("DPO") || roles.contains("SYSTEM_ADMIN");
+  }
+
+  public boolean canSignOffCompliance() {
+    return permissions(auth.current()).contains("compliance.signoff");
   }
 
   public void require(String permission) {
@@ -189,6 +219,16 @@ public class Access {
           .setParameter("day", today)
           .setMaxResults(1)
           .getResultList();
+    if (candidate.isEmpty()) {
+      candidate = em.createQuery("""
+          select a from EmployeeAssignment a where a.employeeId=:id and a.validTo<:day
+          order by a.validTo desc
+          """, EmployeeAssignment.class)
+          .setParameter("id", id.toString())
+          .setParameter("day", today)
+          .setMaxResults(1)
+          .getResultList();
+    }
     return candidate.stream().anyMatch(a -> {
       Branch branch = em.find(Branch.class, a.branchId);
       return branch != null && branch(user, branch);

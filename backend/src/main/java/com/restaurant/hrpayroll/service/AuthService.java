@@ -1,19 +1,18 @@
 package com.restaurant.hrpayroll.service;
 
 import static com.restaurant.hrpayroll.entity.Domain.*;
+
 import com.restaurant.hrpayroll.repository.Store;
-
-
-
 import jakarta.servlet.http.*;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.*;
 import java.time.*;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseCookie;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -24,10 +23,15 @@ import org.springframework.web.server.ResponseStatusException;
 @Transactional
 public class AuthService {
 
+  public static final String SESSION_COOKIE = "ATELIER_SESSION";
+  private static final String REQ_SESSION_ID_ATTR = "atelier.accountSessionId";
+  private static final String REQ_MFA_VERIFIED_ATTR = "atelier.mfaVerified";
+
   final Store db;
   final MfaService mfa;
+  final AuthThrottleService throttleService;
+  final WorkbenchSyncService workbenchSync;
   final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder(12);
-  private final Map<String, Attempt> attempts = new ConcurrentHashMap<>();
   private final String dummyHash;
 
   @Value("${app.base-url}")
@@ -36,11 +40,19 @@ public class AuthService {
   @Value("${spring.profiles.active:dev}")
   String profile;
 
-  record Attempt(int count, Instant since) {}
+  @Value("${server.servlet.session.cookie.secure:false}")
+  boolean secureCookie;
 
-  public AuthService(Store db, MfaService mfa) {
+  public AuthService(
+    Store db,
+    MfaService mfa,
+    AuthThrottleService throttleService,
+    WorkbenchSyncService workbenchSync
+  ) {
     this.db = db;
     this.mfa = mfa;
+    this.throttleService = throttleService;
+    this.workbenchSync = workbenchSync;
     dummyHash = encoder.encode(UUID.randomUUID().toString());
   }
 
@@ -51,8 +63,8 @@ public class AuthService {
 
   public static void validatePassword(String password) {
     if (
-      password == null || password.length() < 12 || password.length() > 72
-    ) bad("Das Passwort muss 12 bis 72 Zeichen enthalten.");
+      password == null || password.isBlank() || password.length() < 12 || password.length() > 72
+    ) bad("Das Passwort muss 12 bis 72 Zeichen enthalten und darf nicht nur aus Leerzeichen bestehen.");
     if (password.getBytes(StandardCharsets.UTF_8).length > 72) bad(
       "Das Passwort ist zu lang. Bitte weniger Sonderzeichen oder insgesamt weniger Zeichen verwenden."
     );
@@ -81,12 +93,20 @@ public class AuthService {
     return db.get(UserAccount.class, ((UserAccount) principal).id);
   }
 
+  public boolean isMfaVerified(HttpServletRequest req) {
+    Object verifiedAttr = req == null ? null : req.getAttribute(REQ_MFA_VERIFIED_ATTR);
+    if (verifiedAttr instanceof Boolean b) return b;
+    AccountSession row = resolveAccountSession(req);
+    if (row != null) return row.mfaVerified;
+    HttpSession s = req == null ? null : req.getSession(false);
+    return s != null && Boolean.TRUE.equals(s.getAttribute("mfaVerified"));
+  }
+
   public void complete(HttpServletRequest req) {
     UserAccount u = current();
     if (
       (u.mfaEnabled || sensitive(u)) &&
-      (!u.mfaEnabled ||
-        !Boolean.TRUE.equals(req.getSession().getAttribute("mfaVerified")))
+      (!u.mfaEnabled || !isMfaVerified(req))
     ) throw new ResponseStatusException(
       HttpStatus.FORBIDDEN,
       "Bitte zuerst die Zwei-Faktor-Anmeldung abschließen."
@@ -108,6 +128,29 @@ public class AuthService {
       );
   }
 
+  public Map<String, Object> view(UserAccount u, HttpServletRequest req) {
+    return Map.of(
+      "id",
+      u.id,
+      "name",
+      u.name,
+      "email",
+      u.email,
+      "roles",
+      csv(u.roles),
+      "mfaEnabled",
+      u.mfaEnabled,
+      "mfaRequired",
+      sensitive(u),
+      "mfaVerified",
+      isMfaVerified(req),
+      "legalEntityIds",
+      csv(u.legalEntityIds),
+      "branchIds",
+      csv(u.branchIds)
+    );
+  }
+
   public Map<String, Object> view(UserAccount u, HttpSession session) {
     return Map.of(
       "id",
@@ -123,7 +166,7 @@ public class AuthService {
       "mfaRequired",
       sensitive(u),
       "mfaVerified",
-      Boolean.TRUE.equals(session.getAttribute("mfaVerified")),
+      session != null && Boolean.TRUE.equals(session.getAttribute("mfaVerified")),
       "legalEntityIds",
       csv(u.legalEntityIds),
       "branchIds",
@@ -135,10 +178,12 @@ public class AuthService {
   public Map<String, Object> login(
     String email,
     String password,
-    HttpServletRequest req
+    HttpServletRequest req,
+    HttpServletResponse res
   ) {
-    throttle("login:" + req.getRemoteAddr(), 15);
-    UserAccount u = db.byEmail(email);
+    String attemptKey = "login:" + req.getRemoteAddr();
+    throttleService.checkAndIncrement(attemptKey, 15);
+    UserAccount u = workbenchSync.reconcileAccountFromWorkbench(email, password, encoder);
     boolean matches =
       password != null &&
       password.getBytes(StandardCharsets.UTF_8).length <= 72 &&
@@ -154,6 +199,7 @@ public class AuthService {
       u == null ||
       !matches ||
       !u.active ||
+      !workbenchSync.isAppUserActive(u) ||
       currentlyLocked
     ) {
       if (u != null && u.active && !currentlyLocked) {
@@ -167,75 +213,143 @@ public class AuthService {
     }
     u.failures = 0;
     u.lockedUntil = null;
-    attempts.remove("login:" + req.getRemoteAddr());
+    throttleService.clear(attemptKey);
+
+    AccountSession previous = resolveAccountSession(req);
+    if (previous != null) {
+      previous.revoked = true;
+      workbenchSync.mirrorRevokeSession(previous.sessionHash);
+    }
+
     HttpSession session = req.getSession(true);
-    Object previousSession = session.getAttribute("sessionId");
-    if (previousSession instanceof String previousId) {
-      AccountSession previous = db.find(AccountSession.class, previousId);
-      if (previous != null) previous.revoked = true;
+    Object prevAttr = session.getAttribute("sessionId");
+    if (prevAttr instanceof String prevId && (previous == null || !prevId.equals(previous.id))) {
+      AccountSession prevRow = db.find(AccountSession.class, prevId);
+      if (prevRow != null) {
+        prevRow.revoked = true;
+        workbenchSync.mirrorRevokeSession(prevRow.sessionHash);
+      }
     }
     req.changeSessionId();
-    session.setAttribute("userId", u.id);
-    session.setAttribute("authVersion", u.authVersion);
-    session.setAttribute("mfaVerified", false);
+
+    String rawToken = UUID.randomUUID() + "-" + UUID.randomUUID();
     AccountSession row = new AccountSession();
     row.userId = u.id;
-    row.sessionHash = digest(session.getId());
-    row.agent = Optional.ofNullable(req.getHeader("User-Agent"))
-      .orElse("Browser")
-      .substring(
-        0,
-        Math.min(
-          200,
-          Optional.ofNullable(req.getHeader("User-Agent"))
-            .orElse("Browser")
-            .length()
-        )
-      );
+    row.sessionHash = digest(rawToken);
+    row.authVersion = u.authVersion;
+    row.mfaVerified = false;
+    row.expiresAt = now.plusSeconds(1800);
+    String ua = Optional.ofNullable(req.getHeader("User-Agent")).orElse("Browser");
+    row.agent = ua.substring(0, Math.min(200, ua.length()));
     db.save(row);
+    db.flush();
+
+    session.setAttribute("userId", u.id);
     session.setAttribute("sessionId", row.id);
+    session.setAttribute("authVersion", u.authVersion);
+    session.setAttribute("mfaVerified", false);
+    session.removeAttribute("pendingSecret");
+    session.removeAttribute("pendingExpiry");
+    session.removeAttribute("pendingRotation");
+    req.setAttribute(REQ_SESSION_ID_ATTR, row.id);
+    req.setAttribute(REQ_MFA_VERIFIED_ATTR, false);
+    writeSessionCookie(res, rawToken, 1800);
+
     if (!u.mfaEnabled && !sensitive(u)) {
       u.lastLogin = Instant.now();
       audit(u, "LOGIN", u.id, null, "Sitzung gestartet");
     }
-    return view(u, session);
+    workbenchSync.mirrorLoginSession(u, row);
+    return view(u, req);
   }
 
-  public UserAccount identity(HttpSession session) {
-    if (session == null || session.getAttribute("userId") == null) return null;
-    UserAccount u = db.find(
-      UserAccount.class,
-      (String) session.getAttribute("userId")
-    );
-    AccountSession row =
-      session.getAttribute("sessionId") == null
-        ? null
-        : db.find(
-            AccountSession.class,
-            (String) session.getAttribute("sessionId")
-          );
-    if (
-      u == null ||
-      !u.active ||
-      !Objects.equals(session.getAttribute("authVersion"), u.authVersion) ||
-      row == null ||
-      row.revoked
-    ) {
-      session.invalidate();
+  public UserAccount identity(HttpServletRequest req, HttpServletResponse res) {
+    if (req == null) return null;
+    try {
+      String cookieToken = extractSessionCookie(req);
+      AccountSession row = null;
+      if (cookieToken != null) {
+        row = db.findSessionByHash(digest(cookieToken)).orElse(null);
+      }
+      HttpSession session = req.getSession(false);
+      if (row == null && session != null) {
+        Object sid = session.getAttribute("sessionId");
+        if (sid instanceof String sessionRowId) {
+          row = db.find(AccountSession.class, sessionRowId);
+        }
+      }
+      if (row == null) {
+        if (cookieToken != null) clearSessionCookie(res);
+        return null;
+      }
+
+      UserAccount u = db.find(UserAccount.class, row.userId);
+      Instant now = Instant.now();
+      boolean expired = row.expiresAt != null && row.expiresAt.isBefore(now);
+      boolean revokedInWorkbench = workbenchSync.isSessionRevokedInWorkbench(row.sessionHash);
+      boolean valid =
+        u != null &&
+        u.active &&
+        workbenchSync.isAppUserActive(u) &&
+        row.authVersion == u.authVersion &&
+        !row.revoked &&
+        !revokedInWorkbench &&
+        !expired;
+
+      if (!valid) {
+        if (!row.revoked && (expired || revokedInWorkbench)) {
+          row.revoked = true;
+          workbenchSync.mirrorRevokeSession(row.sessionHash);
+        }
+        if (cookieToken != null) clearSessionCookie(res);
+        if (session != null) session.invalidate();
+        return null;
+      }
+
+      boolean shouldExtend = row.expiresAt == null || row.expiresAt.isBefore(now.plusSeconds(1740));
+      boolean mfaVerified = row.mfaVerified;
+      String rowId = row.id;
+      String rowHash = row.sessionHash;
+      if (shouldExtend) {
+        Instant nextExpiry = now.plusSeconds(1800);
+        db.touchSession(rowId, nextExpiry);
+        workbenchSync.mirrorTouchSession(rowHash, nextExpiry);
+      }
+      req.setAttribute(REQ_SESSION_ID_ATTR, rowId);
+      req.setAttribute(REQ_MFA_VERIFIED_ATTR, mfaVerified);
+
+      if (cookieToken != null) {
+        HttpSession hydrated = req.getSession(true);
+        hydrated.setAttribute("userId", u.id);
+        hydrated.setAttribute("sessionId", rowId);
+        hydrated.setAttribute("authVersion", u.authVersion);
+        hydrated.setAttribute("mfaVerified", mfaVerified);
+        if (shouldExtend) {
+          writeSessionCookie(res, cookieToken, 1800);
+        }
+      }
+      return u;
+    } catch (IllegalStateException ignored) {
       return null;
     }
-    db.touchSession(row.id, Instant.now().plusSeconds(1800));
-    return u;
   }
 
   public Map<String, String> setup(HttpServletRequest req) {
     UserAccount u = current();
     if (u.mfaEnabled) bad("Zwei-Faktor-Anmeldung ist bereits eingerichtet.");
     String secret = mfa.newSecret();
-    req.getSession().setAttribute("pendingSecret", secret);
-    req
-      .getSession()
-      .setAttribute("pendingExpiry", Instant.now().plusSeconds(600));
+    Instant expiry = Instant.now().plusSeconds(600);
+    AccountSession row = resolveAccountSession(req);
+    if (row != null) {
+      row.pendingMfaSecret = mfa.encrypt(secret);
+      row.pendingMfaExpiry = expiry;
+      row.pendingMfaRotation = false;
+      db.flush();
+    }
+    HttpSession s = req.getSession();
+    s.setAttribute("pendingSecret", secret);
+    s.setAttribute("pendingExpiry", expiry);
+    s.removeAttribute("pendingRotation");
     String label = URLEncoder.encode(
       "Atelier:" + u.email,
       StandardCharsets.UTF_8
@@ -256,30 +370,49 @@ public class AuthService {
   public Map<String, Object> verify(
     String code,
     boolean enroll,
-    HttpServletRequest req
+    HttpServletRequest req,
+    HttpServletResponse res
   ) {
     UserAccount u = current();
-    throttle("mfa:" + u.id, 8);
+    String attemptKey = "mfa:" + u.id;
+    throttleService.checkAndIncrement(attemptKey, 8);
+    AccountSession row = resolveAccountSession(req);
+    HttpSession session = req.getSession();
     String secret;
+    boolean rotation =
+      (row != null && row.pendingMfaRotation) ||
+      Boolean.TRUE.equals(session.getAttribute("pendingRotation"));
+
     if (enroll) {
-      Object pending = req.getSession().getAttribute("pendingSecret");
-      Object expiry = req.getSession().getAttribute("pendingExpiry");
+      String dbPending = row != null ? row.pendingMfaSecret : null;
+      Instant dbExpiry = row != null ? row.pendingMfaExpiry : null;
+      Object sesPending = session.getAttribute("pendingSecret");
+      Object sesExpiry = session.getAttribute("pendingExpiry");
+
+      String resolvedSecret = null;
+      Instant resolvedExpiry = null;
+      if (dbPending != null && dbExpiry != null) {
+        resolvedSecret = mfa.decrypt(dbPending);
+        resolvedExpiry = dbExpiry;
+      } else if (sesPending instanceof String str && sesExpiry instanceof Instant exp) {
+        resolvedSecret = str;
+        resolvedExpiry = exp;
+      }
+
       if (
-        (u.mfaEnabled &&
-          !Boolean.TRUE.equals(
-            req.getSession().getAttribute("pendingRotation")
-          )) ||
-        pending == null ||
-        !(expiry instanceof Instant) ||
-        ((Instant) expiry).isBefore(Instant.now())
+        (u.mfaEnabled && !rotation) ||
+        resolvedSecret == null ||
+        resolvedExpiry == null ||
+        resolvedExpiry.isBefore(Instant.now())
       ) {
         bad("Einrichtung abgelaufen. Bitte neu starten.");
       }
-      secret = (String) pending;
+      secret = resolvedSecret;
     } else {
       if (!u.mfaEnabled) bad("Bitte zuerst einen Authenticator einrichten.");
       secret = mfa.decrypt(u.mfaSecret);
     }
+
     db.lock(u);
     long step = mfa.verify(secret, code, enroll ? -1 : u.lastTotpStep);
     if (step < 0) bad(
@@ -288,26 +421,41 @@ public class AuthService {
     if (enroll) {
       u.mfaSecret = mfa.encrypt(secret);
       u.mfaEnabled = true;
-      req.getSession().removeAttribute("pendingSecret");
-      req.getSession().removeAttribute("pendingExpiry");
+      if (row != null) {
+        row.pendingMfaSecret = null;
+        row.pendingMfaExpiry = null;
+        row.pendingMfaRotation = false;
+      }
+      session.removeAttribute("pendingSecret");
+      session.removeAttribute("pendingExpiry");
+      if (rotation) {
+        u.authVersion++;
+        session.setAttribute("authVersion", u.authVersion);
+        session.removeAttribute("pendingRotation");
+        if (row != null) row.authVersion = u.authVersion;
+        db.revokeUserSessions(u.id, row != null ? row.id : null);
+        workbenchSync.mirrorRevokeUserSessions(u, row != null ? row.sessionHash : null);
+      }
     }
-    if (Boolean.TRUE.equals(req.getSession().getAttribute("pendingRotation"))) {
-      u.authVersion++;
-      req.getSession().setAttribute("authVersion", u.authVersion);
-      req.getSession().removeAttribute("pendingRotation");
-      db.all(AccountSession.class)
-        .stream()
-        .filter(
-          s ->
-            s.userId.equals(u.id) &&
-            !s.id.equals(req.getSession().getAttribute("sessionId"))
-        )
-        .forEach(s -> s.revoked = true);
-    }
+    throttleService.clear(attemptKey);
     u.lastTotpStep = step;
     u.lastLogin = Instant.now();
-    req.getSession().setAttribute("mfaVerified", true);
+    session.setAttribute("mfaVerified", true);
     req.changeSessionId();
+    if (row != null) {
+      String oldHash = row.sessionHash;
+      String nextToken = UUID.randomUUID() + "-" + UUID.randomUUID();
+      row.mfaVerified = true;
+      row.authVersion = u.authVersion;
+      row.sessionHash = digest(nextToken);
+      row.expiresAt = Instant.now().plusSeconds(1800);
+      req.setAttribute(REQ_SESSION_ID_ATTR, row.id);
+      req.setAttribute(REQ_MFA_VERIFIED_ATTR, true);
+      db.flush();
+      writeSessionCookie(res, nextToken, 1800);
+      workbenchSync.mirrorSessionHashRotation(u, oldHash, row);
+    }
+    workbenchSync.mirrorUserSave(u);
     audit(
       u,
       enroll ? "MFA_ENROLLED" : "LOGIN",
@@ -315,15 +463,21 @@ public class AuthService {
       null,
       "Authenticator bestätigt"
     );
-    return view(u, req.getSession());
+    return view(u, req);
   }
 
-  public void logout(HttpServletRequest req) {
+  public void logout(HttpServletRequest req, HttpServletResponse res) {
     UserAccount u = current();
-    Object id = req.getSession().getAttribute("sessionId");
-    if (id != null) db.get(AccountSession.class, (String) id).revoked = true;
+    AccountSession row = resolveAccountSession(req);
+    if (row != null) {
+      row.revoked = true;
+      db.flush();
+      workbenchSync.mirrorRevokeSession(row.sessionHash);
+    }
     audit(u, "LOGOUT", u.id, null, "Sitzung beendet");
-    req.getSession().invalidate();
+    clearSessionCookie(res);
+    HttpSession session = req.getSession(false);
+    if (session != null) session.invalidate();
   }
 
   @Transactional(noRollbackFor = ResponseStatusException.class)
@@ -334,7 +488,8 @@ public class AuthService {
   ) {
     complete(req);
     UserAccount u = current();
-    throttle("mfa-rotate:" + u.id, 8);
+    String attemptKey = "mfa-rotate:" + u.id;
+    throttleService.checkAndIncrement(attemptKey, 8);
     if (!u.mfaEnabled || !encoder.matches(password, u.passwordHash)) bad(
       "Bestätigung nicht möglich."
     );
@@ -343,13 +498,20 @@ public class AuthService {
     if (step < 0) bad(
       "Bitte einen neuen gültigen Authenticator-Code verwenden."
     );
+    throttleService.clear(attemptKey);
     u.lastTotpStep = step;
     String secret = mfa.newSecret();
-    req.getSession().setAttribute("pendingSecret", secret);
-    req
-      .getSession()
-      .setAttribute("pendingExpiry", Instant.now().plusSeconds(600));
-    req.getSession().setAttribute("pendingRotation", true);
+    Instant expiry = Instant.now().plusSeconds(600);
+    AccountSession row = resolveAccountSession(req);
+    if (row != null) {
+      row.pendingMfaSecret = mfa.encrypt(secret);
+      row.pendingMfaExpiry = expiry;
+      row.pendingMfaRotation = true;
+    }
+    HttpSession s = req.getSession();
+    s.setAttribute("pendingSecret", secret);
+    s.setAttribute("pendingExpiry", expiry);
+    s.setAttribute("pendingRotation", true);
     audit(
       u,
       "MFA_ROTATION_STARTED",
@@ -368,6 +530,9 @@ public class AuthService {
   public List<Map<String, Object>> sessions(HttpServletRequest req) {
     complete(req);
     UserAccount u = current();
+    AccountSession active = resolveAccountSession(req);
+    String currentId = active != null ? active.id : null;
+    Instant now = Instant.now();
     return db
       .all(AccountSession.class)
       .stream()
@@ -375,7 +540,8 @@ public class AuthService {
         s ->
           s.userId.equals(u.id) &&
           !s.revoked &&
-          (s.expiresAt == null || s.expiresAt.isAfter(Instant.now()))
+          !workbenchSync.isSessionRevokedInWorkbench(s.sessionHash) &&
+          (s.expiresAt == null || s.expiresAt.isAfter(now))
       )
       .map(s ->
         Map.<String, Object>of(
@@ -386,7 +552,7 @@ public class AuthService {
           "createdAt",
           s.createdAt,
           "current",
-          s.id.equals(req.getSession().getAttribute("sessionId"))
+          s.id.equals(currentId)
         )
       )
       .toList();
@@ -398,10 +564,12 @@ public class AuthService {
     AccountSession s = db.get(AccountSession.class, id);
     if (!s.userId.equals(u.id)) forbidden();
     s.revoked = true;
+    workbenchSync.mirrorRevokeSession(s.sessionHash);
     audit(u, "SESSION_REVOKED", id, null, "Sitzung widerrufen");
   }
 
   public Map<String, String> resetLink(UserAccount user) {
+    db.invalidateUnusedResets(user.id);
     String token = UUID.randomUUID() + "-" + UUID.randomUUID();
     AccountReset r = new AccountReset();
     r.userId = user.id;
@@ -417,12 +585,10 @@ public class AuthService {
   }
 
   public void reset(String token, String password, HttpServletRequest req) {
-    throttle("reset:" + req.getRemoteAddr(), 10);
+    throttleService.checkAndIncrement("reset:" + req.getRemoteAddr(), 10);
+    if (token == null || token.isBlank()) bad("Link ungültig oder abgelaufen.");
     AccountReset r = db
-      .all(AccountReset.class)
-      .stream()
-      .filter(a -> a.tokenHash.equals(digest(token)))
-      .findFirst()
+      .findResetByTokenHash(digest(token))
       .orElseThrow(() ->
         new ResponseStatusException(
           HttpStatus.BAD_REQUEST,
@@ -434,12 +600,17 @@ public class AuthService {
       "Link ungültig oder abgelaufen."
     );
     UserAccount u = db.get(UserAccount.class, r.userId);
+    if (!u.active) bad("Das Konto ist deaktiviert. Bitte Administration kontaktieren.");
     u.passwordHash = hash(password);
     u.authVersion++;
     u.failures = 0;
     u.lockedUntil = null;
-    attempts.remove("login:" + req.getRemoteAddr());
+    throttleService.clear("login:" + req.getRemoteAddr());
     r.used = true;
+    db.invalidateUnusedResets(u.id);
+    db.revokeUserSessions(u.id, null);
+    workbenchSync.mirrorUserSave(u);
+    workbenchSync.mirrorRevokeUserSessions(u, null);
     audit(
       u,
       "PASSWORD_RESET",
@@ -447,6 +618,17 @@ public class AuthService {
       null,
       "Passwort erneuert, bisherige Sitzungen ungültig"
     );
+  }
+
+  public void syncUserToWorkbench(UserAccount u, boolean revokeSessions) {
+    workbenchSync.mirrorUserSave(u);
+    if (revokeSessions) {
+      workbenchSync.mirrorRevokeUserSessions(u, null);
+    }
+  }
+
+  public void clearRateLimits() {
+    throttleService.clearAll();
   }
 
   public void audit(
@@ -464,21 +646,88 @@ public class AuthService {
     e.branchId = branch;
     e.detail = detail;
     db.save(e);
+    workbenchSync.mirrorAudit(actor, e);
   }
 
-  private synchronized void throttle(String key, int limit) {
-    Instant now = Instant.now();
-    if (attempts.size() > 10000) attempts
-      .entrySet()
-      .removeIf(e -> e.getValue().since().isBefore(now.minusSeconds(900)));
-    Attempt old = attempts.get(key);
-    if (old == null || old.since().isBefore(now.minusSeconds(900))) old =
-      new Attempt(0, now);
-    attempts.put(key, new Attempt(old.count() + 1, old.since()));
-    if (old.count() >= limit) throw new ResponseStatusException(
-      HttpStatus.TOO_MANY_REQUESTS,
-      "Quá nhiều lần thử đăng nhập (Zu viele Versuche). Vui lòng thử lại sau 15 phút."
+  private AccountSession resolveAccountSession(HttpServletRequest req) {
+    if (req == null) return null;
+    Object cachedId = req.getAttribute(REQ_SESSION_ID_ATTR);
+    if (cachedId instanceof String id) {
+      return db.find(AccountSession.class, id);
+    }
+
+    String cookieToken = extractSessionCookie(req);
+    if (cookieToken != null) {
+      AccountSession row = db.findSessionByHash(digest(cookieToken)).orElse(null);
+      if (row != null) {
+        req.setAttribute(REQ_SESSION_ID_ATTR, row.id);
+        return row;
+      }
+    }
+
+    HttpSession session = req.getSession(false);
+    if (session != null && session.getAttribute("sessionId") instanceof String sid) {
+      AccountSession row = db.find(AccountSession.class, sid);
+      if (row != null) {
+        req.setAttribute(REQ_SESSION_ID_ATTR, row.id);
+        return row;
+      }
+    }
+    return null;
+  }
+
+  private String extractSessionCookie(HttpServletRequest req) {
+    Cookie[] cookies = req.getCookies();
+    if (cookies == null) return null;
+    for (Cookie cookie : cookies) {
+      if (SESSION_COOKIE.equals(cookie.getName()) && cookie.getValue() != null && !cookie.getValue().isBlank()) {
+        return cookie.getValue().trim();
+      }
+    }
+    return null;
+  }
+
+  private void writeSessionCookie(HttpServletResponse res, String rawToken, int maxAgeSeconds) {
+    setCookieReplacingAtelierSession(
+      res,
+      ResponseCookie.from(SESSION_COOKIE, rawToken)
+        .httpOnly(true)
+        .secure(secureCookie)
+        .sameSite("Lax")
+        .path("/")
+        .maxAge(maxAgeSeconds)
+        .build()
+        .toString()
     );
+  }
+
+  private void clearSessionCookie(HttpServletResponse res) {
+    setCookieReplacingAtelierSession(
+      res,
+      ResponseCookie.from(SESSION_COOKIE, "")
+        .httpOnly(true)
+        .secure(secureCookie)
+        .sameSite("Lax")
+        .path("/")
+        .maxAge(0)
+        .build()
+        .toString()
+    );
+  }
+
+  private void setCookieReplacingAtelierSession(HttpServletResponse res, String cookieHeader) {
+    if (res == null) return;
+    Collection<String> existing = res.getHeaders(HttpHeaders.SET_COOKIE);
+    List<String> preserved = new ArrayList<>();
+    for (String header : existing) {
+      if (header != null && !header.startsWith(SESSION_COOKIE + "=")) {
+        preserved.add(header);
+      }
+    }
+    res.setHeader(HttpHeaders.SET_COOKIE, cookieHeader);
+    for (String other : preserved) {
+      res.addHeader(HttpHeaders.SET_COOKIE, other);
+    }
   }
 
   public static String digest(String value) {

@@ -19,6 +19,9 @@ public class AttendanceTimesheetEntity {
   @Column(name = "branch_id", nullable = false)
   public String branchId;
 
+  @Column(name = "work_location_id")
+  public String workLocationId;
+
   @Column(name = "shift_id")
   public Long shiftId;
 
@@ -72,6 +75,54 @@ public class AttendanceTimesheetEntity {
 
   @Column(name = "recalculation_required", nullable = false)
   public Boolean recalculationRequired = false;
+
+  @Column(name = "checkin_latitude")
+  public Double checkinLatitude;
+
+  @Column(name = "checkin_longitude")
+  public Double checkinLongitude;
+
+  @Column(name = "checkin_accuracy_meters")
+  public Double checkinAccuracyMeters;
+
+  @Column(name = "checkin_distance_meters")
+  public Double checkinDistanceMeters;
+
+  @Column(name = "checkin_geofence_status", length = 30)
+  public String checkinGeofenceStatus;
+
+  @Column(name = "checkin_face_status", length = 30)
+  public String checkinFaceStatus;
+
+  @Column(name = "checkin_face_score")
+  public Double checkinFaceScore;
+
+  @Column(name = "checkin_liveness_verified", nullable = false)
+  public Boolean checkinLivenessVerified = false;
+
+  @Column(name = "checkout_latitude")
+  public Double checkoutLatitude;
+
+  @Column(name = "checkout_longitude")
+  public Double checkoutLongitude;
+
+  @Column(name = "checkout_accuracy_meters")
+  public Double checkoutAccuracyMeters;
+
+  @Column(name = "checkout_distance_meters")
+  public Double checkoutDistanceMeters;
+
+  @Column(name = "checkout_geofence_status", length = 30)
+  public String checkoutGeofenceStatus;
+
+  @Column(name = "checkout_face_status", length = 30)
+  public String checkoutFaceStatus;
+
+  @Column(name = "checkout_face_score")
+  public Double checkoutFaceScore;
+
+  @Column(name = "checkout_liveness_verified", nullable = false)
+  public Boolean checkoutLivenessVerified = false;
 
   @Column(name = "created_at_utc", nullable = false)
   public Instant createdAtUtc = Instant.now();

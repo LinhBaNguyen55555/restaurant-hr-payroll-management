@@ -1,99 +1,48 @@
-import { useNotice } from "../lib/notice";
-import { berlinDate, berlinTime } from "../lib/work-time";
-import { useState, useEffect } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
-  FileCheck,
-  Clock,
   AlertTriangle,
-  CheckCircle2,
-  Lock,
   ArrowRight,
-  ShieldAlert,
-  Filter,
-  Check,
   Building,
-  UserCheck,
+  Camera,
+  Check,
+  CheckCircle2,
+  Clock,
+  FileCheck,
+  Filter,
+  Lock,
+  MapPin,
+  RefreshCw,
+  ShieldAlert,
   TrendingUp,
+  UserCheck,
 } from "lucide-react";
+import { useNotice } from "../lib/notice";
+import { useI18n } from "../lib/i18n-data";
+import { berlinDate, berlinTime, formatDurationMinutes } from "../lib/work-time";
 import {
   api,
-  type ReconciliationKpi,
-  type ReconciliationItem,
+  resolveAttendanceException,
   type AttendanceChangeRequest,
   type Branch,
+  type ReconciliationItem,
+  type ReconciliationKpi,
 } from "../lib/api";
-import { useI18n } from "../lib/i18n";
 import { Modal } from "./experience";
+import {
+  ConfirmModal,
+  EmptyPanel,
+  FilterToolbar,
+  KpiCard,
+  KpiStrip,
+  ModalAlert,
+  PageHeroBar,
+  SegmentedTabs,
+  StatusBadge,
+} from "./ui/ops-primitives";
 
-export function ReconciliationView({
-  branches,
-  currentUserId,
-  selfEmployeeId,
-}: {
-  branches: Branch[];
-  currentUserId?: string;
-  selfEmployeeId?: number | null;
-}) {
-  const { lang } = useI18n();
-  const notify = useNotice();
-
-  const [selectedBranchId, setSelectedBranchId] = useState<string>(
-    branches[0]?.id ?? ""
-  );
-  const [activeTab, setActiveTab] = useState<"reconcile" | "requests" | "lock">("reconcile");
-  const [statusFilter, setStatusFilter] = useState<string>("ALL");
-
-  const [kpis, setKpis] = useState<ReconciliationKpi | null>(null);
-  const [items, setItems] = useState<ReconciliationItem[]>([]);
-  const [changeRequests, setChangeRequests] = useState<AttendanceChangeRequest[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  // Modals
-  const [selectedRequestToDecide, setSelectedRequestToDecide] = useState<AttendanceChangeRequest | null>(null);
-  const [selectedItemDetail, setSelectedItemDetail] = useState<ReconciliationItem | null>(null);
-
-  const loadData = async () => {
-    setLoading(true);
-    try {
-      const k = await api<ReconciliationKpi>(`/reconciliation/kpis?branchId=${selectedBranchId}`);
-      setKpis(k);
-
-      const itms = await api<ReconciliationItem[]>(
-        `/reconciliation/items?branchId=${selectedBranchId}&filterStatus=${statusFilter}`
-      );
-      setItems(itms);
-
-      const reqs = await api<AttendanceChangeRequest[]>(
-        `/reconciliation/change-requests?branchId=${selectedBranchId}&statusFilter=ALL`
-      );
-      setChangeRequests(reqs);
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    loadData();
-  }, [selectedBranchId, statusFilter]);
-
-  const handleApproveDirect = async (timesheetId: number) => {
-    try {
-      await api(`/reconciliation/timesheets/${timesheetId}/approve`, "POST", {});
-      await loadData();
-    } catch (e) {
-      notify((e as Error).message);
-    }
-  };
-
-  const formatHours = (minutes: number) => {
-    const h = Math.floor(minutes / 60);
-    const m = Math.abs(minutes % 60);
-    return `${h}h ${m < 10 ? "0" : ""}${m}m`;
-  };
-
-  const formatTimeStr = (iso: string | null) => {
+function formatTimeRange(startIso: string | null, endIso: string | null): string {
+  if (!startIso && !endIso) return "--:--";
+  const fmt = (iso: string | null) => {
     if (!iso) return "--:--";
     try {
       return berlinTime(iso);
@@ -101,443 +50,716 @@ export function ReconciliationView({
       return iso.slice(11, 16);
     }
   };
+  return `${fmt(startIso)} – ${fmt(endIso)}`;
+}
+
+function safeExternalUrl(raw: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return null;
+}
+
+export function ReconciliationView({
+  branches,
+  currentUserId,
+  selfEmployeeId,
+  userRoles = [],
+}: {
+  branches: Branch[];
+  currentUserId?: string;
+  selfEmployeeId?: number | null;
+  userRoles?: string[];
+}) {
+  const { lang } = useI18n();
+  const notify = useNotice();
+  const vi = lang === "vi";
+
+  const [selectedBranchId, setSelectedBranchId] = useState<string>(branches[0]?.id ?? "");
+  const effectiveBranchId = branches.some((b) => b.id === selectedBranchId)
+    ? selectedBranchId
+    : (branches[0]?.id ?? "");
+
+  const [activeTab, setActiveTab] = useState<"reconcile" | "requests" | "lock">("reconcile");
+  const [statusFilter, setStatusFilter] = useState<string>("ALL");
+  const [reqStatusFilter, setReqStatusFilter] = useState<string>("ALL");
+  const [fromDate, setFromDate] = useState<string>("");
+  const [toDate, setToDate] = useState<string>("");
+  const [reloadSeq, setReloadSeq] = useState(0);
+
+  const [fetched, setFetched] = useState<{
+    key: string;
+    kpis: ReconciliationKpi | null;
+    items: ReconciliationItem[];
+    changeRequests: AttendanceChangeRequest[];
+    error: string | null;
+  }>({ key: "", kpis: null, items: [], changeRequests: [], error: null });
+
+  const [selectedRequestToDecide, setSelectedRequestToDecide] = useState<AttendanceChangeRequest | null>(null);
+  const [selectedDetailId, setSelectedDetailId] = useState<number | null>(null);
+  const [approvingId, setApprovingId] = useState<number | null>(null);
+
+  const isHrOrAdmin = useMemo(
+    () => userRoles.some((r) => r === "HR_OFFICER" || r === "SYSTEM_ADMIN"),
+    [userRoles],
+  );
+
+  const queryKey = effectiveBranchId
+    ? `${effectiveBranchId}|${statusFilter}|${fromDate}|${toDate}|${reloadSeq}`
+    : "";
+
+  const invalidDateRange = Boolean(fromDate && toDate && toDate < fromDate);
+
+  useEffect(() => {
+    if (!effectiveBranchId || invalidDateRange) return;
+    let active = true;
+    const params = new URLSearchParams({ branchId: effectiveBranchId });
+    if (fromDate) params.set("fromDate", fromDate);
+    if (toDate) params.set("toDate", toDate);
+
+    const itemParams = new URLSearchParams(params);
+    itemParams.set("filterStatus", statusFilter);
+
+    Promise.all([
+      api<ReconciliationKpi>(`/reconciliation/kpis?${params.toString()}`),
+      api<ReconciliationItem[]>(`/reconciliation/items?${itemParams.toString()}`),
+      api<AttendanceChangeRequest[]>(
+        `/reconciliation/change-requests?branchId=${encodeURIComponent(effectiveBranchId)}&statusFilter=ALL`,
+      ),
+    ])
+      .then(([kpis, items, changeRequests]) => {
+        if (!active) return;
+        setFetched({ key: queryKey, kpis, items, changeRequests, error: null });
+      })
+      .catch((err) => {
+        if (!active) return;
+        setFetched((prev) => ({
+          ...prev,
+          key: queryKey,
+          error: (err as Error).message,
+        }));
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [effectiveBranchId, statusFilter, fromDate, toDate, reloadSeq, queryKey, invalidDateRange]);
+
+  const loading = Boolean(effectiveBranchId) && !invalidDateRange && fetched.key !== queryKey;
+  const kpis = fetched.kpis;
+  const items = fetched.items;
+  const changeRequests = fetched.changeRequests;
+
+  const selectedItemDetail = useMemo(
+    () => (selectedDetailId != null ? items.find((i) => i.timesheetId === selectedDetailId) ?? null : null),
+    [items, selectedDetailId],
+  );
+
+  const filteredRequests = useMemo(() => {
+    if (reqStatusFilter === "ALL") return changeRequests;
+    return changeRequests.filter((r) => r.status === reqStatusFilter);
+  }, [changeRequests, reqStatusFilter]);
+
+  const pendingReqCount = useMemo(
+    () => changeRequests.filter((r) => r.status === "PENDING" || r.status === "HR_ESCALATED").length,
+    [changeRequests],
+  );
+
+  const isOwnRecord = (employeeId: number, employeeCode?: string) =>
+    (selfEmployeeId != null && employeeId === selfEmployeeId) ||
+    Boolean(currentUserId && (employeeId.toString() === currentUserId || employeeCode === currentUserId));
+
+  const triggerReload = () => setReloadSeq((n) => n + 1);
+
+  const handleApproveDirect = async (timesheetId: number) => {
+    setApprovingId(timesheetId);
+    try {
+      await api(`/reconciliation/timesheets/${timesheetId}/approve`, "POST", {});
+      notify(vi ? "Đã phê duyệt bảng công." : "Stundenzettel freigegeben.");
+      triggerReload();
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      setApprovingId(null);
+    }
+  };
+
+  if (branches.length === 0) {
+    return (
+      <div className="ui-page">
+        <EmptyPanel
+          icon={FileCheck}
+          title={vi ? "Chưa có chi nhánh để đối soát" : "Keine Niederlassung für den Abgleich"}
+          description={vi ? "Tạo ít nhất một chi nhánh trong Cơ cấu tổ chức trước." : "Legen Sie zuerst eine Niederlassung an."}
+        />
+      </div>
+    );
+  }
 
   return (
-    <div className="space-y-6">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-
-        {/* Branch Selector */}
-        <div className="flex flex-wrap items-center gap-2">
-          <Building size={16} className="text-slate-400" />
-          <select
-            aria-label={lang === "vi" ? "Chi nhánh" : "Niederlassung"}
-            value={selectedBranchId}
-            onChange={(e) => setSelectedBranchId(e.target.value)}
-            className="h-10 px-3 text-sm font-semibold rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-emerald-950/40 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
-          >
-            {branches.map((b) => (
-              <option key={b.id} value={b.id} className="dark:bg-slate-900">
-                {b.name} ({b.city})
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="p-4 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-emerald-950/20 shadow-xs">
-          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 font-semibold">
-            <span>{lang === "vi" ? "Tổng giờ công thực tế" : "Gesamtarbeitszeit"}</span>
-            <Clock size={16} className="text-emerald-500" />
-          </div>
-          <div className="mt-2 text-2xl font-extrabold text-slate-900 dark:text-white font-mono">
-            {formatHours(kpis?.totalWorkedMinutes || 0)}
-          </div>
-          <div className="mt-1 text-xs text-slate-400 font-medium">
-            {kpis?.totalTimesheets || 0} {lang === "vi" ? "ca làm việc" : "Einsätze"}
-          </div>
-        </div>
-
-        <div className="p-4 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-emerald-950/20 shadow-xs">
-          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 font-semibold">
-            <span>{lang === "vi" ? "Tổng giờ làm thêm (OT)" : "Überstunden"}</span>
-            <TrendingUp size={16} className="text-blue-500" />
-          </div>
-          <div className="mt-2 text-2xl font-extrabold text-blue-600 dark:text-blue-400 font-mono">
-            +{formatHours(kpis?.totalOvertimeMinutes || 0)}
-          </div>
-          <div className="mt-1 text-xs text-slate-400 font-medium">
-            {lang === "vi" ? "Đi muộn: " : "Verspätung: "} {formatHours(kpis?.totalLateMinutes || 0)}
-          </div>
-        </div>
-
-        <div className="p-4 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-emerald-950/20 shadow-xs">
-          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 font-semibold">
-            <span>{lang === "vi" ? "Bất thường chờ xử lý" : "Offene Abweichungen"}</span>
-            <AlertTriangle size={16} className="text-amber-500" />
-          </div>
-          <div className="mt-2 text-2xl font-extrabold text-amber-600 dark:text-amber-400 font-mono">
-            {kpis?.openExceptionsCount || 0}
-          </div>
-          <div className="mt-1 text-xs text-slate-400 font-medium">
-            {lang === "vi" ? "Vi phạm ArbZG hoặc đi muộn" : "ArbZG & Verspätungen"}
-          </div>
-        </div>
-
-        <div className="p-4 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-emerald-950/20 shadow-xs">
-          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 font-semibold">
-            <span>{lang === "vi" ? "Đơn xin sửa giờ" : "Korrekturanträge"}</span>
-            <ShieldAlert size={16} className="text-purple-500" />
-          </div>
-          <div className="mt-2 text-2xl font-extrabold text-purple-600 dark:text-purple-400 font-mono">
-            {kpis?.pendingRequestsCount || 0}
-          </div>
-          <div className="mt-1 text-xs text-slate-400 font-medium">
-            {lang === "vi" ? "Yêu cầu từ nhân viên" : "Anträge ausstehend"}
-          </div>
-        </div>
-      </div>
-
-      {/* Tabs Navigation */}
-      <div className="flex flex-wrap items-center justify-between border-b border-slate-200 dark:border-white/10 gap-4">
-        <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm font-semibold">
-          <button
-            onClick={() => setActiveTab("reconcile")}
-            className={`pb-3 border-b-2 transition flex items-center gap-2 cursor-pointer ${
-              activeTab === "reconcile"
-                ? "border-emerald-500 text-emerald-600 dark:text-emerald-400 font-bold"
-                : "border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-            }`}
-          >
-            <FileCheck size={16} />
-            <span>{lang === "vi" ? "Bảng đối soát ca" : "Soll-Ist-Vergleich"}</span>
-            <span className="px-2 py-0.5 rounded-full text-xs bg-slate-100 dark:bg-white/10">
-              {items.length}
-            </span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab("requests")}
-            className={`pb-3 border-b-2 transition flex items-center gap-2 cursor-pointer ${
-              activeTab === "requests"
-                ? "border-emerald-500 text-emerald-600 dark:text-emerald-400 font-bold"
-                : "border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-            }`}
-          >
-            <UserCheck size={16} />
-            <span>{lang === "vi" ? "Đơn xin sửa giờ" : "Korrekturanträge"}</span>
-            {changeRequests.filter((r) => r.status === "PENDING" || r.status === "HR_ESCALATED").length > 0 && (
-              <span className="px-2 py-0.5 rounded-full text-xs bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 font-bold">
-                {changeRequests.filter((r) => r.status === "PENDING" || r.status === "HR_ESCALATED").length}
-              </span>
-            )}
-          </button>
-
-          <button
-            onClick={() => setActiveTab("lock")}
-            className={`pb-3 border-b-2 transition flex items-center gap-2 cursor-pointer ${
-              activeTab === "lock"
-                ? "border-emerald-500 text-emerald-600 dark:text-emerald-400 font-bold"
-                : "border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-            }`}
-          >
-            <Lock size={16} />
-            <span>{lang === "vi" ? "Khóa kỳ chấm công" : "Periodenabschluss"}</span>
-          </button>
-        </div>
-
-        {activeTab === "reconcile" && (
-          <div className="flex items-center gap-2 pb-2">
-            <Filter size={14} className="text-slate-400" />
-            <select
-              aria-label={lang === "vi" ? "Lọc theo trạng thái đối soát" : "Nach Prüfstatus filtern"}
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-white/10 bg-white dark:bg-emerald-950/40 text-slate-700 dark:text-slate-200"
-            >
-              <option value="ALL">{lang === "vi" ? "Tất cả trạng thái" : "Alle Status"}</option>
-              <option value="PENDING_APPROVAL">{lang === "vi" ? "Chờ duyệt" : "Ausstehend"}</option>
-              <option value="APPROVED">{lang === "vi" ? "Đã duyệt" : "Genehmigt"}</option>
-              <option value="LOCKED">{lang === "vi" ? "Đã khóa" : "Gesperrt"}</option>
-            </select>
-          </div>
-        )}
-      </div>
-
-      {/* TAB 1: Reconciliation Table */}
-      {activeTab === "reconcile" && (
-        <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-emerald-950/20 overflow-hidden shadow-sm">
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-white/5 text-slate-600 dark:text-slate-400 font-semibold">
-                  <th scope="col" className="py-3.5 px-4">{lang === "vi" ? "Nhân viên & Ngày" : "Mitarbeiter & Tag"}</th>
-                  <th scope="col" className="py-3.5 px-4">{lang === "vi" ? "Ca kế hoạch (Soll)" : "Soll-Arbeitszeit"}</th>
-                  <th scope="col" className="py-3.5 px-4">{lang === "vi" ? "Thực tế chấm công (Ist)" : "Ist-Arbeitszeit"}</th>
-                  <th scope="col" className="py-3.5 px-4">{lang === "vi" ? "Chênh lệch (Delta)" : "Abweichung"}</th>
-                  <th scope="col" className="py-3.5 px-4">{lang === "vi" ? "Cảnh báo / Ngoại lệ" : "Warnungen / ArbZG"}</th>
-                  <th scope="col" className="py-3.5 px-4">{lang === "vi" ? "Trạng thái" : "Status"}</th>
-                  <th scope="col" className="py-3.5 px-4">{lang === "vi" ? "Thao tác" : "Aktion"}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-white/5">
-                {loading ? (
-                  <tr>
-                    <td colSpan={7} className="py-12 text-slate-400 font-medium">
-                      {lang === "vi" ? "Đang tải dữ liệu đối soát..." : "Lade Abgleichdaten..."}
-                    </td>
-                  </tr>
-                ) : items.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="py-12 text-slate-400 font-medium">
-                      {lang === "vi" ? "Không có ca làm việc nào trong kỳ đối soát." : "Keine Einträge vorhanden."}
-                    </td>
-                  </tr>
-                ) : (
-                  items.map((item) => {
-                    return (
-                      <tr key={item.timesheetId} className="hover:bg-slate-50/50 dark:hover:bg-white/5 transition">
-                        <td className="py-3.5 px-4">
-                          <div className="table-prose font-bold text-slate-900 dark:text-white">
-                            {item.employeeName}
-                          </div>
-                          <div className="text-slate-400 flex items-center gap-2 mt-0.5">
-                            <span className="text-emerald-500 font-semibold">{item.employeeCode}</span>
-                            <span>•</span>
-                            <span>{item.workDate}</span>
-                          </div>
-                        </td>
-
-                        <td className="py-3.5 px-4">
-                          {item.plannedStartUtc ? (
-                            <div>
-                              <span className="font-semibold text-slate-800 dark:text-slate-200">
-                                {formatTimeStr(item.plannedStartUtc)} - {formatTimeStr(item.plannedEndUtc)}
-                              </span>
-                              <div className="text-slate-400 mt-0.5">
-                                {item.plannedBreakMinutes}m {lang === "vi" ? "nghỉ" : "Pause"}
-                              </div>
-                            </div>
-                          ) : (
-                            <span className="italic text-slate-400">{lang === "vi" ? "Không có lịch" : "Ungeplant"}</span>
-                          )}
-                        </td>
-
-                        <td className="py-3.5 px-4">
-                          {item.actualStartUtc ? (
-                            <div>
-                              <span className="font-bold text-slate-900 dark:text-white">
-                                {formatTimeStr(item.actualStartUtc)} - {formatTimeStr(item.actualEndUtc)}
-                              </span>
-                              <div className="text-slate-500 dark:text-slate-400 mt-0.5">
-                                {formatHours(item.workedMinutes)} ({item.actualBreakMinutes}m {lang === "vi" ? "nghỉ" : "Pause"})
-                              </div>
-                            </div>
-                          ) : (
-                            <span className="text-rose-500 font-semibold">{lang === "vi" ? "Chưa có giờ ra" : "Kein Ausstempeln"}</span>
-                          )}
-                        </td>
-
-                        <td className="py-3.5 px-4">
-                          {item.deltaMinutes !== 0 ? (
-                            <span className={`font-bold ${item.deltaMinutes> 0 ? "text-blue-600 dark:text-blue-400" : "text-amber-600 dark:text-amber-400"}`}>
-                              {item.deltaMinutes> 0 ? `+${item.deltaMinutes}m` : `${item.deltaMinutes}m`}
-                            </span>
-                          ) : (
-                            <span className="text-emerald-500 font-bold">0m</span>
-                          )}
-                          {item.lateMinutes> 0 && (
-                            <div className="text-rose-500 font-semibold mt-0.5">
-                              {lang === "vi" ? `Trễ: ${item.lateMinutes}m` : `Verspätung: ${item.lateMinutes}m`}
-                            </div>
-                          )}
-                        </td>
-
-                        <td className="py-3.5 px-4">
-                          {item.exceptions && item.exceptions.length> 0 ? (
-                            <div className="space-y-1">
-                              {item.exceptions.map((ex) => (
-                                <div
-                                  key={ex.exceptionId}
-                                  className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md font-semibold bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-900/40"
-                                >
-                                  <AlertTriangle size={12} className="text-amber-600" />
-                                  <span className="table-prose">{lang === "vi" ? ex.descriptionVi : ex.descriptionDe}</span>
-                                </div>
-                              ))}
-                            </div>
-                          ) : (
-                            <span className="text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-1">
-                              <CheckCircle2 size={14} />
-                              <span>{lang === "vi" ? "Chuẩn ArbZG" : "Konform"}</span>
-                            </span>
-                          )}
-                        </td>
-
-                        <td className="py-3.5 px-4">
-                          <span
-                            className={`px-2.5 py-0.5 rounded-full table-tag font-semibold ${
-                              item.status === "APPROVED"
-                                ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300"
-                                : item.status === "LOCKED"
-                                ? "bg-slate-200 text-slate-800 dark:bg-white/10 dark:text-slate-300"
-                                : "bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300"
-                            }`}
-                          >
-                            {item.status === "APPROVED"
-                              ? (lang === "vi" ? "Đã duyệt" : "Genehmigt")
-                              : item.status === "LOCKED"
-                              ? (lang === "vi" ? "Đã khóa" : "Gesperrt")
-                              : (lang === "vi" ? "Chờ duyệt" : "Ausstehend")}
-                          </span>
-                        </td>
-
-                        <td className="py-3.5 px-4">
-                          <div className="flex items-center gap-2">
-                            {item.status !== "APPROVED" && item.status !== "LOCKED" && (() => {
-                              const isSelfItem = (selfEmployeeId != null && item.employeeId === selfEmployeeId)
-                                || Boolean(currentUserId && (item.employeeId?.toString() === currentUserId || item.employeeCode === currentUserId));
-                              return (
-                              <button
-                                disabled={isSelfItem}
-                                title={
-                                  isSelfItem
-                                    ? (lang === "vi" ? "Vi phạm SoD: Không thể tự duyệt ca của chính mình" : "SoD: Keine Selbstgenehmigung")
-                                    : ""
-                                }
-                                onClick={() => handleApproveDirect(item.timesheetId)}
-                                className={`px-3 py-1.5 rounded-xl font-semibold shadow-xs inline-flex items-center gap-1.5 transition ${
-                                  isSelfItem
-                                    ? "bg-slate-300 dark:bg-white/10 text-slate-400 cursor-not-allowed opacity-60"
-                                    : "bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer"
-                                }`}
-                              >
-                                <Check size={14} />
-                                <span>{lang === "vi" ? "Duyệt" : "Freigeben"}</span>
-                              </button>
-                              );
-                            })()}
-                            <button
-                              onClick={() => setSelectedItemDetail(item)}
-                              className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/5 text-slate-700 dark:text-slate-300 font-semibold transition cursor-pointer"
-                            >
-                              {lang === "vi" ? "Chi tiết" : "Details"}
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 2: Change Requests List */}
-      {activeTab === "requests" && (
-        <div className="space-y-3">
-          {changeRequests.length === 0 ? (
-            <div className="py-12 text-center text-slate-400 font-medium border-2 border-dashed border-slate-200 dark:border-white/10 rounded-2xl">
-              {lang === "vi" ? "Không có yêu cầu điều chỉnh nào cần xử lý." : "Keine offenen Korrekturanträge."}
-            </div>
-          ) : (
-            changeRequests.map((req) => (
-              <div
-                key={req.requestId}
-                className="p-5 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-emerald-950/20 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4"
+    <div className="ui-page">
+      <PageHeroBar
+        actions={
+          <>
+            <label className="sr-only" htmlFor="rec-branch-select">
+              {vi ? "Chi nhánh" : "Niederlassung"}
+            </label>
+            <div className="flex items-center gap-2">
+              <Building size={16} className="text-[var(--muted)]" aria-hidden="true" />
+              <select
+                id="rec-branch-select"
+                aria-label={vi ? "Chi nhánh" : "Niederlassung"}
+                value={effectiveBranchId}
+                onChange={(e) => setSelectedBranchId(e.target.value)}
+                className="ui-select"
               >
-                <div className="space-y-1.5">
-                  <div className="flex items-center gap-2.5">
-                    <span className="font-bold text-base text-slate-900 dark:text-white">
-                      {req.employeeName}
-                    </span>
-                    <span className="font-mono text-xs text-slate-400">({req.employeeCode})</span>
-                    {req.requiresHrEscalation && (
-                      <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-300 border border-amber-300 dark:border-amber-800 flex items-center gap-1">
-                        <ShieldAlert size={12} />
-                        <span>{lang === "vi" ? "Lệch > 60p (Cần HR duyệt)" : "Eskaliert an HR (> 60m)"}</span>
-                      </span>
-                    )}
-                  </div>
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name} ({b.city})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="button"
+              onClick={triggerReload}
+              className="ui-btn ui-btn-secondary"
+              title={vi ? "Tải lại dữ liệu" : "Aktualisieren"}
+            >
+              <RefreshCw size={15} className={loading ? "animate-spin" : ""} aria-hidden="true" />
+              <span>{vi ? "Tải lại" : "Aktualisieren"}</span>
+            </button>
+          </>
+        }
+      />
 
-                  <div className="text-xs text-slate-600 dark:text-slate-300 flex flex-wrap items-center gap-3">
-                    <div>
-                      <span className="text-slate-400">{lang === "vi" ? "Giờ quẹt ban đầu: " : "Bisher: "}</span>
-                      <span className="font-mono font-semibold">
-                        {formatTimeStr(req.currentStartUtc)} - {formatTimeStr(req.currentEndUtc)}
-                      </span>
-                    </div>
-                    <ArrowRight size={13} className="text-emerald-500" />
-                    <div>
-                      <span className="text-slate-400">{lang === "vi" ? "Giờ xin sửa: " : "Beantragt: "}</span>
-                      <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                        {formatTimeStr(req.requestedStartUtc)} - {formatTimeStr(req.requestedEndUtc)} ({req.requestedBreakMinutes}m {lang === "vi" ? "nghỉ" : "Pause"})
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="text-xs text-slate-500 dark:text-slate-400">
-                    <span className="font-semibold text-slate-700 dark:text-slate-300">
-                      {lang === "vi" ? "Lý do: " : "Begründung: "}
-                    </span>
-                    <span className="italic">"{req.reason}"</span>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 self-end md:self-center">
-                  {req.status === "PENDING" || req.status === "HR_ESCALATED" ? (() => {
-                    const isSelfReq = (selfEmployeeId != null && req.employeeId === selfEmployeeId)
-                      || Boolean(currentUserId && (req.employeeId?.toString() === currentUserId || req.employeeCode === currentUserId));
-                    return (
-                    <button
-                      disabled={isSelfReq}
-                      title={
-                        isSelfReq
-                          ? (lang === "vi" ? "Vi phạm SoD: Không thể tự xét duyệt yêu cầu của chính mình" : "SoD: Keine Selbstentscheidung")
-                          : ""
-                      }
-                      onClick={() => setSelectedRequestToDecide(req)}
-                      className={`px-4 py-2 rounded-xl font-semibold text-xs shadow-xs inline-flex items-center gap-1.5 transition ${
-                        isSelfReq
-                          ? "bg-slate-300 dark:bg-white/10 text-slate-400 cursor-not-allowed opacity-60"
-                          : "bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer"
-                      }`}
-                    >
-                      <Check size={14} />
-                      <span>{lang === "vi" ? "Xem xét & Duyệt" : "Prüfen & Entscheiden"}</span>
-                    </button>
-                    );
-                  })() : (
-                    <span
-                      className={`px-3 py-1 rounded-full text-xs font-bold ${
-                        req.status === "APPROVED"
-                          ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300"
-                          : "bg-rose-100 text-rose-800 dark:bg-rose-950/80 dark:text-rose-300"
-                      }`}
-                    >
-                      {req.status === "APPROVED"
-                        ? (lang === "vi" ? "Đã duyệt" : "Genehmigt")
-                        : (lang === "vi" ? "Đã từ chối" : "Abgelehnt")}
-                    </span>
-                  )}
-                </div>
-              </div>
-            ))
-          )}
-        </div>
-      )}
-
-      {/* TAB 3: Period Locking */}
-      {activeTab === "lock" && (
-        <PeriodLockingCard
-          branchId={selectedBranchId}
-          onSuccess={() => {
-            loadData();
-          }}
+      {(fetched.error || invalidDateRange) && (
+        <ModalAlert
+          tone="danger"
+          message={
+            invalidDateRange
+              ? (vi ? "Ngày kết thúc phải sau hoặc bằng ngày bắt đầu." : "Das Enddatum muss nach dem Startdatum liegen.")
+              : fetched.error
+          }
         />
       )}
 
-      {/* Modal: Decide Change Request */}
+      <KpiStrip columns={4}>
+        <KpiCard
+          label={vi ? "Tổng giờ công thực tế" : "Gesamtarbeitszeit"}
+          value={formatDurationMinutes(kpis?.totalWorkedMinutes ?? 0)}
+          hint={`${kpis?.totalTimesheets ?? 0} ${vi ? "ca làm việc" : "Einsätze"}`}
+          icon={Clock}
+          tone="brand"
+        />
+        <KpiCard
+          label={vi ? "Tổng giờ làm thêm (OT)" : "Überstunden"}
+          value={`+${formatDurationMinutes(kpis?.totalOvertimeMinutes ?? 0)}`}
+          hint={`${vi ? "Đi muộn:" : "Verspätung:"} ${formatDurationMinutes(kpis?.totalLateMinutes ?? 0)}`}
+          icon={TrendingUp}
+          tone="info"
+        />
+        <KpiCard
+          label={vi ? "Bất thường chờ xử lý" : "Offene Abweichungen"}
+          value={kpis?.openExceptionsCount ?? 0}
+          hint={vi ? "Cảnh báo ArbZG hoặc chênh lệch ca" : "ArbZG & Zeithinweise"}
+          icon={AlertTriangle}
+          tone={(kpis?.openExceptionsCount ?? 0) > 0 ? "warn" : "success"}
+        />
+        <KpiCard
+          label={vi ? "Đơn xin sửa giờ" : "Korrekturanträge"}
+          value={kpis?.pendingRequestsCount ?? 0}
+          hint={vi ? "Yêu cầu từ nhân viên chờ xét duyệt" : "Anträge ausstehend"}
+          icon={ShieldAlert}
+          tone={(kpis?.pendingRequestsCount ?? 0) > 0 ? "violet" : "neutral"}
+          onClick={() => setActiveTab("requests")}
+          active={activeTab === "requests"}
+        />
+      </KpiStrip>
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <SegmentedTabs
+          ariaLabel={vi ? "Chế độ đối soát" : "Abgleich-Ansichten"}
+          value={activeTab}
+          onChange={setActiveTab}
+          tabs={[
+            {
+              id: "reconcile",
+              label: vi ? "Bảng đối soát ca" : "Soll-Ist-Vergleich",
+              icon: FileCheck,
+              badge: items.length,
+            },
+            {
+              id: "requests",
+              label: vi ? "Đơn xin sửa giờ" : "Korrekturanträge",
+              icon: UserCheck,
+              badge: pendingReqCount,
+            },
+            {
+              id: "lock",
+              label: vi ? "Khóa kỳ chấm công" : "Periodenabschluss",
+              icon: Lock,
+            },
+          ]}
+        />
+      </div>
+
+      {activeTab === "reconcile" && (
+        <>
+          <FilterToolbar
+            left={
+              <>
+                <div className="flex items-center gap-2">
+                  <Filter size={14} className="text-[var(--muted)]" aria-hidden="true" />
+                  <select
+                    aria-label={vi ? "Lọc theo trạng thái đối soát" : "Nach Prüfstatus filtern"}
+                    value={statusFilter}
+                    onChange={(e) => setStatusFilter(e.target.value)}
+                    className="ui-select"
+                  >
+                    <option value="ALL">{vi ? "Tất cả trạng thái" : "Alle Status"}</option>
+                    <option value="PENDING_APPROVAL">{vi ? "Chờ duyệt" : "Ausstehend"}</option>
+                    <option value="APPROVED">{vi ? "Đã duyệt" : "Genehmigt"}</option>
+                    <option value="LOCKED">{vi ? "Đã khóa" : "Gesperrt"}</option>
+                  </select>
+                </div>
+                <label className="flex items-center gap-1.5 text-xs text-[var(--muted)]">
+                  <span>{vi ? "Từ" : "Von"}</span>
+                  <input
+                    type="date"
+                    aria-label={vi ? "Từ ngày" : "Von Datum"}
+                    value={fromDate}
+                    onChange={(e) => setFromDate(e.target.value)}
+                    className="ui-input"
+                  />
+                </label>
+                <label className="flex items-center gap-1.5 text-xs text-[var(--muted)]">
+                  <span>{vi ? "Đến" : "Bis"}</span>
+                  <input
+                    type="date"
+                    aria-label={vi ? "Đến ngày" : "Bis Datum"}
+                    value={toDate}
+                    min={fromDate || undefined}
+                    onChange={(e) => setToDate(e.target.value)}
+                    className="ui-input"
+                  />
+                </label>
+              </>
+            }
+            right={
+              (fromDate || toDate || statusFilter !== "ALL") && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFromDate("");
+                    setToDate("");
+                    setStatusFilter("ALL");
+                  }}
+                  className="ui-btn ui-btn-ghost ui-btn-sm"
+                >
+                  {vi ? "Xóa bộ lọc" : "Filter zurücksetzen"}
+                </button>
+              )
+            }
+          />
+
+          <div className="ui-table-card">
+            <div className="ui-table-scroll">
+              <table className="ui-table">
+                <thead>
+                  <tr>
+                    <th scope="col">{vi ? "Nhân viên & Ngày" : "Mitarbeiter & Tag"}</th>
+                    <th scope="col">{vi ? "Kế hoạch / Thực tế" : "Soll / Ist-Zeit"}</th>
+                    <th scope="col">{vi ? "Chênh lệch" : "Delta"}</th>
+                    <th scope="col">{vi ? "Cảnh báo ArbZG" : "Hinweise / ArbZG"}</th>
+                    <th scope="col">{vi ? "Trạng thái" : "Status"}</th>
+                    <th scope="col">{vi ? "Thao tác" : "Aktion"}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {loading ? (
+                    <tr>
+                      <td colSpan={6} className="py-10 text-center text-[var(--muted)]">
+                        {vi ? "Đang tải dữ liệu đối soát..." : "Lade Abgleichdaten..."}
+                      </td>
+                    </tr>
+                  ) : items.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-10 text-center text-[var(--muted)]">
+                        {vi ? "Không có ca làm việc nào trong kỳ đối soát." : "Keine Einträge vorhanden."}
+                      </td>
+                    </tr>
+                  ) : (
+                    items.map((item) => {
+                      const isSelfItem = isOwnRecord(item.employeeId, item.employeeCode);
+                      const openExceptionCount = item.exceptions?.filter((e) => e.status === "OPEN").length ?? 0;
+                      const blockedByException = item.hasException || openExceptionCount > 0;
+                      const missingCheckOut = !item.actualEndUtc;
+                      const canDirectApprove =
+                        item.status !== "APPROVED" &&
+                        item.status !== "LOCKED" &&
+                        !isSelfItem &&
+                        !blockedByException &&
+                        !missingCheckOut;
+
+                      const approveReason = isSelfItem
+                        ? vi
+                          ? "Vi phạm SoD: Không thể tự duyệt ca của chính mình"
+                          : "SoD: Keine Selbstgenehmigung"
+                        : blockedByException
+                          ? vi
+                            ? "Cần giải quyết các bất thường OPEN trong Chi tiết trước khi duyệt"
+                            : "Bitte zuerst offene Abweichungen unter Details klären"
+                          : missingCheckOut
+                            ? vi
+                              ? "Chưa có giờ kết thúc ca (Checkout)"
+                              : "Ausstempeln fehlt"
+                            : "";
+
+                      return (
+                        <tr key={item.timesheetId}>
+                          <td>
+                            <div className="font-semibold text-[var(--ink)]">{item.employeeName}</div>
+                            <div className="text-xs text-[var(--muted)] flex items-center justify-center gap-1.5 mt-0.5 tabular-nums whitespace-nowrap">
+                              <span className="font-mono text-[var(--ops-accent)] font-semibold">{item.employeeCode}</span>
+                              <span>•</span>
+                              <span>{item.workDate}</span>
+                            </div>
+                          </td>
+                          <td className="tabular-nums text-xs space-y-1">
+                            <div className="whitespace-nowrap">
+                              <span className="text-[var(--muted)] mr-1">{vi ? "Kế hoạch:" : "Soll:"}</span>
+                              {item.plannedStartUtc ? (
+                                <span className="font-mono font-medium">
+                                  {formatTimeRange(item.plannedStartUtc, item.plannedEndUtc)} ({item.plannedBreakMinutes}m)
+                                </span>
+                              ) : (
+                                <span className="italic text-[var(--muted)]">{vi ? "Ngoài lịch" : "Ungeplant"}</span>
+                              )}
+                            </div>
+                            <div className="whitespace-nowrap">
+                              <span className="text-[var(--muted)] mr-1">{vi ? "Thực tế:" : "Ist:"}</span>
+                              {item.actualStartUtc ? (
+                                <div className="inline-flex flex-col items-center gap-1">
+                                  <span className="font-mono font-bold text-[var(--ink)]">
+                                    {formatTimeRange(item.actualStartUtc, item.actualEndUtc)} · {formatDurationMinutes(item.workedMinutes)} ({item.actualBreakMinutes}m)
+                                  </span>
+                                  {(item.checkinGeofenceStatus || item.checkinFaceStatus) && (
+                                    <div className="flex flex-wrap justify-center gap-1 text-[10px]">
+                                      {item.checkinGeofenceStatus && item.checkinGeofenceStatus !== "NO_LOCATION_COORDS" && (
+                                        <StatusBadge tone={item.checkinGeofenceStatus === "IN_RANGE" ? "success" : "warn"} icon={MapPin}>
+                                          {item.checkinDistanceMeters != null ? `${Math.round(item.checkinDistanceMeters)}m` : item.checkinGeofenceStatus}
+                                        </StatusBadge>
+                                      )}
+                                      {item.checkinFaceStatus && item.checkinFaceStatus !== "NOT_ENROLLED" && (
+                                        <StatusBadge tone={item.checkinFaceStatus === "MATCHED" ? "success" : "warn"} icon={Camera}>
+                                          {item.checkinFaceStatus}
+                                          {item.checkinFaceScore != null ? ` ${Math.round(item.checkinFaceScore * 100)}%` : ""}
+                                        </StatusBadge>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <StatusBadge tone="danger">{vi ? "Chưa chấm công" : "Keine Buchung"}</StatusBadge>
+                              )}
+                            </div>
+                          </td>
+                          <td className="tabular-nums">
+                            <span
+                              className={`font-bold ${
+                                item.deltaMinutes > 0
+                                  ? "text-[var(--ops-info)]"
+                                  : item.deltaMinutes < 0
+                                    ? "text-[var(--ops-warn)]"
+                                    : "text-[var(--ops-accent)]"
+                              }`}
+                            >
+                              {item.deltaMinutes > 0 ? `+${item.deltaMinutes}m` : `${item.deltaMinutes}m`}
+                            </span>
+                            {item.lateMinutes > 0 && (
+                              <div className="text-xs text-[var(--ops-danger)] font-semibold mt-0.5">
+                                {vi ? `Trễ ${item.lateMinutes}m` : `Verspätung ${item.lateMinutes}m`}
+                              </div>
+                            )}
+                          </td>
+                          <td>
+                            {item.exceptions && item.exceptions.length > 0 ? (
+                              <div className="flex flex-col items-center gap-1 max-w-[230px] mx-auto">
+                                {item.exceptions.map((ex) => (
+                                  <StatusBadge
+                                    key={ex.exceptionId}
+                                    tone={
+                                      ex.status === "RESOLVED"
+                                        ? "success"
+                                        : ex.exceptionType === "MISSING_CHECK_OUT" || ex.severity === "CRITICAL"
+                                          ? "danger"
+                                          : "warn"
+                                    }
+                                    icon={ex.status === "RESOLVED" ? CheckCircle2 : AlertTriangle}
+                                    className="whitespace-normal rounded-lg py-1"
+                                  >
+                                    <span className="ui-cell-prose">
+                                      {vi ? ex.descriptionVi : ex.descriptionDe}
+                                      {ex.status === "RESOLVED" ? (vi ? " (Đã xử lý)" : " (Geklärt)") : ""}
+                                    </span>
+                                  </StatusBadge>
+                                ))}
+                              </div>
+                            ) : (
+                              <StatusBadge tone="success" icon={CheckCircle2}>
+                                {vi ? "Chuẩn ArbZG" : "Konform"}
+                              </StatusBadge>
+                            )}
+                          </td>
+                          <td>
+                            <StatusBadge
+                              tone={
+                                item.status === "APPROVED"
+                                  ? "success"
+                                  : item.status === "LOCKED"
+                                    ? "neutral"
+                                    : item.status === "REJECTED"
+                                      ? "danger"
+                                      : "warn"
+                              }
+                            >
+                              {item.status === "APPROVED"
+                                ? (vi ? "Đã duyệt" : "Genehmigt")
+                                : item.status === "LOCKED"
+                                  ? (vi ? "Đã khóa" : "Gesperrt")
+                                  : item.status === "REJECTED"
+                                    ? (vi ? "Từ chối" : "Abgelehnt")
+                                    : (vi ? "Chờ duyệt" : "Ausstehend")}
+                            </StatusBadge>
+                          </td>
+                          <td>
+                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                              {item.status !== "APPROVED" && item.status !== "LOCKED" && (
+                                <button
+                                  type="button"
+                                  disabled={!canDirectApprove || approvingId === item.timesheetId}
+                                  title={approveReason}
+                                  onClick={() => handleApproveDirect(item.timesheetId)}
+                                  className="ui-btn ui-btn-primary ui-btn-sm"
+                                >
+                                  <Check size={14} aria-hidden="true" />
+                                  <span>{vi ? "Duyệt" : "Freigeben"}</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setSelectedDetailId(item.timesheetId)}
+                                className={
+                                  openExceptionCount > 0 && !item.isLocked
+                                    ? "ui-btn ui-btn-secondary ui-btn-sm border-[var(--ops-warn)] text-[var(--ops-warn)]"
+                                    : "ui-btn ui-btn-secondary ui-btn-sm"
+                                }
+                              >
+                                {openExceptionCount > 0 && !item.isLocked
+                                  ? (vi ? `Xử lý (${openExceptionCount})` : `Klären (${openExceptionCount})`)
+                                  : (vi ? "Chi tiết" : "Details")}
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      )}
+
+      {activeTab === "requests" && (
+        <>
+          <FilterToolbar
+            left={
+              <div className="flex items-center gap-2">
+                <Filter size={14} className="text-[var(--muted)]" aria-hidden="true" />
+                <select
+                  aria-label={vi ? "Lọc trạng thái đơn" : "Antragsstatus filtern"}
+                  value={reqStatusFilter}
+                  onChange={(e) => setReqStatusFilter(e.target.value)}
+                  className="ui-select"
+                >
+                  <option value="ALL">{vi ? "Tất cả đơn" : "Alle Anträge"}</option>
+                  <option value="PENDING">{vi ? "Chờ Quản lý duyệt" : "Ausstehend (Leitung)"}</option>
+                  <option value="HR_ESCALATED">{vi ? "Chuyển HR (>60 phút)" : "HR-Eskalation (>60m)"}</option>
+                  <option value="APPROVED">{vi ? "Đã duyệt" : "Genehmigt"}</option>
+                  <option value="REJECTED">{vi ? "Đã từ chối" : "Abgelehnt"}</option>
+                </select>
+              </div>
+            }
+          />
+
+          {filteredRequests.length === 0 ? (
+            <EmptyPanel
+              icon={UserCheck}
+              title={vi ? "Không có yêu cầu điều chỉnh" : "Keine Korrekturanträge"}
+              description={
+                vi
+                  ? "Các yêu cầu sửa giờ vào/ra hoặc thời gian nghỉ từ nhân viên sẽ xuất hiện tại đây."
+                  : "Eingereichte Zeitkorrekturen der Mitarbeitenden erscheinen hier."
+              }
+            />
+          ) : (
+            <div className="space-y-3">
+              {filteredRequests.map((req) => {
+                const isSelfReq = isOwnRecord(req.employeeId, req.employeeCode);
+                const isOpen = req.status === "PENDING" || req.status === "HR_ESCALATED";
+                const needsHrOnly = (req.requiresHrEscalation || req.status === "HR_ESCALATED") && !isHrOrAdmin;
+                const canDecide = isOpen && !isSelfReq && !needsHrOnly;
+                const evidenceHref = safeExternalUrl(req.evidenceUrl);
+
+                const breakOnly =
+                  !req.requestedStartUtc &&
+                  !req.requestedEndUtc &&
+                  req.requestedBreakMinutes != null;
+
+                return (
+                  <div
+                    key={req.requestId}
+                    className="ui-card flex flex-col md:flex-row md:items-center justify-between gap-4"
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-[var(--ink)]">{req.employeeName}</span>
+                        <span className="font-mono text-xs text-[var(--muted)]">({req.employeeCode})</span>
+                        {req.requiresHrEscalation && (
+                          <StatusBadge tone="warn" icon={ShieldAlert}>
+                            {vi
+                              ? `Lệch ${req.deltaMinutes}m · Cần HR duyệt`
+                              : `Abweichung ${req.deltaMinutes}m · HR-Freigabe`}
+                          </StatusBadge>
+                        )}
+                      </div>
+
+                      <div className="text-xs text-[var(--muted)] flex flex-wrap items-center gap-2.5 tabular-nums">
+                        <div>
+                          <span>{vi ? "Gốc:" : "Bisher:"} </span>
+                          <span className="font-mono font-semibold text-[var(--ink)]">
+                            {formatTimeRange(req.currentStartUtc, req.currentEndUtc)} ({req.currentBreakMinutes}m)
+                          </span>
+                        </div>
+                        <ArrowRight size={13} className="text-[var(--ops-accent)]" aria-hidden="true" />
+                        <div>
+                          <span>{vi ? "Xin sửa:" : "Beantragt:"} </span>
+                          <span className="font-mono font-bold text-[var(--ops-accent)]">
+                            {breakOnly
+                              ? (vi
+                                  ? `Chỉ điều chỉnh giờ nghỉ → ${req.requestedBreakMinutes}m`
+                                  : `Nur Pause → ${req.requestedBreakMinutes}m`)
+                              : `${formatTimeRange(req.requestedStartUtc, req.requestedEndUtc)}${
+                                  req.requestedBreakMinutes != null
+                                    ? ` (${req.requestedBreakMinutes}m ${vi ? "nghỉ" : "Pause"})`
+                                    : ""
+                                }`}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="text-xs text-[var(--muted)]">
+                        <span className="font-semibold text-[var(--ink)]">
+                          {vi ? "Lý do:" : "Begründung:"}{" "}
+                        </span>
+                        <span className="italic">"{req.reason}"</span>
+                        {req.evidenceUrl && (
+                          <span className="ml-2">
+                            •{" "}
+                            {evidenceHref ? (
+                              <a
+                                href={evidenceHref}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="underline text-[var(--ops-info)]"
+                              >
+                                {vi ? "Chứng từ" : "Nachweis"}
+                              </a>
+                            ) : (
+                              <span className="font-mono">{req.evidenceUrl}</span>
+                            )}
+                          </span>
+                        )}
+                      </div>
+
+                      {req.decisionNotes && (
+                        <div className="text-xs text-[var(--muted)]">
+                          <span className="font-semibold">{vi ? "Ghi chú xét duyệt:" : "Entscheidungsnotiz:"} </span>
+                          {req.decisionNotes}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2 self-end md:self-center">
+                      {isOpen ? (
+                        <button
+                          type="button"
+                          disabled={!canDecide}
+                          title={
+                            isSelfReq
+                              ? vi
+                                ? "Vi phạm SoD: Không thể tự xét duyệt yêu cầu của chính mình"
+                                : "SoD: Keine Selbstentscheidung"
+                              : needsHrOnly
+                                ? vi
+                                  ? "Chênh lệch > 60 phút: Chỉ Nhân sự (HR) hoặc Quản trị viên mới được duyệt"
+                                  : "Abweichung > 60 Min.: Nur HR oder Systemadmin"
+                                : ""
+                          }
+                          onClick={() => setSelectedRequestToDecide(req)}
+                          className="ui-btn ui-btn-primary ui-btn-sm"
+                        >
+                          <Check size={14} aria-hidden="true" />
+                          <span>
+                            {needsHrOnly
+                              ? (vi ? "Chờ HR duyệt" : "Wartet auf HR")
+                              : (vi ? "Xem xét & Duyệt" : "Prüfen & Entscheiden")}
+                          </span>
+                        </button>
+                      ) : (
+                        <StatusBadge tone={req.status === "APPROVED" ? "success" : "danger"}>
+                          {req.status === "APPROVED"
+                            ? (vi ? "Đã duyệt" : "Genehmigt")
+                            : (vi ? "Đã từ chối" : "Abgelehnt")}
+                        </StatusBadge>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </>
+      )}
+
+      {activeTab === "lock" && (
+        <PeriodLockingCard branchId={effectiveBranchId} onSuccess={triggerReload} />
+      )}
+
       {selectedRequestToDecide && (
         <DecideRequestModal
           request={selectedRequestToDecide}
+          canDecide={
+            !isOwnRecord(selectedRequestToDecide.employeeId, selectedRequestToDecide.employeeCode) &&
+            !((selectedRequestToDecide.requiresHrEscalation || selectedRequestToDecide.status === "HR_ESCALATED") && !isHrOrAdmin)
+          }
           onClose={() => setSelectedRequestToDecide(null)}
           onSuccess={() => {
             setSelectedRequestToDecide(null);
-            loadData();
+            triggerReload();
           }}
         />
       )}
 
-      {/* Modal: Item Details */}
       {selectedItemDetail && (
         <TimesheetDetailModal
           item={selectedItemDetail}
-          onClose={() => setSelectedItemDetail(null)}
+          isSelf={isOwnRecord(selectedItemDetail.employeeId, selectedItemDetail.employeeCode)}
+          onClose={() => setSelectedDetailId(null)}
+          onResolved={triggerReload}
         />
       )}
     </div>
@@ -546,39 +768,36 @@ export function ReconciliationView({
 
 function DecideRequestModal({
   request,
+  canDecide,
   onClose,
   onSuccess,
 }: {
   request: AttendanceChangeRequest;
+  canDecide: boolean;
   onClose: () => void;
   onSuccess: () => void;
 }) {
   const { lang } = useI18n();
   const notify = useNotice();
+  const vi = lang === "vi";
   const [notes, setNotes] = useState("");
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const handleApprove = async () => {
+  const submitDecision = async (decision: "approve" | "reject") => {
+    if (!canDecide || busy) return;
     setBusy(true);
+    setError(null);
     try {
-      await api(`/reconciliation/change-requests/${request.requestId}/approve`, "POST", { notes });
-      notify(lang === "vi" ? "Đã phê duyệt điều chỉnh giờ công thành công!" : "Korrekturantrag erfolgreich genehmigt!");
+      await api(`/reconciliation/change-requests/${request.requestId}/${decision}`, "POST", { notes });
+      notify(
+        decision === "approve"
+          ? (vi ? "Đã phê duyệt điều chỉnh giờ công!" : "Korrekturantrag genehmigt!")
+          : (vi ? "Đã từ chối yêu cầu điều chỉnh giờ công." : "Korrekturantrag abgelehnt."),
+      );
       onSuccess();
     } catch (e) {
-      notify((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleReject = async () => {
-    setBusy(true);
-    try {
-      await api(`/reconciliation/change-requests/${request.requestId}/reject`, "POST", { notes });
-      notify(lang === "vi" ? "Đã từ chối yêu cầu điều chỉnh giờ công." : "Korrekturantrag abgelehnt.");
-      onSuccess();
-    } catch (e) {
-      notify((e as Error).message);
+      setError((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -586,71 +805,73 @@ function DecideRequestModal({
 
   return (
     <Modal
-      open={true}
-      wide={true}
-      title={lang === "vi" ? "Xét duyệt đơn điều chỉnh giờ công" : "Korrekturantrag entscheiden"}
+      open
+      wide
+      busy={busy}
+      title={vi ? "Xét duyệt đơn điều chỉnh giờ công" : "Korrekturantrag entscheiden"}
       description={
-        lang === "vi"
-          ? "Kiểm tra tính hợp lệ và tuân thủ nguyên tắc SoD (Quản lý không tự duyệt cho bản thân)."
-          : "Prüfung auf Funktionstrennung (SoD) und gesetzliche Arbeitszeitregeln."
+        vi
+          ? "Kiểm tra tính hợp lệ, nguyên tắc SoD và mốc chênh lệch 60 phút."
+          : "Prüfung auf Funktionstrennung (SoD) und Eskalationsschwelle."
       }
       onClose={onClose}
     >
-      <div className="space-y-4 pt-1">
-        <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 space-y-2 text-sm">
-          <div className="flex items-center justify-between font-bold text-slate-900 dark:text-white">
-            <span>{request.employeeName} ({request.employeeCode})</span>
+      <div className="modal-body space-y-4">
+        <ModalAlert tone="danger" message={error} onDismiss={() => setError(null)} />
+
+        <div className="ui-card space-y-2 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2 font-bold">
+            <span>
+              {request.employeeName} ({request.employeeCode})
+            </span>
             {request.requiresHrEscalation && (
-              <span className="text-xs font-bold text-amber-600 dark:text-amber-400">
-                Lệch {request.deltaMinutes}m (Cần quyền HR)
-              </span>
+              <StatusBadge tone="warn">
+                {vi ? `Lệch ${request.deltaMinutes}m · Cần quyền HR` : `Abw. ${request.deltaMinutes}m · HR-Rolle`}
+              </StatusBadge>
             )}
           </div>
-          <div className="text-xs text-slate-500 dark:text-slate-400">
-            {lang === "vi" ? "Lý do nhân viên gửi: " : "Begründung: "}
-            <span className="font-medium text-slate-800 dark:text-slate-200">"{request.reason}"</span>
+          <div className="text-xs text-[var(--muted)]">
+            {vi ? "Lý do nhân viên gửi:" : "Begründung:"}{" "}
+            <span className="font-medium text-[var(--ink)]">"{request.reason}"</span>
           </div>
         </div>
 
         <div>
-          <label htmlFor="reconciliation-notes" className="text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-              {lang === "vi" ? "Ghi chú phê duyệt / Căn cứ xét duyệt" : "Entscheidungsbegründung"}
-            </label>
-          <textarea id="reconciliation-notes"
+          <label htmlFor="reconciliation-notes" className="ui-field-label">
+            {vi ? "Ghi chú phê duyệt / Căn cứ xét duyệt" : "Entscheidungsbegründung"}
+          </label>
+          <textarea
+            id="reconciliation-notes"
             rows={2}
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
-            placeholder={lang === "vi" ? "Đã xác nhận với trưởng ca / đúng thực tế..." : "Bestätigung liegt vor..."}
-            className="w-full p-3 text-sm font-medium rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-white/5 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 resize-none"
+            placeholder={vi ? "Đã xác nhận với trưởng ca / đúng thực tế..." : "Bestätigung liegt vor..."}
+            className="ui-textarea w-full"
           />
         </div>
+      </div>
 
-        <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200 dark:border-white/10">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-5 py-2.5 rounded-xl border border-slate-300 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/5 font-semibold text-slate-700 dark:text-slate-300 text-sm transition cursor-pointer"
-          >
-            {lang === "vi" ? "Đóng" : "Schließen"}
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={handleReject}
-            className="px-5 py-2.5 rounded-xl border border-rose-200 dark:border-rose-900/40 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 font-semibold text-sm transition cursor-pointer disabled:opacity-50"
-          >
-            {lang === "vi" ? "Từ chối" : "Ablehnen"}
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={handleApprove}
-            className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white font-semibold text-sm shadow-md transition cursor-pointer flex items-center gap-2 disabled:opacity-50"
-          >
-            <Check size={16} />
-            <span>{lang === "vi" ? "Phê duyệt" : "Genehmigen"}</span>
-          </button>
-        </div>
+      <div className="modal-footer">
+        <button type="button" onClick={onClose} disabled={busy} className="ui-btn ui-btn-secondary">
+          {vi ? "Đóng" : "Schließen"}
+        </button>
+        <button
+          type="button"
+          disabled={busy || !canDecide}
+          onClick={() => void submitDecision("reject")}
+          className="ui-btn ui-btn-danger"
+        >
+          {vi ? "Từ chối" : "Ablehnen"}
+        </button>
+        <button
+          type="button"
+          disabled={busy || !canDecide}
+          onClick={() => void submitDecision("approve")}
+          className="ui-btn ui-btn-primary"
+        >
+          <Check size={15} aria-hidden="true" />
+          <span>{vi ? "Phê duyệt" : "Genehmigen"}</span>
+        </button>
       </div>
     </Modal>
   );
@@ -665,150 +886,283 @@ function PeriodLockingCard({
 }) {
   const { lang } = useI18n();
   const notify = useNotice();
-  const [lockDate, setLockDate] = useState(() => berlinDate());
+  const vi = lang === "vi";
+  const [lockDate, setLockDate] = useState(berlinDate);
   const [busy, setBusy] = useState(false);
-
   const [confirming, setConfirming] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
   const handleLock = async () => {
-    if (busy || !lockDate) return;
+    if (busy || !lockDate || !branchId) return;
     setBusy(true);
+    setError(null);
     try {
       await api("/reconciliation/lock-period", "POST", { branchId, lockUpToDate: lockDate });
-      notify(lang === "vi" ? "Đã chốt và khóa kỳ công thành công!" : "Periode erfolgreich gesperrt!");
+      notify(vi ? "Đã chốt và khóa kỳ công thành công!" : "Periode erfolgreich gesperrt!");
       setConfirming(false);
       onSuccess();
     } catch (e) {
-      notify((e as Error).message);
+      setError((e as Error).message);
+      setConfirming(false);
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div className="p-6 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-emerald-950/20 max-w-xl space-y-4 shadow-xs">
-      <div className="flex items-center gap-3">
-        <div className="p-2.5 rounded-xl bg-slate-100 text-slate-800 dark:bg-white/10 dark:text-slate-200">
-          <Lock size={20} />
+    <div className="ui-card max-w-xl space-y-4">
+      <div className="flex items-start gap-3">
+        <div className="p-2.5 rounded-xl bg-[var(--surface-subtle)] border border-[var(--line)] text-[var(--ink)]">
+          <Lock size={20} aria-hidden="true" />
         </div>
         <div>
-          <h3 className="font-bold text-base text-slate-900 dark:text-white">
-            {lang === "vi" ? "Khóa kỳ chấm công (Period Lock)" : "Monatsabschluss / Sperrung"}
+          <h3 className="font-bold text-base text-[var(--ink)]">
+            {vi ? "Khóa kỳ chấm công (Period Lock)" : "Monatsabschluss / Sperrung"}
           </h3>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            {lang === "vi"
-              ? "Bảo vệ toàn vẹn dữ liệu trước khi chuyển sang tính bảng lương (Payroll). Sau khi khóa, chỉ có thể sửa đổi bằng bản ghi hồi tố có phê duyệt."
-              : "Verhindert nachträgliche Änderungen vor dem Payroll-Lauf."}
+          <p className="text-xs text-[var(--muted)] mt-1 leading-relaxed">
+            {vi
+              ? "Bảo vệ toàn vẹn dữ liệu trước khi tính bảng lương. Mọi bảng công phải được duyệt và không còn đơn sửa giờ chờ xử lý trước khi khóa."
+              : "Schützt abgerechnete Stundenzettel vor Änderungen. Alle Einträge müssen vorab freigegeben sein."}
           </p>
         </div>
       </div>
 
-      <div className="space-y-2">
-        <label htmlFor="reconciliation-lockDate" className="text-[13px] font-semibold text-slate-700 dark:text-slate-300 block">
-              {lang === "vi" ? "Khóa đến hết ngày *" : "Stichtag *"}
-            </label>
-        <input id="reconciliation-lockDate"
+      <ModalAlert tone="danger" message={error} onDismiss={() => setError(null)} />
+
+      <div>
+        <label htmlFor="reconciliation-lockDate" className="ui-field-label">
+          {vi ? "Khóa đến hết ngày *" : "Stichtag *"}
+        </label>
+        <input
+          id="reconciliation-lockDate"
           type="date"
           value={lockDate}
           onChange={(e) => setLockDate(e.target.value)}
-          className="w-full h-11 px-3.5 text-sm font-medium rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-white/5 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+          className="ui-input w-full"
         />
       </div>
 
-      <div className="pt-2">
+      <div>
         <button
+          type="button"
           disabled={busy || !lockDate || !branchId}
           onClick={() => setConfirming(true)}
-          className="px-6 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 dark:bg-emerald-700 dark:hover:bg-emerald-600 text-white font-semibold text-sm shadow-md transition cursor-pointer flex items-center gap-2 disabled:opacity-50"
+          className="ui-btn ui-btn-primary"
         >
-          <Lock size={16} />
-          <span>{busy ? (lang === "vi" ? "Đang xử lý..." : "Wird gesperrt...") : (lang === "vi" ? "Xác nhận khóa kỳ công" : "Periode sperren")}</span>
+          <Lock size={15} aria-hidden="true" />
+          <span>
+            {busy ? (vi ? "Đang xử lý..." : "Wird gesperrt...") : (vi ? "Xác nhận khóa kỳ công" : "Periode sperren")}
+          </span>
         </button>
       </div>
-      {confirming && <Modal open busy={busy} onClose={() => setConfirming(false)}
-        title={lang === "vi" ? "Khóa kỳ chấm công?" : "Periode sperren?"}
-        description={lang === "vi" ? `Các bản ghi đến hết ngày ${lockDate} sẽ được khóa.` : `Die Einträge bis einschließlich ${lockDate} werden gesperrt.`}>
-        <div className="modal-footer"><button className="button button-secondary" disabled={busy} onClick={() => setConfirming(false)}>{lang === "vi" ? "Hủy" : "Abbrechen"}</button>
-        <button className="button" disabled={busy} onClick={handleLock}>{lang === "vi" ? "Khóa kỳ công" : "Periode sperren"}</button></div>
-      </Modal>}
+
+      <ConfirmModal
+        open={confirming}
+        busy={busy}
+        onClose={() => setConfirming(false)}
+        onConfirm={handleLock}
+        title={vi ? "Khóa kỳ chấm công?" : "Periode sperren?"}
+        description={
+          vi
+            ? `Các bảng công đã duyệt đến hết ngày ${lockDate} sẽ bị khóa vĩnh viễn cho kỳ lương.`
+            : `Alle freigegebenen Stundenzettel bis einschließlich ${lockDate} werden gesperrt.`
+        }
+        confirmLabel={vi ? "Khóa kỳ công" : "Periode sperren"}
+      />
     </div>
   );
 }
 
 function TimesheetDetailModal({
   item,
+  isSelf,
   onClose,
+  onResolved,
 }: {
   item: ReconciliationItem;
+  isSelf: boolean;
   onClose: () => void;
+  onResolved: () => void;
 }) {
   const { lang } = useI18n();
+  const notify = useNotice();
+  const vi = lang === "vi";
+  const [notesById, setNotesById] = useState<Record<number, string>>({});
+  const [busyExcId, setBusyExcId] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleResolve = async (exceptionId: number) => {
+    setBusyExcId(exceptionId);
+    setError(null);
+    try {
+      await resolveAttendanceException(exceptionId, notesById[exceptionId]?.trim() || undefined);
+      notify(vi ? "Đã giải quyết bất thường chấm công." : "Abweichung geklärt.");
+      onResolved();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusyExcId(null);
+    }
+  };
 
   return (
     <Modal
-      open={true}
-      wide={true}
-      title={lang === "vi" ? `Chi tiết đối soát: ${item.employeeName}` : `Abgleichdetails: ${item.employeeName}`}
+      open
+      wide
+      title={vi ? `Chi tiết đối soát: ${item.employeeName}` : `Abgleichdetails: ${item.employeeName}`}
       description={`${item.employeeCode} • ${item.workDate} • ${item.positionName}`}
       onClose={onClose}
     >
-      <div className="space-y-4 pt-1">
-        <div className="grid grid-cols-2 gap-3 text-xs">
-          <div className="p-3.5 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5">
-            <span className="text-slate-400 block font-semibold mb-1">
-              {lang === "vi" ? "Ca kế hoạch (Dienstplan)" : "Soll-Plan"}
+      <div className="modal-body space-y-4">
+        <ModalAlert tone="danger" message={error} onDismiss={() => setError(null)} />
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          <div className="ui-card">
+            <span className="text-[var(--muted)] block font-semibold mb-1">
+              {vi ? "Ca kế hoạch (Dienstplan)" : "Soll-Plan"}
             </span>
-            <div className="font-mono text-sm font-bold text-slate-800 dark:text-slate-200">
-              {item.plannedStartUtc ? `${berlinTime(item.plannedStartUtc)} - ${item.plannedEndUtc ? berlinTime(item.plannedEndUtc) : "—"}` : "Ngoài lịch"}
+            <div className="font-mono text-sm font-bold text-[var(--ink)]">
+              {item.plannedStartUtc
+                ? formatTimeRange(item.plannedStartUtc, item.plannedEndUtc)
+                : (vi ? "Ngoài lịch" : "Ungeplant")}
             </div>
-            <div className="text-slate-500 mt-1">{item.plannedBreakMinutes}m nghỉ quy định</div>
+            <div className="text-[var(--muted)] mt-1">
+              {item.plannedBreakMinutes}m {vi ? "nghỉ quy định" : "Soll-Pause"}
+            </div>
           </div>
 
-          <div className="p-3.5 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5">
-            <span className="text-slate-400 block font-semibold mb-1">
-              {lang === "vi" ? "Thực tế quẹt thẻ" : "Ist-Erfassung"}
+          <div className="ui-card">
+            <span className="text-[var(--muted)] block font-semibold mb-1">
+              {vi ? "Thực tế chấm công" : "Ist-Erfassung"}
             </span>
-            <div className="font-mono text-sm font-bold text-slate-800 dark:text-slate-200">
-              {item.actualStartUtc ? `${berlinTime(item.actualStartUtc)} - ${item.actualEndUtc ? berlinTime(item.actualEndUtc) : "—"}` : "Chưa có giờ ra"}
+            <div className="font-mono text-sm font-bold text-[var(--ink)]">
+              {item.actualStartUtc
+                ? formatTimeRange(item.actualStartUtc, item.actualEndUtc)
+                : (vi ? "Chưa có dữ liệu" : "Keine Daten")}
             </div>
-            <div className="text-slate-500 mt-1">{item.actualBreakMinutes}m nghỉ thực tế</div>
+            <div className="text-[var(--muted)] mt-1">
+              {formatDurationMinutes(item.workedMinutes)} ({item.actualBreakMinutes}m {vi ? "nghỉ" : "Pause"})
+            </div>
           </div>
         </div>
 
         {item.exceptions && item.exceptions.length > 0 && (
-          <div className="space-y-2">
-            <h4 className="text-xs font-bold text-amber-700 dark:text-amber-400 uppercase tracking-wider">
-              {lang === "vi" ? "Danh sách cảnh báo luật lao động" : "ArbZG-Abweichungen"}
+          <div className="space-y-2.5">
+            <h4 className="text-xs font-bold text-[var(--muted)] uppercase tracking-wider">
+              {vi ? "Danh sách cảnh báo luật lao động" : "ArbZG-Abweichungen"}
             </h4>
-            <div className="space-y-1.5">
-              {item.exceptions.map((ex) => (
-                <div
-                  key={ex.exceptionId}
-                  className="p-3 rounded-xl border border-amber-200 dark:border-amber-900/40 bg-amber-50/60 dark:bg-amber-950/20 text-xs flex items-start gap-2.5"
-                >
-                  <AlertTriangle size={16} className="text-amber-600 shrink-0 mt-0.5" />
-                  <div>
-                    <div className="font-bold text-amber-950 dark:text-amber-200">
-                      {lang === "vi" ? ex.descriptionVi : ex.descriptionDe}
+            <div className="space-y-2">
+              {item.exceptions.map((ex) => {
+                const isOpen = ex.status === "OPEN";
+                const canResolve = isOpen && !item.isLocked && !isSelf;
+                return (
+                  <div
+                    key={ex.exceptionId}
+                    className="ui-card space-y-2 text-xs border-l-4"
+                    style={{
+                      borderLeftColor: isOpen ? "var(--ops-warn)" : "var(--ops-accent)",
+                    }}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="flex items-start gap-2">
+                        {isOpen ? (
+                          <AlertTriangle size={15} className="text-[var(--ops-warn)] shrink-0 mt-0.5" aria-hidden="true" />
+                        ) : (
+                          <CheckCircle2 size={15} className="text-[var(--ops-accent)] shrink-0 mt-0.5" aria-hidden="true" />
+                        )}
+                        <div>
+                          <div className="font-bold text-[var(--ink)]">
+                            {vi ? ex.descriptionVi : ex.descriptionDe}
+                          </div>
+                          <div className="text-[var(--muted)] mt-0.5">
+                            {ex.exceptionType === "MISSING_CHECK_OUT"
+                              ? (vi ? "Thiếu Check-out (MISSING_CHECK_OUT)" : "Fehlender Check-out (MISSING_CHECK_OUT)")
+                              : ex.exceptionType === "OFFLINE_SYNC"
+                                ? (vi ? "Đồng bộ ngoại tuyến (OFFLINE_SYNC)" : "Offline-Synchronisation (OFFLINE_SYNC)")
+                                : ex.exceptionType === "GEOFENCE_OUT_OF_RANGE"
+                                  ? (vi ? "Ngoài vùng GPS Geofence" : "Außerhalb Geofence")
+                                  : ex.exceptionType === "GPS_UNAVAILABLE"
+                                    ? (vi ? "Không có tín hiệu GPS chính xác" : "GPS nicht verfügbar")
+                                    : ex.exceptionType === "FACE_VERIFICATION_FAILED"
+                                      ? (vi ? "Không khớp khuôn mặt / Liveness" : "Gesicht / Liveness fehlgeschlagen")
+                                      : ex.exceptionType === "BIOMETRIC_FALLBACK"
+                                        ? (vi ? "Dự phòng sinh trắc (ArbZG)" : "Biometrie-Fallback")
+                                        : ex.exceptionType}{" "}
+                            • {ex.severity} • {ex.status}
+                          </div>
+                        </div>
+                      </div>
+                      <StatusBadge
+                        tone={
+                          !isOpen
+                            ? "success"
+                            : ex.exceptionType === "MISSING_CHECK_OUT" || ex.severity === "CRITICAL"
+                              ? "danger"
+                              : "warn"
+                        }
+                      >
+                        {isOpen ? (vi ? "Đang mở" : "Offen") : (vi ? "Đã xử lý" : "Geklärt")}
+                      </StatusBadge>
                     </div>
-                    <div className="text-slate-500 dark:text-slate-400 mt-0.5">
-                      Loại: {ex.exceptionType} • Mức độ: {ex.severity} • Trạng thái: {ex.status}
-                    </div>
+
+                    {ex.resolutionNotes && (
+                      <div className="text-[var(--muted)] bg-[var(--surface-soft)] rounded-lg px-2.5 py-1.5">
+                        <span className="font-semibold">{vi ? "Ghi chú xử lý:" : "Klärungsnotiz:"} </span>
+                        {ex.resolutionNotes}
+                      </div>
+                    )}
+
+                    {isOpen && !item.isLocked && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <input
+                          type="text"
+                          aria-label={vi ? "Ghi chú xử lý bất thường" : "Klärungsnotiz"}
+                          disabled={!canResolve || busyExcId === ex.exceptionId}
+                          value={notesById[ex.exceptionId] ?? ""}
+                          onChange={(e) =>
+                            setNotesById((prev) => ({ ...prev, [ex.exceptionId]: e.target.value }))
+                          }
+                          placeholder={
+                            vi
+                              ? "Ghi chú xác minh (ví dụ: Đã bổ sung nghỉ bù / trưởng ca xác nhận)..."
+                              : "Bestätigungsnotiz eingeben..."
+                          }
+                          className="ui-input flex-1 min-w-[200px]"
+                        />
+                        <button
+                          type="button"
+                          disabled={!canResolve || busyExcId === ex.exceptionId}
+                          title={
+                            isSelf
+                              ? vi
+                                ? "Vi phạm SoD: Không thể tự xử lý bất thường của chính mình"
+                                : "SoD: Keine Selbstklärung"
+                              : ""
+                          }
+                          onClick={() => void handleResolve(ex.exceptionId)}
+                          className="ui-btn ui-btn-primary ui-btn-sm"
+                        >
+                          <Check size={14} aria-hidden="true" />
+                          <span>
+                            {busyExcId === ex.exceptionId
+                              ? (vi ? "Đang lưu..." : "Speichert...")
+                              : (vi ? "Xác nhận giải quyết" : "Als geklärt markieren")}
+                          </span>
+                        </button>
+                      </div>
+                    )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
+      </div>
 
-        <div className="flex justify-end pt-3 border-t border-slate-200 dark:border-white/10">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-5 py-2.5 rounded-xl border border-slate-300 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/5 font-semibold text-slate-700 dark:text-slate-300 text-sm transition cursor-pointer"
-          >
-            {lang === "vi" ? "Đóng" : "Schließen"}
-          </button>
-        </div>
+      <div className="modal-footer">
+        <button type="button" onClick={onClose} className="ui-btn ui-btn-secondary">
+          {vi ? "Đóng" : "Schließen"}
+        </button>
       </div>
     </Modal>
   );

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { ReducedMotionConfig, spring } from "@animate-ui/react/utils/motion";
 import { gsap } from "gsap";
@@ -35,16 +36,21 @@ import {
   FileCheck,
   CalendarDays,
   Coins,
+  ShieldAlert,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import {
   api,
   ApiError,
   dateDE,
+  getMyNotifications,
   initials,
+  translateAuditDetail,
+  type NotificationItem,
   type User,
   type Workspace,
 } from "./lib/api";
+import { nowTimestamp } from "./lib/work-time";
 import { EditButton, Empty, Loading, Modal, Press, Status } from "./components/experience";
 import { Login, MfaGate } from "./components/auth";
 import {
@@ -62,12 +68,16 @@ import { AttendanceView } from "./components/attendance";
 import { ReconciliationView } from "./components/reconciliation";
 import { LeaveView } from "./components/leave";
 import { AllowancesView } from "./components/allowances";
+import { ComplianceView } from "./components/compliance";
 import { EditorModal, type Editor } from "./components/editor";
-import { I18nProvider, useI18n, LanguageSwitcher } from "./lib/i18n";
+import { I18nProvider, LanguageSwitcher } from "./lib/i18n";
+import { useI18n } from "./lib/i18n-data";
+import { observeMultilineCells } from "./lib/table-layout";
 import "./App.css";
 import "./admin.css";
 import "./workspace.css";
-import { DutyHome, WorkspaceActions, workspaceKind, workspaceNames } from "./components/role-home";
+import { DutyHome, WorkspaceActions } from "./components/role-home";
+import { workspaceKind, workspaceNames } from "./lib/workspace-kind";
 import { NoticeContext } from "./lib/notice";
 export type Page =
   | "overview"
@@ -77,6 +87,7 @@ export type Page =
   | "reconciliation"
   | "leave"
   | "allowances"
+  | "compliance"
   | "branches"
   | "entities"
   | "people"
@@ -132,6 +143,13 @@ const navDefinition: {
     permission: "allowance.read",
   },
   {
+    page: "compliance",
+    deLabel: "Arbeitszeit-Compliance",
+    key: "nav.compliance",
+    icon: ShieldAlert,
+    permission: "compliance.read",
+  },
+  {
     page: "branches",
     deLabel: "Niederlassungen",
     key: "nav.branches",
@@ -171,7 +189,7 @@ const navDefinition: {
 const navigationGroups: { vi: string; de: string; pages: Page[] }[] = [
   { vi: "Vận hành", de: "Betrieb", pages: ["overview", "scheduling", "attendance", "leave"] },
   { vi: "Nhân sự & tổ chức", de: "Personal & Organisation", pages: ["workforce", "people", "branches", "entities"] },
-  { vi: "Giờ công & phụ cấp", de: "Arbeitszeit & Zuschläge", pages: ["reconciliation", "allowances"] },
+  { vi: "Giờ công & phụ cấp", de: "Arbeitszeit & Zuschläge", pages: ["reconciliation", "allowances", "compliance"] },
   { vi: "Quản trị hệ thống", de: "Systemverwaltung", pages: ["access", "activity", "security"] },
 ];
 const fromHash = (): Page =>
@@ -213,15 +231,25 @@ function Application() {
   const [notifications, setNotifications] = useState(false);
   const [resetLink, setResetLink] = useState("");
   const [history, setHistory] = useState<string | null>(null);
+  const [personalNotifs, setPersonalNotifs] = useState<NotificationItem[]>([]);
+  const [todayTs] = useState(nowTimestamp);
   const content = useRef<HTMLElement>(null);
   const needsMfa =
     !!user && (user.mfaEnabled || user.mfaRequired) && !user.mfaVerified;
+  const sessionKey = user
+    ? `${user.id}:${user.mfaEnabled}:${user.mfaRequired}:${user.mfaVerified}`
+    : "";
   const load = useCallback(async () => {
     try {
       const next = await api<Workspace>("/workspace");
       setData(next);
       setUser(next.user);
       setError("");
+      if (next.selfEmployeeId != null) {
+        getMyNotifications().then(setPersonalNotifs).catch(() => setPersonalNotifs([]));
+      } else {
+        setPersonalNotifs([]);
+      }
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
         setUser(null);
@@ -236,12 +264,44 @@ function Application() {
       .finally(() => setReady(true));
   }, []);
   useEffect(() => {
-    if (user && !needsMfa) void load();
-  }, [user?.id, needsMfa, load]);
+    if (!sessionKey || needsMfa) return;
+    let active = true;
+    api<Workspace>("/workspace")
+      .then((next) => {
+        if (!active) return;
+        setData(next);
+        setUser(next.user);
+        setError("");
+        if (next.selfEmployeeId != null) {
+          getMyNotifications()
+            .then((rows) => {
+              if (active) setPersonalNotifs(rows);
+            })
+            .catch(() => {
+              if (active) setPersonalNotifs([]);
+            });
+        } else {
+          setPersonalNotifs([]);
+        }
+      })
+      .catch((e) => {
+        if (!active) return;
+        if (e instanceof ApiError && e.status === 401) {
+          setUser(null);
+          setData(null);
+        } else {
+          setError((e as Error).message);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [sessionKey, needsMfa]);
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
     localStorage.setItem("atelier-theme", dark ? "dark" : "light");
   }, [dark]);
+  useEffect(() => observeMultilineCells(document.body), []);
   useEffect(() => {
     if (toast) {
       const id = setTimeout(() => setToast(""), 4500);
@@ -294,15 +354,28 @@ function Application() {
       await api("/auth/logout", "POST");
       setUser(null);
       setData(null);
+      setPersonalNotifs([]);
+      location.hash = "overview";
+      setPage("overview");
     } catch (e) {
       setToast((e as Error).message);
     }
   };
   if (!ready) return <Loading />;
   if (!user || new URLSearchParams(location.search).has("reset"))
-    return <Login onLogin={setUser} />;
+    return (
+      <Login
+        onLogin={(u) => {
+          setUser(u);
+          location.hash = "overview";
+          setPage("overview");
+        }}
+        dark={dark}
+        onToggleTheme={() => setDark((v) => !v)}
+      />
+    );
   if (needsMfa)
-    return <MfaGate user={user} onComplete={setUser} onLogout={logout} />;
+    return <MfaGate user={user} onComplete={setUser} onLogout={logout} dark={dark} onToggleTheme={() => setDark((v) => !v)} />;
   if (!data)
     return error ? (
       <div className="connection-state">
@@ -322,14 +395,20 @@ function Application() {
   const personal = kind === "employee" || kind === "kitchen";
   const activeBranch = data.branches.some(b => b.id === dutyBranch) ? dutyBranch : data.branches[0]?.id ?? "";
   const workspaceTitle = workspaceNames[kind][lang];
+  const canAccessPage = (item: { page: Page; permission?: string }) => {
+    if (item.permission && !has(item.permission)) return false;
+    if (item.page === "attendance") return data.selfEmployeeId != null || has("schedule.write") || has("biometric.read");
+    if (item.page === "leave") return data.selfEmployeeId != null || has("schedule.write") || has("workforce.write");
+    return true;
+  };
   const current = nav.find((n) => n.page === page)!;
-  const allowed = !current.permission || has(current.permission);
+  const allowed = canAccessPage(current);
   const date = new Intl.DateTimeFormat(lang === "vi" ? "vi-VN" : "de-DE", {
     day: "numeric",
     month: "long",
     year: "numeric",
     timeZone: "Europe/Berlin",
-  }).format(new Date());
+  }).format(todayTs);
   return (
     <NoticeContext.Provider value={setToast}><div className={`app-shell workspace-shell workspace-${kind}`} data-screen={page}>
       {mobile && (
@@ -358,7 +437,7 @@ function Application() {
         <div className="admin-nav-groups">
           {navigationGroups.map((group) => {
             const items = nav.filter((item) =>
-              group.pages.includes(item.page) && (!item.permission || has(item.permission))
+              group.pages.includes(item.page) && canAccessPage(item)
             );
             const label = items.length === 1 && items[0].page === "security"
               ? (lang === "vi" ? "Tài khoản cá nhân" : "Mein Konto")
@@ -428,14 +507,16 @@ function Application() {
             >
               {dark ? <Sun size={18} /> : <Moon size={18} />}
             </button>
-            {has("audit.read") && <button
-              className="icon-button notification-button"
-              aria-label={t("ui.notifications", "Aktivitäten anzeigen")}
-              onClick={() => setNotifications(true)}
-            >
-              <Bell size={18} />
-              {data.audit.length > 0 && <i />}
-            </button>}
+            {(has("audit.read") || data.selfEmployeeId != null) && (
+              <button
+                className="icon-button notification-button"
+                aria-label={t("ui.notifications", "Aktivitäten anzeigen")}
+                onClick={() => setNotifications(true)}
+              >
+                <Bell size={18} />
+                {(personalNotifs.some((n) => n.status === "UNREAD") || (has("audit.read") && data.audit.length > 0)) && <i />}
+              </button>
+            )}
             <span className="avatar avatar-small avatar-peach">
               {initials(user.name)}
             </span>
@@ -457,7 +538,15 @@ function Application() {
               <h1>{page === "overview"
                 ? (kind === "admin" ? (lang === "vi" ? "Tổng quan quản trị" : "Verwaltungsübersicht") : workspaceTitle)
                 : current.label}</h1>
-              {page !== "overview" && <p>{t(`sub.${page}`, current.label)}</p>}
+              {page !== "overview" && (
+                <p>
+                  {page === "scheduling" && !has("schedule.write")
+                    ? (lang === "vi"
+                        ? "Xem lịch trực đã công bố của bạn và gửi yêu cầu đổi ca / nhận ca trống."
+                        : "Ihre veröffentlichten Schichten einsehen und Schichttausch anfragen.")
+                    : t(`sub.${page}`, current.label)}
+                </p>
+              )}
             </div>
             <div className="heading-actions">
               {page === "overview" && has("audit.read") && (
@@ -588,24 +677,32 @@ function Application() {
                 </div>
               )}
               {page === "workforce" && (
-                <WorkforceView branches={data.branches} canEdit={has("workforce.write")} />
+                <WorkforceView branches={data.branches} canEdit={has("workforce.write")} onChanged={load} />
               )}
               {page === "scheduling" && (
-                <SchedulingView branches={data.branches} canManage={has("schedule.write")} selfEmployeeId={data.selfEmployeeId}
+                <SchedulingView branches={data.branches} locations={data.locations} canManage={has("schedule.write")} selfEmployeeId={data.selfEmployeeId}
                   selfPostings={data.selfPostings} selectedBranchId={activeBranch} setSelectedBranchId={setDutyBranch}
                   initialDay={scheduleDay} />
               )}
               {page === "attendance" && (
-                <AttendanceView branches={data.branches} canManage={has("schedule.write")} selfEmployeeId={data.selfEmployeeId} />
+                <AttendanceView
+                  branches={data.branches}
+                  canManage={has("schedule.write")}
+                  canReviewBiometrics={has("biometric.read") || has("biometric.review")}
+                  selfEmployeeId={data.selfEmployeeId}
+                />
               )}
               {page === "reconciliation" && (
-                <ReconciliationView branches={data.branches} currentUserId={user?.id} selfEmployeeId={data.selfEmployeeId} />
+                <ReconciliationView branches={data.branches} currentUserId={user?.id} selfEmployeeId={data.selfEmployeeId} userRoles={user.roles} />
               )}
               {page === "leave" && (
-                <LeaveView canReview={has("schedule.write")} canRecord={has("workforce.write")} canRequest={data.selfEmployeeId != null} />
+                <LeaveView canReview={has("schedule.write")} canRecord={has("workforce.write")} canRequest={data.selfEmployeeId != null} selfEmployeeId={data.selfEmployeeId} />
               )}
               {page === "allowances" && (
-                <AllowancesView branches={data.branches} />
+                <AllowancesView branches={data.branches} entities={data.entities} canManagePolicy={has("allowance.write")} />
+              )}
+              {page === "compliance" && (
+                <ComplianceView branches={data.branches} entities={data.entities} userRoles={user.roles} selfEmployeeId={data.selfEmployeeId} canSignOff={has("compliance.signoff")} />
               )}
               {page === "people" && (
                 <People
@@ -673,6 +770,30 @@ function Application() {
           </footer>
         </main>
       </div>
+      {personal && (
+        <nav
+          className="pwa-bottom-nav"
+          aria-label={lang === "vi" ? "Điều hướng nhanh nhân viên PWA" : "Mitarbeiter PWA Navigation"}
+        >
+          {([
+            ["attendance", Clock, lang === "vi" ? "Chấm công" : "Stempeln"],
+            ["overview", LayoutDashboard, lang === "vi" ? "Tổng quan" : "Start"],
+            ["scheduling", Calendar, lang === "vi" ? "Lịch ca" : "Schichten"],
+            ["leave", CalendarDays, lang === "vi" ? "Nghỉ phép" : "Urlaub"],
+            ["security", Fingerprint, lang === "vi" ? "Tài khoản" : "Konto"],
+          ] as [Page, LucideIcon, string][]).map(([targetPage, Icon, label]) => (
+            <button
+              key={targetPage}
+              type="button"
+              onClick={() => navigate(targetPage)}
+              className={`pwa-bottom-item ${page === targetPage ? "is-active" : ""}`}
+            >
+              <Icon size={18} />
+              <span>{label}</span>
+            </button>
+          ))}
+        </nav>
+      )}
       {editor && (
         <EditorModal
           editor={editor}
@@ -693,8 +814,8 @@ function Application() {
         drawer
         wide
       >
-        {selected && (
-          <BranchDetails branch={selected} data={data} onEdit={setEditor} />
+      {selected && (
+          <BranchDetails branch={selected} data={data} onEdit={(ed) => { setBranchId(null); setEditor(ed); }} />
         )}
       </Modal>
       <Modal
@@ -713,9 +834,9 @@ function Application() {
                 <div>
                   <b>{data.branches.find((b) => b.id === a.branchId)?.name}</b>
                   <p>
-                    {dateDE(a.validFrom)} — {dateDE(a.validTo)}
+                    {dateDE(a.validFrom, lang)} — {dateDE(a.validTo, lang)}
                   </p>
-                  <small>{a.reason}</small>
+                  <small>{translateAuditDetail(a.reason, lang)}</small>
                   {a.addressSnapshot && (
                     <small>
                       {a.addressSnapshot} ·{" "}
@@ -752,7 +873,7 @@ function Application() {
             {nav
               .filter(
                 (n) =>
-                  (!n.permission || has(n.permission)) &&
+                  canAccessPage(n) &&
                   n.label.toLowerCase().includes(query.toLowerCase()),
               )
               .map((n) => (
@@ -790,14 +911,47 @@ function Application() {
       <Modal
         open={notifications}
         onClose={() => setNotifications(false)}
-        title={lang === "vi" ? "Cập nhật gần đây" : "Neu im Arbeitsbereich"}
+        title={lang === "vi" ? "Thông báo & Cập nhật" : "Meldungen & Neuigkeiten"}
         description={
           lang === "vi"
-            ? "Các thay đổi mới nhất trong phạm vi quyền hạn của bạn"
-            : "Letzte Änderungen in Ihrem berechtigten Bereich"
+            ? "Thông báo lịch làm việc, đổi ca và nhật ký hoạt động gần đây"
+            : "Schichtmeldungen, Tauschanfragen und letzte Änderungen"
         }
+        wide
       >
-        <Activity data={data} limit={8} />
+        <div className="modal-body space-y-5">
+          {personalNotifs.length > 0 && (
+            <section className="space-y-2.5">
+              <h3 className="text-xs font-bold uppercase tracking-wider" style={{ color: "var(--muted)" }}>
+                {lang === "vi" ? "Thông báo cá nhân" : "Persönliche Benachrichtigungen"}
+              </h3>
+              <ul className="space-y-2">
+                {personalNotifs.map((n) => (
+                  <li key={n.notificationId} className="ui-card" style={{ padding: "0.75rem 1rem" }}>
+                    <div className="flex items-center justify-between gap-2">
+                      <b className="text-sm">{n.title}</b>
+                      <small style={{ color: "var(--muted)" }}>
+                        {new Date(n.createdAtUtc).toLocaleDateString(lang === "vi" ? "vi-VN" : "de-DE")}
+                      </small>
+                    </div>
+                    <p className="text-xs mt-1" style={{ color: "var(--muted)" }}>{n.message}</p>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {!has("audit.read") && personalNotifs.length === 0 && (
+            <Empty
+              title={lang === "vi" ? "Chưa có thông báo mới" : "Keine neuen Benachrichtigungen"}
+              text={
+                lang === "vi"
+                  ? "Các cập nhật về lịch ca và đơn từ của bạn sẽ hiển thị tại đây."
+                  : "Aktualisierungen zu Ihren Schichten und Anträgen erscheinen hier."
+              }
+            />
+          )}
+          {has("audit.read") && <Activity data={data} limit={8} />}
+        </div>
       </Modal>
       <Modal
         open={help}
@@ -866,24 +1020,31 @@ function Application() {
           </div>
         </div>
       </Modal>
-      <AnimatePresence>
-        {toast && !editor && (
-          <motion.div
-            role="status"
-            className="toast"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0, transition: { duration: 0.15 } }}
-            transition={spring.toast}
-          >
-            <Info size={18} aria-hidden="true" />
-            <span>{toast}</span>
-            <button aria-label={lang === "vi" ? "Đóng thông báo" : "Meldung schließen"} onClick={() => setToast("")}>
-              <X size={15} />
-            </button>
-          </motion.div>
+      {typeof document !== "undefined" &&
+        createPortal(
+          <AnimatePresence>
+            {toast && (
+              <motion.div
+                role="status"
+                className="toast"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 8, transition: { duration: 0.15 } }}
+                transition={spring.toast}
+              >
+                <Info size={18} aria-hidden="true" />
+                <span>{toast}</span>
+                <button
+                  aria-label={lang === "vi" ? "Đóng thông báo" : "Meldung schließen"}
+                  onClick={() => setToast("")}
+                >
+                  <X size={15} />
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body,
         )}
-      </AnimatePresence>
     </div></NoticeContext.Provider>
   );
 }

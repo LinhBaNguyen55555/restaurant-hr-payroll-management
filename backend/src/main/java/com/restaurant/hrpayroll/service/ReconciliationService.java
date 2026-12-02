@@ -21,10 +21,22 @@ public class ReconciliationService {
 
   private final Access access;
   private final LeaveService leave;
+  private final HolidayAllowanceService allowanceService;
+  private final AttendanceService attendanceService;
+  private final ComplianceService complianceService;
 
-  public ReconciliationService(Access access, LeaveService leave) {
+  public ReconciliationService(
+    Access access,
+    LeaveService leave,
+    HolidayAllowanceService allowanceService,
+    AttendanceService attendanceService,
+    ComplianceService complianceService
+  ) {
     this.access = access;
     this.leave = leave;
+    this.allowanceService = allowanceService;
+    this.attendanceService = attendanceService;
+    this.complianceService = complianceService;
   }
 
   public record ReconciliationKpiDto(
@@ -83,10 +95,19 @@ public class ReconciliationService {
     Boolean hasException,
     Boolean isLocked,
     Boolean recalculationRequired,
+    Double checkinDistanceMeters,
+    String checkinGeofenceStatus,
+    String checkinFaceStatus,
+    Double checkinFaceScore,
+    Double checkoutDistanceMeters,
+    String checkoutGeofenceStatus,
+    String checkoutFaceStatus,
+    Double checkoutFaceScore,
     List<AttendanceService.AttendanceExceptionDto> exceptions
   ) {}
 
   public ReconciliationKpiDto getKpis(String branchId, LocalDate from, LocalDate to) {
+    attendanceService.detectMissingCheckOuts(branchId, null);
     LocalDate start = (from != null) ? from : LocalDate.now(BERLIN_ZONE).minusDays(7);
     LocalDate end = (to != null) ? to : LocalDate.now(BERLIN_ZONE).plusDays(1);
 
@@ -133,6 +154,7 @@ public class ReconciliationService {
   }
 
   public List<ReconciliationItemDto> getReconciliationItems(String branchId, LocalDate from, LocalDate to, String filterStatus) {
+    attendanceService.detectMissingCheckOuts(branchId, null);
     LocalDate start = (from != null) ? from : LocalDate.now(BERLIN_ZONE).minusDays(7);
     LocalDate end = (to != null) ? to : LocalDate.now(BERLIN_ZONE).plusDays(1);
 
@@ -200,6 +222,14 @@ public class ReconciliationService {
         t.hasException,
         t.isLocked,
         t.recalculationRequired,
+        t.checkinDistanceMeters,
+        t.checkinGeofenceStatus,
+        t.checkinFaceStatus,
+        t.checkinFaceScore,
+        t.checkoutDistanceMeters,
+        t.checkoutGeofenceStatus,
+        t.checkoutFaceStatus,
+        t.checkoutFaceScore,
         exceptions
       );
     }).toList();
@@ -214,6 +244,9 @@ public class ReconciliationService {
     String reason,
     String evidenceUrl
   ) {
+    if (timesheetId == null) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Thiếu mã bảng chấm công.");
+    }
     if (reason == null || reason.trim().length() < 5) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Vui lòng nhập lý do điều chỉnh rõ ràng (tối thiểu 5 ký tự)!");
     }
@@ -234,6 +267,29 @@ public class ReconciliationService {
     int breakMinutes = reqBreakMins == null ? Objects.requireNonNullElse(ts.actualBreakMinutes, 0) : reqBreakMins;
     if (grossMinutes <= 0 || grossMinutes > 24 * 60 || breakMinutes < 0 || breakMinutes >= grossMinutes)
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Khoảng giờ hoặc thời lượng nghỉ sau điều chỉnh không hợp lệ.");
+
+    LocalDate newWorkDate = proposedStart.atZone(BERLIN_ZONE).toLocalDate();
+    Long lockedTargetCount = em.createQuery(
+      "SELECT COUNT(t) FROM AttendanceTimesheetEntity t WHERE t.branchId = :b AND t.workDate >= :d AND t.isLocked = TRUE",
+      Long.class
+    ).setParameter("b", ts.branchId).setParameter("d", newWorkDate).getSingleResult();
+    if (lockedTargetCount > 0) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "Ngày đề nghị điều chỉnh thuộc kỳ công đã khóa.");
+    }
+
+    Long overlapCount = em.createQuery("""
+      SELECT COUNT(t) FROM AttendanceTimesheetEntity t WHERE t.employeeId = :e AND t.timesheetId <> :curId
+      AND t.actualStartUtc < :end AND (t.actualEndUtc IS NULL OR t.actualEndUtc > :start)
+      """, Long.class)
+      .setParameter("e", employeeId)
+      .setParameter("curId", timesheetId)
+      .setParameter("start", proposedStart)
+      .setParameter("end", proposedEnd)
+      .getSingleResult();
+    if (overlapCount > 0) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "Khoảng giờ đề nghị điều chỉnh trùng với bảng công khác.");
+    }
+
     long pending = em.createQuery("""
       select count(r) from AttendanceChangeRequestEntity r where r.timesheetId=:id and r.status in ('PENDING','HR_ESCALATED')
       """, Long.class).setParameter("id", timesheetId).getSingleResult();
@@ -258,14 +314,23 @@ public class ReconciliationService {
     req.requestedStartUtc = reqStart;
     req.requestedEndUtc = reqEnd;
     req.requestedBreakMinutes = reqBreakMins;
-    req.reason = reason;
-    req.evidenceUrl = evidenceUrl;
+    req.reason = trunc(reason, 500);
+    req.evidenceUrl = (evidenceUrl != null && !evidenceUrl.isBlank()) ? trunc(evidenceUrl, 255) : null;
     req.deltaMinutes = delta;
     req.requiresHrEscalation = requiresHr;
     req.status = requiresHr ? "HR_ESCALATED" : "PENDING";
 
     em.persist(req);
     return req;
+  }
+
+  public List<ChangeRequestDto> getMyChangeRequests(Long employeeId) {
+    List<AttendanceChangeRequestEntity> list = em.createQuery(
+      "SELECT r FROM AttendanceChangeRequestEntity r WHERE r.employeeId = :e ORDER BY r.requestId DESC",
+      AttendanceChangeRequestEntity.class
+    ).setParameter("e", employeeId).setMaxResults(50).getResultList();
+    EmployeeEntity emp = em.find(EmployeeEntity.class, employeeId);
+    return toChangeRequestDtos(list, emp != null ? Map.of(employeeId, emp) : Map.of());
   }
 
   public List<ChangeRequestDto> getChangeRequests(String branchId, String statusFilter) {
@@ -281,8 +346,11 @@ public class ReconciliationService {
     }
 
     List<AttendanceChangeRequestEntity> list = q.getResultList();
-    Map<Long, EmployeeEntity> empMap = new HashMap<>();
+    return toChangeRequestDtos(list, new HashMap<>());
+  }
 
+  private List<ChangeRequestDto> toChangeRequestDtos(List<AttendanceChangeRequestEntity> list, Map<Long, EmployeeEntity> seedEmpMap) {
+    Map<Long, EmployeeEntity> empMap = new HashMap<>(seedEmpMap);
     return list.stream().map(r -> {
       EmployeeEntity emp = empMap.computeIfAbsent(r.employeeId, id -> em.find(EmployeeEntity.class, id));
       AttendanceTimesheetEntity ts = em.find(AttendanceTimesheetEntity.class, r.timesheetId);
@@ -353,6 +421,26 @@ public class ReconciliationService {
 
     if (Boolean.TRUE.equals(ts.isLocked) || !Objects.equals(ts.employeeId, req.employeeId))
       throw new ResponseStatusException(HttpStatus.CONFLICT, "Bảng công đã khóa hoặc không còn khớp với yêu cầu.");
+    Instant oldStart = ts.actualStartUtc;
+    Instant oldEnd = ts.actualEndUtc;
+    Instant newStart = req.requestedStartUtc != null ? req.requestedStartUtc : oldStart;
+    Instant newEnd = req.requestedEndUtc != null ? req.requestedEndUtc : oldEnd;
+    LocalDate oldWorkDate = ts.workDate;
+    LocalDate newWorkDate = newStart.atZone(BERLIN_ZONE).toLocalDate();
+
+    Long overlapCount = em.createQuery("""
+      SELECT COUNT(t) FROM AttendanceTimesheetEntity t WHERE t.employeeId = :e AND t.timesheetId <> :curId
+      AND t.actualStartUtc < :end AND (t.actualEndUtc IS NULL OR t.actualEndUtc > :start)
+      """, Long.class)
+      .setParameter("e", ts.employeeId)
+      .setParameter("curId", ts.timesheetId)
+      .setParameter("start", newStart)
+      .setParameter("end", newEnd)
+      .getSingleResult();
+    if (overlapCount > 0) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "Giờ mới sau điều chỉnh trùng với bảng công khác.");
+    }
+
     // Log adjustment audit
     AttendanceAdjustmentEntity adj = new AttendanceAdjustmentEntity();
     adj.timesheetId = ts.timesheetId;
@@ -361,22 +449,21 @@ public class ReconciliationService {
       .setParameter("id", ts.timesheetId).executeUpdate();
     em.createQuery("delete from WorkTimeSegmentEntity s where s.timesheetId=:id")
       .setParameter("id", ts.timesheetId).executeUpdate();
-    Instant oldStart = ts.actualStartUtc;
-    Instant oldEnd = ts.actualEndUtc;
     adj.adjustedByUserId = currentUserId;
     adj.oldStartUtc = oldStart;
-    adj.newStartUtc = req.requestedStartUtc != null ? req.requestedStartUtc : oldStart;
+    adj.newStartUtc = newStart;
     adj.oldEndUtc = oldEnd;
-    adj.newEndUtc = req.requestedEndUtc != null ? req.requestedEndUtc : oldEnd;
+    adj.newEndUtc = newEnd;
     adj.oldBreakMinutes = ts.actualBreakMinutes;
     adj.newBreakMinutes = req.requestedBreakMinutes != null ? req.requestedBreakMinutes : ts.actualBreakMinutes;
-    adj.reason = "Duyệt yêu cầu #" + req.requestId + ": " + (decisionNotes != null ? decisionNotes : req.reason);
+    adj.reason = trunc("Duyệt yêu cầu #" + req.requestId + ": " + (decisionNotes != null && !decisionNotes.isBlank() ? decisionNotes : req.reason), 500);
     em.persist(adj);
 
     // Apply changes to timesheet
     if (req.requestedStartUtc != null) ts.actualStartUtc = req.requestedStartUtc;
     if (req.requestedEndUtc != null) ts.actualEndUtc = req.requestedEndUtc;
     if (req.requestedBreakMinutes != null) ts.actualBreakMinutes = req.requestedBreakMinutes;
+    ts.workDate = newWorkDate;
 
     int workedMins = 0;
     int brk = (ts.actualBreakMinutes != null) ? ts.actualBreakMinutes : 0;
@@ -406,22 +493,54 @@ public class ReconciliationService {
       syncBreakRecords(ts, oldStart, oldEnd, brk);
     }
 
-    // Resolve prior open exceptions and re-validate ArbZG §3/§4 on updated timestamps
+    // Resolve outdated ArbZG exceptions and time-dependent attendance exceptions; re-check ArbZG §3/§4
     List<AttendanceExceptionEntity> openExceptions = em.createQuery(
       "SELECT x FROM AttendanceExceptionEntity x WHERE x.timesheetId = :ts AND x.status = 'OPEN'",
       AttendanceExceptionEntity.class
     ).setParameter("ts", ts.timesheetId).getResultList();
     Instant now = Instant.now();
+    boolean hasRemainingOpen = false;
     for (AttendanceExceptionEntity exc : openExceptions) {
-      exc.status = "RESOLVED";
-      exc.resolutionNotes = "Đã giải quyết qua duyệt điều chỉnh #" + req.requestId;
-      exc.resolvedByUserId = currentUserId;
-      exc.resolvedAtUtc = now;
+      boolean keepOpen = false;
+      if ("LATE_ARRIVAL".equals(exc.exceptionType) && req.requestedStartUtc == null && ts.lateMinutes > 15) {
+        keepOpen = true;
+      } else if ("EARLY_DEPARTURE".equals(exc.exceptionType) && req.requestedEndUtc == null && ts.earlyDepartureMinutes > 15) {
+        keepOpen = true;
+      }
+      if (keepOpen) {
+        hasRemainingOpen = true;
+      } else {
+        exc.status = "RESOLVED";
+        exc.resolutionNotes = "Đã giải quyết qua duyệt điều chỉnh #" + req.requestId;
+        exc.resolvedByUserId = currentUserId;
+        exc.resolvedAtUtc = now;
+      }
     }
-    ts.hasException = false;
+    ts.hasException = hasRemainingOpen;
     boolean hasViolation = applyArbZgChecks(ts, workedMins, brk);
 
-    if (hasViolation) {
+    if (!oldWorkDate.equals(newWorkDate)) {
+      long otherApprovedOnOldDate = em.createQuery(
+        "SELECT COUNT(t) FROM AttendanceTimesheetEntity t WHERE t.employeeId = :e AND t.branchId = :b AND t.workDate = :d AND t.status = 'APPROVED' AND t.timesheetId <> :curId",
+        Long.class
+      )
+      .setParameter("e", ts.employeeId)
+      .setParameter("b", ts.branchId)
+      .setParameter("d", oldWorkDate)
+      .setParameter("curId", ts.timesheetId)
+      .getSingleResult();
+      if (otherApprovedOnOldDate == 0) {
+        em.createQuery(
+          "DELETE FROM CompensatoryRestDayEntity c WHERE c.employeeId = :e AND c.branchId = :b AND c.relatedWorkDate = :d AND c.status IN ('PENDING','SCHEDULED')"
+        )
+        .setParameter("e", ts.employeeId)
+        .setParameter("b", ts.branchId)
+        .setParameter("d", oldWorkDate)
+        .executeUpdate();
+      }
+    }
+
+    if (hasViolation || hasRemainingOpen) {
       ts.status = "PENDING_APPROVAL";
       ts.approvedByUserId = null;
       ts.approvedAtUtc = null;
@@ -435,9 +554,10 @@ public class ReconciliationService {
     ts.updatedAtUtc = now;
 
     req.status = "APPROVED";
-    req.decisionNotes = decisionNotes;
+    req.decisionNotes = decisionNotes != null ? trunc(decisionNotes, 500) : null;
     req.decidedByUserId = currentUserId;
     req.decidedAtUtc = now;
+    complianceService.syncBranchCompliance(ts.branchId, ts.workDate.minusDays(1), ts.workDate);
 
     return req;
   }
@@ -553,7 +673,7 @@ public class ReconciliationService {
     }
 
     req.status = "REJECTED";
-    req.decisionNotes = decisionNotes != null ? decisionNotes : "Từ chối yêu cầu điều chỉnh";
+    req.decisionNotes = decisionNotes != null ? trunc(decisionNotes, 500) : "Từ chối yêu cầu điều chỉnh";
     req.decidedByUserId = currentUserId;
     req.decidedAtUtc = Instant.now();
 
@@ -568,6 +688,14 @@ public class ReconciliationService {
     AttendanceTimesheetEntity ts = em.find(AttendanceTimesheetEntity.class, timesheetId, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
     if (ts == null) {
       throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy bảng chấm công ID #" + timesheetId);
+    }
+
+    long pendingReqCount = em.createQuery(
+      "SELECT COUNT(r) FROM AttendanceChangeRequestEntity r WHERE r.timesheetId = :id AND r.status IN ('PENDING','HR_ESCALATED')",
+      Long.class
+    ).setParameter("id", timesheetId).getSingleResult();
+    if (pendingReqCount > 0) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "Bảng công đang có yêu cầu điều chỉnh chờ duyệt.");
     }
 
     if (Boolean.TRUE.equals(ts.isLocked) || !List.of("PENDING_APPROVAL", "ADJUSTED").contains(ts.status)
@@ -588,6 +716,7 @@ public class ReconciliationService {
     ts.approvedAtUtc = Instant.now();
     leave.recordRestObligations(ts);
     ts.updatedAtUtc = Instant.now();
+    complianceService.syncBranchCompliance(ts.branchId, ts.workDate.minusDays(1), ts.workDate);
     return ts;
   }
 
@@ -595,6 +724,7 @@ public class ReconciliationService {
     if (lockUpToDate == null) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Vui lòng chọn ngày chốt khóa kỳ công!");
     }
+    attendanceService.detectMissingCheckOuts(branchId, null);
 
     List<AttendanceTimesheetEntity> list = em.createQuery(
       "SELECT t FROM AttendanceTimesheetEntity t WHERE t.branchId = :b AND t.workDate <= :upTo AND t.isLocked = FALSE",
@@ -614,20 +744,29 @@ public class ReconciliationService {
       throw new ResponseStatusException(HttpStatus.CONFLICT, "Cần duyệt mọi bảng công của kỳ trước khi khóa.");
     Instant now = Instant.now();
     for (AttendanceTimesheetEntity t : list) {
+      if (Boolean.TRUE.equals(t.recalculationRequired)) {
+        allowanceService.calculateAllowancesForTimesheet(t.timesheetId);
+      }
       t.isLocked = true;
       t.updatedAtUtc = now;
     }
   }
 
-  public void resolveException(Long exceptionId, String notes, String currentUserId) {
-    AttendanceExceptionEntity exc = em.find(AttendanceExceptionEntity.class, exceptionId);
+  public void resolveException(Long exceptionId, String notes, String currentUserId, Long currentEmployeeId) {
+    AttendanceExceptionEntity exc = em.find(AttendanceExceptionEntity.class, exceptionId, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
     if (exc == null) {
       throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy bất thường chấm công ID #" + exceptionId);
     }
     var timesheet = em.find(AttendanceTimesheetEntity.class, exc.timesheetId, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
     if (timesheet == null || Boolean.TRUE.equals(timesheet.isLocked)) throw new ResponseStatusException(HttpStatus.CONFLICT, "Bảng công đã khóa hoặc không còn tồn tại.");
+    if (currentEmployeeId != null && currentEmployeeId.equals(timesheet.employeeId)) {
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Vi phạm SoD: Không thể tự giải quyết bất thường chấm công của chính mình!");
+    }
+    if (!"OPEN".equals(exc.status)) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "Bất thường chấm công này đã được xử lý.");
+    }
     exc.status = "RESOLVED";
-    exc.resolutionNotes = notes != null ? notes : "Quản lý đã xác minh và giải quyết";
+    exc.resolutionNotes = notes != null && !notes.isBlank() ? trunc(notes, 500) : "Quản lý đã xác minh và giải quyết";
     exc.resolvedByUserId = currentUserId;
     exc.resolvedAtUtc = Instant.now();
 
@@ -641,11 +780,14 @@ public class ReconciliationService {
     .getSingleResult();
 
     if (remaining == 0) {
-      AttendanceTimesheetEntity ts = em.find(AttendanceTimesheetEntity.class, exc.timesheetId);
-      if (ts != null) {
-        ts.hasException = false;
-      }
+      timesheet.hasException = false;
     }
+  }
+
+  private String trunc(String value, int max) {
+    if (value == null) return "";
+    String s = value.trim();
+    return s.length() > max ? s.substring(0, max) : s;
   }
 
 

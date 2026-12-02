@@ -1,444 +1,921 @@
-import { useDraftChanged, useDraftClose } from "./draft-close";
-import { useNotice } from "../lib/notice";
-import { useState, useEffect } from "react";
+import { useState, useEffect, type FormEvent } from "react";
+import { useDraftChanged, useDraftClose } from "../lib/draft-close";
 import {
   Clock,
-  LogIn,
-  LogOut,
-  Coffee,
   Play,
-  Calendar,
-  AlertTriangle,
-  FileEdit,
-  Plus,
-  Send,
+  Square,
+  Coffee,
   History,
-  ShieldAlert,
+  AlertTriangle,
+  Plus,
+  Edit3,
+  CheckCircle2,
+  FileText,
+  Users,
+  Camera,
+  MapPin,
+  ShieldCheck,
 } from "lucide-react";
 import {
   api,
-  getTimesheetAllowance,
-  type TimesheetAllowanceBreakdown,
+  approveBiometricProfile,
+  listBiometricProfiles,
+  rejectBiometricProfile,
+  revokeBiometricProfile,
+  scanMissingCheckouts,
+  getMyChangeRequests,
   type AttendanceStatus,
-  type Timesheet,
+  type AttendanceChangeRequest,
   type Branch,
   type EmployeeDto,
+  type FaceProfile,
+  type Timesheet,
 } from "../lib/api";
-import { useI18n } from "../lib/i18n";
+import {
+  BiometricConsentAndEnrollCard,
+  PwaFaceGpsModal,
+  PwaInstallBanner,
+  type ClockVerificationPayload,
+} from "./pwa-clockin";
+import {
+  addCalendarDays,
+  berlinDate,
+  berlinInstant,
+  berlinTime,
+  formatDurationMinutes,
+  nowTimestamp,
+} from "../lib/work-time";
+import { useI18n } from "../lib/i18n-data";
+import { useNotice } from "../lib/notice";
 import { Modal } from "./experience";
-import { addCalendarDays, berlinDate, berlinInstant, berlinTime } from "../lib/work-time";
+import {
+  FilterToolbar,
+  KpiCard,
+  KpiStrip,
+  ModalAlert,
+  PageHeroBar,
+  SegmentedTabs,
+  StatusBadge,
+} from "./ui/ops-primitives";
+
+const TS_STATUS_LABELS: Record<string, { vi: string; de: string }> = {
+  OPEN: { vi: "Đang mở", de: "Offen" },
+  PENDING_APPROVAL: { vi: "Chờ duyệt", de: "Ausstehend" },
+  APPROVED: { vi: "Đã duyệt", de: "Genehmigt" },
+  REJECTED: { vi: "Từ chối", de: "Abgelehnt" },
+  LOCKED: { vi: "Đã khóa", de: "Gesperrt" },
+};
+
+const EXCEPTION_LABELS: Record<string, { vi: string; de: string }> = {
+  MISSING_CHECK_OUT: { vi: "Thiếu Check-out (>4h/12h · CRITICAL)", de: "Fehlender Check-out (>4h/12h)" },
+  OFFLINE_SYNC: { vi: "Đồng bộ ngoại tuyến (Lệch giờ)", de: "Offline-Synchronisation (Zeitabweichung)" },
+  GEOFENCE_OUT_OF_RANGE: { vi: "Ngoài bán kính GPS", de: "Außerhalb Geofence" },
+  GPS_UNAVAILABLE: { vi: "Không có GPS chính xác", de: "GPS nicht verfügbar" },
+  FACE_VERIFICATION_FAILED: { vi: "Khuôn mặt không khớp / Liveness lỗi", de: "Gesichtsprüfung fehlgeschlagen" },
+  BIOMETRIC_FALLBACK: { vi: "Chấm công dự phòng (Fallback)", de: "ArbZG Biometrie-Fallback" },
+  LATE_CHECKIN: { vi: "Đi muộn", de: "Verspätung" },
+  EARLY_CHECKOUT: { vi: "Về sớm", de: "Vorzeitig" },
+  UNSCHEDULED_WORK: { vi: "Làm ngoài lịch", de: "Außerplanmäßig" },
+  MISSED_BREAK: { vi: "Thiếu giờ nghỉ", de: "Fehlende Pause" },
+  INSUFFICIENT_BREAK: { vi: "Nghỉ chưa đủ", de: "Kurze Pause" },
+  DAILY_LIMIT_EXCEEDED: { vi: "Vượt giới hạn ngày", de: "Tageslimit > 10h" },
+  REST_PERIOD_VIOLATION: { vi: "Thiếu nghỉ bù 11h", de: "Ruhezeit < 11h" },
+  MANUAL_ENTRY: { vi: "Nhập thủ công", de: "Manuell erfasst" },
+};
+
+const CHANGE_REQ_LABELS: Record<string, { vi: string; de: string }> = {
+  PENDING: { vi: "Chờ quản lý", de: "Ausstehend" },
+  HR_ESCALATED: { vi: "Chờ HR (>60m)", de: "HR-Eskalation" },
+  APPROVED: { vi: "Đã duyệt", de: "Genehmigt" },
+  REJECTED: { vi: "Đã từ chối", de: "Abgelehnt" },
+};
 
 export function AttendanceView({
-  branches, canManage, selfEmployeeId,
+  branches,
+  canManage,
+  canReviewBiometrics = false,
+  selfEmployeeId,
 }: {
   branches: Branch[];
   canManage: boolean;
+  canReviewBiometrics?: boolean;
   selfEmployeeId?: number | null;
 }) {
-  const { lang } = useI18n();
+  const { t, lang } = useI18n();
+  const vi = lang === "vi";
   const notify = useNotice();
+  const hasSelf = selfEmployeeId != null;
 
+  const [activeTab, setActiveTab] = useState<"my" | "biometrics" | "requests" | "team" | "biometricReview">(
+    hasSelf ? "my" : canManage ? "team" : "biometricReview",
+  );
   const [status, setStatus] = useState<AttendanceStatus | null>(null);
   const [timesheets, setTimesheets] = useState<Timesheet[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [myRequests, setMyRequests] = useState<AttendanceChangeRequest[]>([]);
+  const [branchTimesheets, setBranchTimesheets] = useState<Timesheet[]>([]);
+  const [bioProfiles, setBioProfiles] = useState<FaceProfile[]>([]);
+  const [selectedBranchId, setSelectedBranchId] = useState(branches[0]?.id ?? "");
+  const [teamFromDate, setTeamFromDate] = useState(() => addCalendarDays(berlinDate(), -7));
+  const [teamToDate, setTeamToDate] = useState(berlinDate);
+
   const [actionBusy, setActionBusy] = useState(false);
-  const [currentTime, setCurrentTime] = useState(new Date());
+  const [faceModalMode, setFaceModalMode] = useState<"CHECK_IN" | "CHECK_OUT" | null>(null);
+  const [bioBusyId, setBioBusyId] = useState<number | null>(null);
+  const [nowTs, setNowTs] = useState(nowTimestamp);
+  const [refreshTick, setRefreshTick] = useState(0);
 
-  // Modals
-  const [selectedTimesheetForChange, setSelectedTimesheetForChange] = useState<Timesheet | null>(null);
-  const [showManualModal, setShowManualModal] = useState(false);
-  const [allowance, setAllowance] = useState<TimesheetAllowanceBreakdown | null>(null);
+  const [selectedTimesheetForEdit, setSelectedTimesheetForEdit] = useState<Timesheet | null>(null);
+  const [showManualEntryModal, setShowManualEntryModal] = useState(false);
 
-  // Live Clock effect
+  const currentTab =
+    !hasSelf && (activeTab === "my" || activeTab === "biometrics" || activeTab === "requests")
+      ? (canManage ? "team" : "biometricReview")
+      : activeTab;
+
+  // Live minute ticker while checked in
   useEffect(() => {
-    const timer = setInterval(() => setCurrentTime(new Date()), 1000);
-    return () => clearInterval(timer);
+    const id = setInterval(() => {
+      setNowTs(nowTimestamp());
+    }, 15000);
+    return () => clearInterval(id);
   }, []);
 
-  const loadData = async () => {
-    if (!selfEmployeeId) { setLoading(false); return; }
-    try {
-      const s = await api<AttendanceStatus>("/attendance/status");
-      setStatus(s);
+  useEffect(() => {
+    if (!hasSelf) return;
+    let active = true;
+    Promise.all([
+      api<AttendanceStatus>("/attendance/status"),
+      api<Timesheet[]>("/attendance/my-timesheet"),
+      getMyChangeRequests().catch(() => []),
+    ])
+      .then(([stData, tsData, reqData]) => {
+        if (!active) return;
+        setStatus(stData);
+        setTimesheets(tsData);
+        setMyRequests(reqData);
+      })
+      .catch((e) => {
+        if (active) notify((e as Error).message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [hasSelf, selfEmployeeId, refreshTick, notify]);
 
-      const ts = await api<Timesheet[]>("/attendance/my-timesheet");
-      setTimesheets(ts);
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoading(false);
+  useEffect(() => {
+    if (!canManage || !selectedBranchId) return;
+    let active = true;
+    api<Timesheet[]>(
+      `/attendance/branch-timesheets?branchId=${encodeURIComponent(selectedBranchId)}&fromDate=${teamFromDate}&toDate=${teamToDate}`,
+    )
+      .then((res) => {
+        if (active) setBranchTimesheets(res);
+      })
+      .catch((e) => {
+        if (active) notify((e as Error).message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [canManage, selectedBranchId, teamFromDate, teamToDate, refreshTick, notify]);
+
+  useEffect(() => {
+    if (!canReviewBiometrics) return;
+    let active = true;
+    listBiometricProfiles(selectedBranchId || undefined)
+      .then((res) => {
+        if (active) setBioProfiles(res);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [canReviewBiometrics, selectedBranchId, refreshTick]);
+
+  const reloadAll = () => {
+    setNowTs(nowTimestamp());
+    setRefreshTick((n) => n + 1);
+  };
+
+  const genRequestId = () =>
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `att-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+  const OFFLINE_KEY = "atelier_offline_punches";
+  type OfflinePunch = {
+    clientRequestId: string;
+    endpoint: string;
+    payload: Record<string, unknown>;
+    queuedAtUtc: string;
+    successVi: string;
+    successDe: string;
+  };
+  const readOfflineQueue = (): OfflinePunch[] => {
+    try {
+      const raw = localStorage.getItem(OFFLINE_KEY);
+      return raw ? (JSON.parse(raw) as OfflinePunch[]) : [];
+    } catch {
+      return [];
+    }
+  };
+  const [offlineQueue, setOfflineQueue] = useState<OfflinePunch[]>(readOfflineQueue);
+  const [syncingOffline, setSyncingOffline] = useState(false);
+
+  const persistOfflineQueue = (next: OfflinePunch[]) => {
+    setOfflineQueue(next);
+    try {
+      localStorage.setItem(OFFLINE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage quota failures
+    }
+  };
+
+  const syncOfflinePunches = async () => {
+    const queue = readOfflineQueue();
+    if (queue.length === 0) return;
+    setSyncingOffline(true);
+    const remaining: OfflinePunch[] = [];
+    let synced = 0;
+    for (const item of queue) {
+      try {
+        await api(item.endpoint, "POST", { ...item.payload, isOfflineSync: true });
+        synced += 1;
+      } catch (err) {
+        const status = err && typeof err === "object" && "status" in err ? Number((err as { status: unknown }).status) : 0;
+        if (status === 0 || (typeof navigator !== "undefined" && !navigator.onLine)) {
+          remaining.push(item);
+        } else {
+          notify((err as Error).message);
+        }
+      }
+    }
+    persistOfflineQueue(remaining);
+    setSyncingOffline(false);
+    if (synced > 0) {
+      notify(
+        vi
+          ? `Đã đồng bộ ${synced} lượt chấm công ngoại tuyến (chống trùng UUID).`
+          : `${synced} Offline-Buchung(en) idempotent synchronisiert.`,
+      );
+      reloadAll();
     }
   };
 
   useEffect(() => {
-    loadData();
-  }, [selfEmployeeId]);
+    const onOnline = () => {
+      const queue = readOfflineQueue();
+      if (queue.length > 0) {
+        const event = new CustomEvent("atelier-offline-sync");
+        window.dispatchEvent(event);
+      }
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, []);
 
-  const handleCheckIn = async () => {
+  useEffect(() => {
+    const handler = () => {
+      void syncOfflinePunches();
+    };
+    window.addEventListener("atelier-offline-sync", handler);
+    return () => window.removeEventListener("atelier-offline-sync", handler);
+  });
+
+  const handleClock = async (
+    endpoint: string,
+    successVi: string,
+    successDe: string,
+    extraPayload?: ClockVerificationPayload,
+  ) => {
     setActionBusy(true);
+    const clientRequestId = genRequestId();
+    const clientEventTimeUtc = new Date().toISOString();
+    const basePayload: Record<string, unknown> = endpoint.includes("breaks/start")
+      ? { breakType: "STATUTORY_BREAK", clientRequestId, clientEventTimeUtc, isOfflineSync: false }
+      : { clientRequestId, clientEventTimeUtc, isOfflineSync: false, ...(extraPayload ?? {}) };
     try {
-      await api("/attendance/check-in", "POST", { source: "WEB_PORTAL" });
-      await loadData();
+      await api(endpoint, "POST", basePayload);
+      notify(vi ? successVi : successDe);
+      setFaceModalMode(null);
+      reloadAll();
     } catch (e) {
-      notify((e as Error).message);
+      const errStatus = e && typeof e === "object" && "status" in e ? Number((e as { status: unknown }).status) : 0;
+      const isOffline = errStatus === 0 || (typeof navigator !== "undefined" && !navigator.onLine);
+      if (isOffline) {
+        const item: OfflinePunch = {
+          clientRequestId,
+          endpoint,
+          payload: { ...basePayload, isOfflineSync: true },
+          queuedAtUtc: clientEventTimeUtc,
+          successVi,
+          successDe,
+        };
+        persistOfflineQueue([...readOfflineQueue(), item]);
+        setFaceModalMode(null);
+        notify(
+          vi
+            ? "Mất kết nối mạng: đã lưu tạm chấm công Khuôn mặt + GPS ngoại tuyến (AC09 UUID) và sẽ đồng bộ khi trực tuyến."
+            : "Offline-Modus: Gesichts-/GPS-Buchung zwischengespeichert.",
+        );
+      } else {
+        notify((e as Error).message);
+        throw e;
+      }
     } finally {
       setActionBusy(false);
     }
   };
 
-  const handleCheckOut = async () => {
-    setActionBusy(true);
+  const liveBreakMins = (() => {
+    if (!status?.isCheckedIn) return 0;
+    const baseBreak = status.currentBreakMinutes ?? 0;
+    if (status.isOnBreak && status.breakStartUtc) {
+      return Math.max(0, Math.floor((nowTs - Date.parse(status.breakStartUtc)) / 60000));
+    }
+    return baseBreak;
+  })();
+
+  const liveWorkedMins = (() => {
+    if (!status?.isCheckedIn || !status.actualStartUtc) return 0;
+    const grossSinceStart = Math.max(0, Math.floor((nowTs - Date.parse(status.actualStartUtc)) / 60000));
+    if (status.isOnBreak && status.breakStartUtc) {
+      const openBreak = Math.max(0, Math.floor((nowTs - Date.parse(status.breakStartUtc)) / 60000));
+      return Math.max(0, grossSinceStart - (status.currentBreakMinutes ?? 0) - openBreak);
+    }
+    return Math.max(status.workedMinutes ?? 0, Math.max(0, grossSinceStart - (status.currentBreakMinutes ?? 0)));
+  })();
+
+  const [scanningMissing, setScanningMissing] = useState(false);
+
+  const handleScanMissingCheckouts = async () => {
+    if (!selectedBranchId || scanningMissing) return;
+    setScanningMissing(true);
     try {
-      await api("/attendance/check-out", "POST", { source: "WEB_PORTAL" });
-      await loadData();
+      const res = await scanMissingCheckouts(selectedBranchId);
+      notify(
+        vi
+          ? `Đã quét thiếu Check-out: phát hiện ${res.flaggedCount} phiên bất thường (>4h sau ca / >12h mở).`
+          : `Check-out-Prüfung abgeschlossen: ${res.flaggedCount} Auffälligkeit(en) markiert.`,
+      );
+      reloadAll();
     } catch (e) {
       notify((e as Error).message);
     } finally {
-      setActionBusy(false);
+      setScanningMissing(false);
     }
   };
 
-  const handleStartBreak = async () => {
-    setActionBusy(true);
-    try {
-      await api("/attendance/breaks/start", "POST", { breakType: "STATUTORY_BREAK" });
-      await loadData();
-    } catch (e) {
-      notify((e as Error).message);
-    } finally {
-      setActionBusy(false);
-    }
-  };
-
-  const handleEndBreak = async () => {
-    setActionBusy(true);
-    try {
-      await api("/attendance/breaks/end", "POST", {});
-      await loadData();
-    } catch (e) {
-      notify((e as Error).message);
-    } finally {
-      setActionBusy(false);
-    }
-  };
-
-  const formatTimeStr = (iso: string | null) => {
-    if (!iso) return "--:--";
-    try {
-      return berlinTime(iso);
-    } catch {
-      return iso.slice(11, 16);
-    }
-  };
-
-  const formatHours = (minutes: number) => {
-    const h = Math.floor(minutes / 60);
-    const m = minutes % 60;
-    return `${h}h ${m < 10 ? "0" : ""}${m}m`;
-  };
+  const displayedTimesheets = currentTab === "team" ? branchTimesheets : timesheets;
 
   return (
-    <div className="space-y-6">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-
-        {canManage && branches.length > 0 && (        <button
-          onClick={() => setShowManualModal(true)}
-          className="self-start sm:self-center px-4 py-2.5 rounded-xl border border-slate-300 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/5 text-slate-700 dark:text-slate-200 font-semibold text-sm transition shadow-xs flex items-center gap-2 cursor-pointer"
-        >
-          <Plus size={16} />
-          <span>{lang === "vi" ? "Bổ sung giờ công thủ công" : "Manuelle Nacherfassung"}</span>
-        </button>)}
-      </div>
-
-      {!selfEmployeeId && <p role="status">{lang === "vi" ? "Tài khoản chưa liên kết hồ sơ nhân viên." : "Kein Mitarbeiterprofil mit diesem Konto verknüpft."}</p>}
-      {/* Digital Time Clock Widget */}
-      {selfEmployeeId != null && <>
-      <div className="p-6 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-emerald-950/20 shadow-sm relative overflow-hidden">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-          {/* Left: Clock & Status */}
-          <div className="space-y-2">
-            <div className="flex items-center gap-3">
-              <span
-                className={`w-3.5 h-3.5 rounded-full ${
-                  status?.isOnBreak
-                    ? "bg-amber-500 animate-pulse"
-                    : status?.isCheckedIn
-                    ? "bg-emerald-500 animate-pulse"
-                    : "bg-slate-400"
-                }`}
-              />
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                {status?.isOnBreak
-                  ? (lang === "vi" ? "Đang trong giờ nghỉ giải lao" : "In gesetzlicher Pause")
-                  : status?.isCheckedIn
-                  ? (lang === "vi" ? "Đang làm việc trong ca" : "Im aktiven Dienst")
-                  : (lang === "vi" ? "Chưa vào ca làm việc" : "Nicht eingestempelt")}
-              </span>
-            </div>
-
-            <div className="font-mono text-4xl sm:text-5xl font-extrabold text-slate-900 dark:text-white tracking-tight">
-              {currentTime.toLocaleTimeString("vi-VN", { timeZone: "Europe/Berlin", hour: "2-digit", minute: "2-digit", second: "2-digit" })}
-            </div>
-
-            <div className="text-xs text-slate-500 dark:text-slate-400 font-medium flex items-center gap-2">
-              <Calendar size={14} />
-              <span>
-                {currentTime.toLocaleDateString("vi-VN", {
-                  timeZone: "Europe/Berlin",
-                  weekday: "long",
-                  year: "numeric",
-                  month: "long",
-                  day: "numeric",
-                })}
-              </span>
-              <span>•</span>
-              <span>Europe/Berlin</span>
-            </div>
-
-            {status?.shiftInfo && (
-              <div className="mt-2 inline-flex items-center gap-2 px-3 py-1 rounded-lg text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/40">
-                <Clock size={13} />
-                <span>Ca hôm nay: {status.shiftInfo}</span>
-              </div>
-            )}
-          </div>
-
-          {/* Right: Actions */}
-          <div className="flex flex-wrap items-center gap-3">
-            {!status?.isCheckedIn ? (
-              <button
-                disabled={actionBusy}
-                onClick={handleCheckIn}
-                className="px-8 py-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white font-bold text-base shadow-lg shadow-emerald-700/20 hover:shadow-xl transition cursor-pointer flex items-center gap-3 disabled:opacity-50"
-              >
-                <LogIn size={20} />
-                <span>{actionBusy ? (lang === "vi" ? "Đang ghi nhận..." : "Wird erfasst...") : (lang === "vi" ? "Vào ca (Check-in)" : "Einstempeln")}</span>
-              </button>
-            ) : (
-              <>
-                {status.isOnBreak ? (
-                  <button
-                    disabled={actionBusy}
-                    onClick={handleEndBreak}
-                    className="px-6 py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow-md transition cursor-pointer flex items-center gap-2 disabled:opacity-50"
-                  >
-                    <Play size={18} />
-                    <span>{lang === "vi" ? "Tiếp tục làm việc (Resume)" : "Pause beenden"}</span>
-                  </button>
-                ) : (
-                  <button
-                    disabled={actionBusy}
-                    onClick={handleStartBreak}
-                    className="px-6 py-3.5 rounded-2xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 text-amber-900 dark:text-amber-200 font-bold text-sm shadow-xs transition cursor-pointer flex items-center gap-2 disabled:opacity-50"
-                  >
-                    <Coffee size={18} className="text-amber-600 dark:text-amber-400" />
-                    <span>{lang === "vi" ? "Nghỉ giải lao (Break)" : "Pause beginnen"}</span>
-                  </button>
-                )}
-
-                <button
-                  disabled={actionBusy}
-                  onClick={handleCheckOut}
-                  className="px-6 py-3.5 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm shadow-md shadow-rose-700/20 transition cursor-pointer flex items-center gap-2 disabled:opacity-50"
-                >
-                  <LogOut size={18} />
-                  <span>{lang === "vi" ? "Tan ca (Check-out)" : "Ausstempeln"}</span>
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-
-        {/* Live working duration banner when active */}
-        {status?.isCheckedIn && (
-          <div className="mt-5 pt-4 border-t border-slate-100 dark:border-white/5 flex flex-wrap items-center gap-6 text-xs text-slate-600 dark:text-slate-300">
-            <div>
-              <span className="text-slate-400">{lang === "vi" ? "Giờ vào thực tế: " : "Eingestempelt um: "}</span>
-              <span className="font-mono font-bold text-slate-800 dark:text-white">{formatTimeStr(status.actualStartUtc)}</span>
-            </div>
-            <div>
-              <span className="text-slate-400">{lang === "vi" ? "Thời gian đã làm: " : "Arbeitszeit: "}</span>
-              <span className="font-bold text-emerald-600 dark:text-emerald-400">{formatHours(status.workedMinutes || 0)}</span>
-            </div>
-            <div>
-              <span className="text-slate-400">{lang === "vi" ? "Tổng thời gian nghỉ: " : "Pausenzeit: "}</span>
-              <span className="font-bold text-amber-600 dark:text-amber-400">{status.currentBreakMinutes || 0}m</span>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Timesheets List */}
-      <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <History size={18} className="text-emerald-500" />
-            <span>{lang === "vi" ? "Bảng chấm công của tôi (Timesheet)" : "Meine Zeiterfassungen"}</span>
-          </h2>
-          <span className="text-xs text-slate-500 dark:text-slate-400">
-            {timesheets.length} {lang === "vi" ? "ngày làm việc gần nhất" : "Einträge"}
+    <div className="ui-page attendance-page">
+      {offlineQueue.length > 0 && (
+        <div className="ui-alert ui-alert-warn flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span>
+            {vi
+              ? `Có ${offlineQueue.length} lượt chấm công đang chờ đồng bộ ngoại tuyến (chống trùng AC09 UUID).`
+              : `${offlineQueue.length} Offline-Stempelbuchung(en) warten auf Synchronisation (AC09 UUID).`}
           </span>
+          <button
+            type="button"
+            disabled={syncingOffline}
+            onClick={() => void syncOfflinePunches()}
+            className="ui-btn ui-btn-primary ui-btn-sm"
+          >
+            {syncingOffline ? "…" : (vi ? "Đồng bộ ngay" : "Jetzt synchronisieren")}
+          </button>
         </div>
+      )}
+      {canManage && (
+        <PageHeroBar
+          actions={
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={scanningMissing || !selectedBranchId}
+                onClick={() => void handleScanMissingCheckouts()}
+                className="ui-btn ui-btn-secondary"
+              >
+                <AlertTriangle size={15} />
+                {scanningMissing
+                  ? (vi ? "Đang quét…" : "Prüft…")
+                  : (vi ? "Quét thiếu Check-out" : "Fehlende Check-outs prüfen")}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowManualEntryModal(true)}
+                className="ui-btn ui-btn-primary"
+              >
+                <Plus size={15} />
+                {vi ? "Bổ sung giờ công thủ công" : "Zeit manuell erfassen"}
+              </button>
+            </div>
+          }
+        />
+      )}
 
-        <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-emerald-950/20 overflow-hidden shadow-sm">
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse">
+      {(hasSelf || canManage || canReviewBiometrics) && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <SegmentedTabs
+            ariaLabel={t("nav.attendance")}
+            value={currentTab}
+            onChange={setActiveTab}
+            tabs={[
+              ...(hasSelf
+                ? [
+                    { id: "my" as const, label: vi ? "Chấm công của tôi" : "Meine Zeiterfassung", icon: Clock },
+                    { id: "biometrics" as const, label: vi ? "Khuôn mặt & DSGVO" : "Gesicht & DSGVO", icon: Camera },
+                    { id: "requests" as const, label: vi ? "Đơn sửa giờ đã gửi" : "Meine Anträge", icon: FileText, badge: myRequests.filter((r) => r.status === "PENDING" || r.status === "HR_ESCALATED").length },
+                  ]
+                : []),
+              ...(canManage
+                ? [{ id: "team" as const, label: vi ? "Bảng công chi nhánh" : "Team-Stundennachweise", icon: Users }]
+                : []),
+              ...(canReviewBiometrics
+                ? [{
+                    id: "biometricReview" as const,
+                    label: vi ? "Duyệt sinh trắc (DSGVO)" : "Biometrie-Prüfung",
+                    icon: ShieldCheck,
+                    badge: bioProfiles.filter((p) => p.status === "PENDING_APPROVAL").length || undefined,
+                  }]
+                : []),
+            ]}
+          />
+        </div>
+      )}
+
+      {currentTab === "biometrics" && hasSelf && (
+        <div className="space-y-4">
+          <PwaInstallBanner />
+          <BiometricConsentAndEnrollCard />
+        </div>
+      )}
+
+      {currentTab === "biometricReview" && canReviewBiometrics && (
+        <div className="space-y-4">
+          <FilterToolbar
+            left={
+              branches.length > 0 ? (
+                <select value={selectedBranchId} onChange={(e) => setSelectedBranchId(e.target.value)} className="ui-select">
+                  <option value="">{vi ? "Tất cả chi nhánh" : "Alle Niederlassungen"}</option>
+                  {branches.map((b) => (
+                    <option key={b.id} value={b.id}>{b.name}</option>
+                  ))}
+                </select>
+              ) : null
+            }
+            right={
+              <span className="text-xs font-medium" style={{ color: "var(--muted)" }}>
+                {vi ? `${bioProfiles.length} hồ sơ` : `${bioProfiles.length} Profile`}
+              </span>
+            }
+          />
+          <div className="ui-table-card">
+            <div className="ui-table-scroll">
+              <table className="ui-table">
+                <thead>
+                  <tr>
+                    <th>{vi ? "Nhân viên" : "Mitarbeitende"}</th>
+                    <th>{vi ? "Chi nhánh" : "Standort"}</th>
+                    <th>{vi ? "Đồng ý DSGVO Art. 9" : "DSGVO Einwilligung"}</th>
+                    <th>{vi ? "Trạng thái khuôn mặt" : "Gesichtsprofil"}</th>
+                    <th>{vi ? "Thao tác" : "Aktionen"}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {bioProfiles.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="text-center py-8" style={{ color: "var(--muted)" }}>
+                        {vi ? "Chưa có hồ sơ nhân sự nào trong phạm vi." : "Keine Profile im Bereich."}
+                      </td>
+                    </tr>
+                  ) : (
+                    bioProfiles.map((p) => {
+                      const isOwn = selfEmployeeId != null && selfEmployeeId === p.employeeId;
+                      return (
+                        <tr key={p.employeeId}>
+                          <td>
+                            <div className="font-semibold">{p.employeeName}</div>
+                            <div className="text-xs font-mono" style={{ color: "var(--muted)" }}>{p.employeeCode}</div>
+                          </td>
+                          <td className="text-xs">{p.branchName || p.branchId || "—"}</td>
+                          <td>
+                            <StatusBadge tone={p.consentGranted ? "success" : "neutral"}>
+                              {p.consentGranted ? (vi ? "Đã đồng ý" : "Erteilt") : (vi ? "Chưa / Đã rút" : "Keine / Widerrufen")}
+                            </StatusBadge>
+                          </td>
+                          <td>
+                            <StatusBadge
+                              tone={
+                                p.status === "ACTIVE"
+                                  ? "success"
+                                  : p.status === "PENDING_APPROVAL"
+                                    ? "warn"
+                                    : p.status === "REJECTED" || p.status === "REVOKED"
+                                      ? "danger"
+                                      : "neutral"
+                              }
+                            >
+                              {p.status} {p.sampleCount > 0 ? `(${p.sampleCount})` : ""}
+                            </StatusBadge>
+                          </td>
+                          <td>
+                            <div className="flex flex-wrap items-center justify-center gap-1.5">
+                              {p.status === "PENDING_APPROVAL" && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={isOwn || bioBusyId === p.employeeId}
+                                    title={isOwn ? (vi ? "Vi phạm SoD: Không thể tự duyệt hồ sơ của mình" : "SoD-Sperre") : ""}
+                                    onClick={async () => {
+                                      setBioBusyId(p.employeeId);
+                                      try {
+                                        await approveBiometricProfile(p.employeeId);
+                                        notify(vi ? "Đã kích hoạt hồ sơ khuôn mặt!" : "Profil aktiviert!");
+                                        reloadAll();
+                                      } catch (err) {
+                                        notify((err as Error).message);
+                                      } finally {
+                                        setBioBusyId(null);
+                                      }
+                                    }}
+                                    className="ui-btn ui-btn-primary ui-btn-sm"
+                                  >
+                                    {vi ? "Duyệt kích hoạt" : "Aktivieren"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isOwn || bioBusyId === p.employeeId}
+                                    onClick={async () => {
+                                      setBioBusyId(p.employeeId);
+                                      try {
+                                        await rejectBiometricProfile(p.employeeId);
+                                        notify(vi ? "Đã từ chối mẫu khuôn mặt." : "Profil abgelehnt.");
+                                        reloadAll();
+                                      } catch (err) {
+                                        notify((err as Error).message);
+                                      } finally {
+                                        setBioBusyId(null);
+                                      }
+                                    }}
+                                    className="ui-btn ui-btn-secondary ui-btn-sm"
+                                  >
+                                    {vi ? "Từ chối" : "Ablehnen"}
+                                  </button>
+                                </>
+                              )}
+                              {p.consentGranted && (
+                                <button
+                                  type="button"
+                                  disabled={bioBusyId === p.employeeId}
+                                  onClick={async () => {
+                                    setBioBusyId(p.employeeId);
+                                    try {
+                                      await revokeBiometricProfile(p.employeeId);
+                                      notify(vi ? "Đã thu hồi & xóa vector khuôn mặt (DSGVO Art. 17)." : "Biometrie widerrufen.");
+                                      reloadAll();
+                                    } catch (err) {
+                                      notify((err as Error).message);
+                                    } finally {
+                                      setBioBusyId(null);
+                                    }
+                                  }}
+                                  className="ui-btn ui-btn-danger ui-btn-sm"
+                                >
+                                  {vi ? "Thu hồi & Xóa" : "Widerrufen"}
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {currentTab === "my" && hasSelf && (
+        <>
+          <PwaInstallBanner />
+          <div className="ui-card flex flex-col lg:flex-row items-start lg:items-center justify-between gap-5">
+            <div className="space-y-2 min-w-0 max-w-full">
+              <div className="flex flex-wrap items-center gap-2">
+                <StatusBadge
+                  tone={status?.isOnBreak ? "warn" : status?.isCheckedIn ? "success" : "neutral"}
+                  icon={Clock}
+                >
+                  {status?.isOnBreak
+                    ? (vi ? "Đang nghỉ giải lao" : "In der Pause")
+                    : status?.isCheckedIn
+                      ? (vi ? "Đang trong ca làm việc" : "Im Dienst (eingestempelt)")
+                      : (vi ? "Chưa vào ca" : "Ausgestempelt")}
+                </StatusBadge>
+                {status?.shiftInfo && (
+                  <StatusBadge tone="info">
+                    {vi ? `Ca phân công: ${status.shiftInfo}` : `Dienstplan: ${status.shiftInfo}`}
+                  </StatusBadge>
+                )}
+                {status?.geofenceTarget && (
+                  <StatusBadge tone="info" icon={MapPin}>
+                    {status.geofenceTarget.branchName} · Geofence {status.geofenceTarget.radiusMeters}m ({status.geofenceTarget.mode})
+                  </StatusBadge>
+                )}
+                <StatusBadge
+                  tone={status?.faceProfileStatus === "ACTIVE" ? "success" : "warn"}
+                  icon={Camera}
+                >
+                  {vi ? `Khuôn mặt: ${status?.faceProfileStatus ?? "NOT_ENROLLED"}` : `Gesicht: ${status?.faceProfileStatus ?? "NOT_ENROLLED"}`}
+                </StatusBadge>
+              </div>
+              <div className="text-3xl font-bold font-mono tabular-nums tracking-tight">
+                {berlinTime(new Date(nowTs))} <span className="text-sm font-normal" style={{ color: "var(--muted)" }}>Europe/Berlin · {berlinDate(new Date(nowTs))}</span>
+              </div>
+              {status?.isCheckedIn && status.actualStartUtc && (
+                <p className="text-xs font-medium" style={{ color: "var(--muted)" }}>
+                  {vi ? `Vào ca lúc ${berlinTime(status.actualStartUtc)} · Làm thực tế: ${formatDurationMinutes(liveWorkedMins)} · Nghỉ: ${liveBreakMins}m` : `Beginn ${berlinTime(status.actualStartUtc)} · Arbeitszeit: ${formatDurationMinutes(liveWorkedMins)} · Pause: ${liveBreakMins}m`}
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              {!status?.isCheckedIn ? (
+                <button
+                  type="button"
+                  disabled={actionBusy}
+                  onClick={() => setFaceModalMode("CHECK_IN")}
+                  className="ui-btn ui-btn-primary"
+                >
+                  <Play size={15} />
+                  {vi ? "Check-in Khuôn mặt & GPS" : "Gesichts- & GPS-Check-in"}
+                </button>
+              ) : (
+                <>
+                  {!status.isOnBreak ? (
+                    <button
+                      type="button"
+                      disabled={actionBusy}
+                      onClick={() => void handleClock("/attendance/breaks/start", "Bắt đầu giờ nghỉ giải lao.", "Pause gestartet.")}
+                      className="ui-btn ui-btn-secondary"
+                    >
+                      <Coffee size={15} />
+                      {vi ? "Bắt đầu nghỉ" : "Pause starten"}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={actionBusy}
+                      onClick={() => void handleClock("/attendance/breaks/end", "Đã kết thúc giờ nghỉ.", "Pause beendet.")}
+                      className="ui-btn ui-btn-secondary"
+                    >
+                      <CheckCircle2 size={15} />
+                      {vi ? "Kết thúc nghỉ" : "Pause beenden"}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() => setFaceModalMode("CHECK_OUT")}
+                    className="ui-btn ui-btn-danger"
+                  >
+                    <Square size={14} />
+                    {vi ? "Check-out Khuôn mặt & GPS" : "Gesichts- & GPS-Check-out"}
+                  </button>
+                </>
+              )}
+              {status?.faceProfileStatus !== "ACTIVE" && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("biometrics")}
+                  className="ui-btn ui-btn-secondary"
+                >
+                  <Camera size={15} />
+                  {vi ? "Đăng ký khuôn mặt" : "Gesicht registrieren"}
+                </button>
+              )}
+            </div>
+          </div>
+
+          <PwaFaceGpsModal
+            open={faceModalMode !== null}
+            mode={faceModalMode ?? "CHECK_IN"}
+            status={status}
+            busy={actionBusy}
+            onClose={() => setFaceModalMode(null)}
+            onConfirm={async (verificationPayload) => {
+              if (faceModalMode === "CHECK_IN") {
+                await handleClock("/attendance/check-in", "Đã Check-in xác thực khuôn mặt & GPS!", "Eingestempelt (Gesicht & GPS).", verificationPayload);
+              } else {
+                await handleClock("/attendance/check-out", "Đã Check-out xác thực khuôn mặt & GPS!", "Ausgestempelt (Gesicht & GPS).", verificationPayload);
+              }
+            }}
+          />
+
+          <KpiStrip columns={3}>
+            <KpiCard label={vi ? "Giờ công hôm nay" : "Arbeitszeit heute"} value={status?.isCheckedIn ? formatDurationMinutes(liveWorkedMins) : "—"} icon={Clock} tone="brand" />
+            <KpiCard label={vi ? "Tổng giờ tháng gần nhất" : "Erfasste Nachweise (30T)"} value={timesheets.length} icon={History} tone="info" />
+            <KpiCard
+              label={vi ? "Cảnh báo chấm công" : "Ausnahmen"}
+              value={timesheets.filter((ts) => ts.hasException).length}
+              icon={AlertTriangle}
+              tone={timesheets.some((ts) => ts.hasException) ? "warn" : "success"}
+            />
+          </KpiStrip>
+        </>
+      )}
+
+      {currentTab === "team" && canManage && (
+        <FilterToolbar
+          left={
+            <>
+              <select value={selectedBranchId} onChange={(e) => setSelectedBranchId(e.target.value)} className="ui-select">
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>{b.name}</option>
+                ))}
+              </select>
+              <input type="date" value={teamFromDate} max={teamToDate} onChange={(e) => e.target.value && setTeamFromDate(e.target.value)} className="ui-input" />
+              <input type="date" value={teamToDate} min={teamFromDate} onChange={(e) => e.target.value && setTeamToDate(e.target.value)} className="ui-input" />
+            </>
+          }
+          right={
+            <span className="text-xs font-medium" style={{ color: "var(--muted)" }}>
+              {vi ? `${branchTimesheets.length} bảng công` : `${branchTimesheets.length} Nachweise`}
+            </span>
+          }
+        />
+      )}
+
+      {currentTab === "requests" ? (
+        <div className="ui-table-card">
+          <div className="ui-table-scroll">
+            <table className="ui-table">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-white/5 text-slate-600 dark:text-slate-400 font-semibold">
-                  <th scope="col" className="py-3.5 px-4">{lang === "vi" ? "Ngày làm việc" : "Datum"}</th>
-                  <th scope="col" className="py-3.5 px-4">{lang === "vi" ? "Ca kế hoạch" : "Dienstplan"}</th>
-                  <th scope="col" className="py-3.5 px-4">{lang === "vi" ? "Giờ vào" : "Kommen"}</th>
-                  <th scope="col" className="py-3.5 px-4">{lang === "vi" ? "Giờ ra" : "Gehen"}</th>
-                  <th scope="col" className="py-3.5 px-4">{lang === "vi" ? "Nghỉ giải lao" : "Pause"}</th>
-                  <th scope="col" className="py-3.5 px-4">{lang === "vi" ? "Tổng giờ làm" : "Gesamt"}</th>
-                  <th scope="col" className="py-3.5 px-4">{lang === "vi" ? "Trạng thái" : "Status"}</th>
-                  <th scope="col" className="py-3.5 px-4">{lang === "vi" ? "Thao tác" : "Aktion"}</th>
+                <tr>
+                  <th>{vi ? "Bảng công" : "Nachweis"}</th>
+                  <th>{vi ? "Giờ đề nghị" : "Beantragte Zeit"}</th>
+                  <th>{vi ? "Chênh lệch" : "Delta"}</th>
+                  <th>{vi ? "Lý do" : "Begründung"}</th>
+                  <th>{vi ? "Trạng thái" : "Status"}</th>
+                  <th>{vi ? "Phản hồi" : "Entscheidung"}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-white/5">
-                {loading ? (
+              <tbody>
+                {myRequests.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-12 text-slate-400 font-medium">
-                      {lang === "vi" ? "Đang tải bảng chấm công..." : "Lade Zeiterfassungen..."}
-                    </td>
-                  </tr>
-                ) : timesheets.length === 0 ? (
-                  <tr>
-                    <td colSpan={8} className="py-12 text-slate-400 font-medium">
-                      {lang === "vi" ? "Chưa có bản ghi chấm công nào." : "Keine Zeiteinträge vorhanden."}
+                    <td colSpan={6} className="text-center py-10" style={{ color: "var(--muted)" }}>
+                      {vi ? "Bạn chưa gửi yêu cầu điều chỉnh giờ công nào." : "Keine Änderungsanträge eingereicht."}
                     </td>
                   </tr>
                 ) : (
-                  timesheets.map((ts) => {
-                    const hasInsufficientBreak = ts.exceptions?.some((x) => x.exceptionType === "INSUFFICIENT_BREAK");
-                    const hasOvertimeExcess = ts.exceptions?.some((x) => x.exceptionType === "EXCESSIVE_WORK_HOURS");
-
-                    return (
-                      <tr key={ts.timesheetId} className="hover:bg-slate-50/50 dark:hover:bg-white/5 transition">
-                        <td className="py-3.5 px-4 font-semibold text-slate-900 dark:text-white">
-                          {ts.workDate}
-                        </td>
-                        <td className="py-3.5 px-4 text-slate-500 dark:text-slate-400">
-                          {ts.plannedStartUtc
-                            ? `${formatTimeStr(ts.plannedStartUtc)} - ${formatTimeStr(ts.plannedEndUtc)}`
-                            : (lang === "vi" ? "Ngoài lịch" : "Ungeplant")}
-                        </td>
-                        <td className="py-3.5 px-4 font-medium text-slate-800 dark:text-slate-200">
-                          {formatTimeStr(ts.actualStartUtc)}
-                          {ts.lateMinutes> 0 && (
-                            <span className="ml-1.5 text-rose-500 font-semibold" title={`Trễ ${ts.lateMinutes}m`}>
-                              (+{ts.lateMinutes}m)
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-4 font-medium text-slate-800 dark:text-slate-200">
-                          {formatTimeStr(ts.actualEndUtc)}
-                          {ts.earlyDepartureMinutes> 0 && (
-                            <span className="ml-1.5 text-amber-500 font-semibold" title={`Về sớm ${ts.earlyDepartureMinutes}m`}>
-                              (-{ts.earlyDepartureMinutes}m)
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-4 text-slate-700 dark:text-slate-300">
-                          <span className={hasInsufficientBreak ? "text-amber-600 dark:text-amber-400 font-bold" : ""}>
-                            {ts.actualBreakMinutes}m
-                          </span>
-                          {hasInsufficientBreak && (
-                            <span title="Chưa đủ thời gian nghỉ theo ArbZG §4">
-                              <AlertTriangle size={14} className="inline ml-1 text-amber-500" />
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
-                          <span className={hasOvertimeExcess ? "text-rose-600 dark:text-rose-400" : ""}>
-                            {formatHours(ts.workedMinutes)}
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <span
-                            className={`px-2.5 py-0.5 rounded-full font-bold inline-flex items-center gap-1 ${
-                              ts.status === "APPROVED"
-                                ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300"
-                                : ts.status === "LOCKED"
-                                ? "bg-slate-200 text-slate-800 dark:bg-white/10 dark:text-slate-300"
-                                : ts.hasException
-                                ? "bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300"
-                                : "bg-blue-100 text-blue-800 dark:bg-blue-950/80 dark:text-blue-300"
-                            }`}
-                          >
-                            {ts.status === "APPROVED"
-                              ? (lang === "vi" ? "Đã duyệt" : "Genehmigt")
-                              : ts.status === "LOCKED"
-                              ? (lang === "vi" ? "Đã khóa kỳ" : "Gesperrt")
-                              : ts.hasException
-                              ? (lang === "vi" ? "Cần đối soát" : "Prüfung")
-                              : (lang === "vi" ? "Chờ duyệt" : "Offen")}
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-4">
-                          {["APPROVED", "LOCKED"].includes(ts.status) && (
-                            <button type="button" className="px-2 py-1 font-semibold text-emerald-700 dark:text-emerald-300"
-                              onClick={() => getTimesheetAllowance(ts.timesheetId).then(setAllowance).catch((error: Error) => notify(error.message))}>
-                              SFN
-                            </button>
-                          )}
-                          <button
-                            disabled={ts.isLocked || !ts.actualEndUtc}
-                            onClick={() => setSelectedTimesheetForChange(ts)}
-                            className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/5 text-slate-700 dark:text-slate-300 font-semibold inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-40"
-                          >
-                            <FileEdit size={14} />
-                            <span>{lang === "vi" ? "Xin sửa giờ" : "Korrektur"}</span>
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })
+                  myRequests.map((req) => (
+                    <tr key={req.requestId}>
+                      <td className="font-mono text-xs">#{req.timesheetId}</td>
+                      <td className="font-mono text-xs">
+                        {req.requestedStartUtc ? berlinTime(req.requestedStartUtc) : "—"} – {req.requestedEndUtc ? berlinTime(req.requestedEndUtc) : "—"}
+                        {req.requestedBreakMinutes != null ? ` (${req.requestedBreakMinutes}m)` : ""}
+                      </td>
+                      <td>
+                        <StatusBadge tone={req.requiresHrEscalation ? "violet" : "info"}>
+                          {req.deltaMinutes}m {req.requiresHrEscalation ? "(HR)" : ""}
+                        </StatusBadge>
+                      </td>
+                      <td>
+                        <div className="ui-cell-prose max-w-[260px] mx-auto text-xs">{req.reason}</div>
+                      </td>
+                      <td>
+                        <StatusBadge
+                          tone={req.status === "APPROVED" ? "success" : req.status === "REJECTED" ? "danger" : req.status === "HR_ESCALATED" ? "violet" : "warn"}
+                        >
+                          {CHANGE_REQ_LABELS[req.status]?.[lang] ?? req.status}
+                        </StatusBadge>
+                      </td>
+                      <td className="text-xs" style={{ color: "var(--muted)" }}>
+                        <div className="ui-cell-prose max-w-[240px] mx-auto">{req.decisionNotes || "—"}</div>
+                      </td>
+                    </tr>
+                  ))
                 )}
               </tbody>
             </table>
           </div>
         </div>
-      </div>
+      ) : (
+        <div className="ui-table-card">
+          <div className="ui-table-scroll">
+            <table className="ui-table">
+              <thead>
+                <tr>
+                  {currentTab === "team" && <th>{vi ? "Nhân viên" : "Mitarbeitende"}</th>}
+                  <th>{vi ? "Ngày công" : "Datum"}</th>
+                  <th>{vi ? "Giờ thực tế" : "Ist-Zeit"}</th>
+                  <th>{vi ? "Nghỉ giải lao" : "Pausen"}</th>
+                  <th>{vi ? "Thực làm" : "Netto"}</th>
+                  <th>{vi ? "Trạng thái & Cảnh báo" : "Status & Hinweise"}</th>
+                  {currentTab === "my" && <th scope="col">{t("ui.actions")}</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {displayedTimesheets.length === 0 ? (
+                  <tr>
+                    <td colSpan={currentTab === "team" ? 6 : 6} className="text-center py-10" style={{ color: "var(--muted)" }}>
+                      {vi ? "Chưa có dữ liệu bảng chấm công." : "Keine Stundennachweise vorhanden."}
+                    </td>
+                  </tr>
+                ) : (
+                  displayedTimesheets.map((ts) => (
+                    <tr key={ts.timesheetId}>
+                      {currentTab === "team" && (
+                        <td>
+                          <div className="font-semibold">{ts.employeeName}</div>
+                          <div className="text-xs" style={{ color: "var(--muted)" }}>{ts.employeeCode}</div>
+                        </td>
+                      )}
+                      <td className="font-mono text-xs font-semibold">{ts.workDate}</td>
+                      <td className="font-mono text-xs tabular-nums">
+                        {ts.actualStartUtc ? berlinTime(ts.actualStartUtc) : "—"} – {ts.actualEndUtc ? berlinTime(ts.actualEndUtc) : "..."}
+                      </td>
+                      <td className="text-xs">
+                        <div className="font-semibold">{ts.actualBreakMinutes}m</div>
+                        {ts.breaks && ts.breaks.length > 0 && (
+                          <div style={{ color: "var(--muted)" }}>
+                            {ts.breaks.map((b) => `${berlinTime(b.startTimeUtc)}–${b.endTimeUtc ? berlinTime(b.endTimeUtc) : "…"}`).join(", ")}
+                          </div>
+                        )}
+                      </td>
+                      <td className="font-bold tabular-nums">{formatDurationMinutes(ts.workedMinutes)}</td>
+                      <td>
+                        <div className="flex flex-wrap gap-1.5 items-center">
+                          <StatusBadge tone={ts.status === "APPROVED" || ts.isLocked ? "success" : ts.status === "REJECTED" ? "danger" : "warn"}>
+                            {ts.isLocked ? (vi ? "Đã khóa" : "Gesperrt") : (TS_STATUS_LABELS[ts.status]?.[lang] ?? ts.status)}
+                          </StatusBadge>
+                          {ts.checkinGeofenceStatus && ts.checkinGeofenceStatus !== "NO_LOCATION_COORDS" && (
+                            <StatusBadge tone={ts.checkinGeofenceStatus === "IN_RANGE" ? "success" : "warn"} icon={MapPin}>
+                              {ts.checkinDistanceMeters != null ? `${Math.round(ts.checkinDistanceMeters)}m` : ts.checkinGeofenceStatus}
+                            </StatusBadge>
+                          )}
+                          {ts.checkinFaceStatus && ts.checkinFaceStatus !== "NOT_ENROLLED" && (
+                            <StatusBadge tone={ts.checkinFaceStatus === "MATCHED" ? "success" : "warn"} icon={Camera}>
+                              {ts.checkinFaceStatus}
+                              {ts.checkinFaceScore != null ? ` (${Math.round(ts.checkinFaceScore * 100)}%)` : ""}
+                            </StatusBadge>
+                          )}
+                          {ts.exceptions?.map((exc) => (
+                            <StatusBadge key={exc.exceptionId} tone={exc.status === "OPEN" ? "danger" : "neutral"}>
+                              {EXCEPTION_LABELS[exc.exceptionType]?.[lang] ?? exc.exceptionType}
+                            </StatusBadge>
+                          ))}
+                        </div>
+                      </td>
+                      {currentTab === "my" && (
+                        <td>
+                          {ts.actualEndUtc && !ts.isLocked ? (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedTimesheetForEdit(ts)}
+                              className="ui-btn ui-btn-secondary ui-btn-sm"
+                            >
+                              <Edit3 size={13} />
+                              {vi ? "Đề nghị sửa giờ" : "Korrektur"}
+                            </button>
+                          ) : (
+                            <span className="text-xs" style={{ color: "var(--muted)" }}>—</span>
+                          )}
+                        </td>
+                      )}
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
-      {/* Modal: Change Request (Xin điều chỉnh giờ công) */}
-      {selectedTimesheetForChange && (
+      {selectedTimesheetForEdit && (
         <ChangeRequestModal
-          timesheet={selectedTimesheetForChange}
-          onClose={() => setSelectedTimesheetForChange(null)}
+          timesheet={selectedTimesheetForEdit}
+          onClose={() => setSelectedTimesheetForEdit(null)}
           onSuccess={() => {
-            setSelectedTimesheetForChange(null);
-            loadData();
+            setSelectedTimesheetForEdit(null);
+            notify(vi ? "Đã gửi yêu cầu điều chỉnh giờ công." : "Änderungsantrag übermittelt.");
+            reloadAll();
           }}
         />
       )}
 
-      {allowance && (
-        <Modal open title={lang === "vi" ? "Phụ cấp SFN cá nhân" : "Meine SFN-Zuschläge"}
-          description={allowance.workDate} onClose={() => setAllowance(null)}>
-          <div className="space-y-2 text-sm">
-            <p>{lang === "vi" ? "Tổng phụ cấp" : "Zuschläge gesamt"} <strong>{Number(allowance.totalPaidAmountEur).toFixed(2)} €</strong></p>
-            {allowance.segments.map((segment) => (
-              <div key={segment.segmentId ?? segment.segmentStartBerlin} className="grid grid-cols-3 gap-2 border-t border-slate-200 pt-2 dark:border-white/10">
-                <span>{berlinTime(segment.segmentStartBerlin)}–{berlinTime(segment.segmentEndBerlin)}</span>
-                <span>{segment.calculationTrace}</span>
-                <span className="text-right">{Number(segment.paidAmountEur).toFixed(2)} €</span>
-              </div>
-            ))}
-          </div>
-        </Modal>
-      )}
-
-      {/* Modal: Manual Entry (Bổ sung giờ công thủ công) */}
-      </>}
-      {showManualModal && (
+      {showManualEntryModal && (
         <ManualEntryModal
           branches={branches}
-          onClose={() => setShowManualModal(false)}
+          initialBranchId={selectedBranchId}
+          onClose={() => setShowManualEntryModal(false)}
           onSuccess={() => {
-            setShowManualModal(false);
-            loadData();
+            setShowManualEntryModal(false);
+            notify(vi ? "Đã lưu bản ghi giờ công thủ công." : "Manuelle Arbeitszeit gespeichert.");
+            reloadAll();
           }}
         />
       )}
@@ -455,57 +932,61 @@ function ChangeRequestModal({
   onClose: () => void;
   onSuccess: () => void;
 }) {
-  const { lang } = useI18n();
-  const notify = useNotice();
+  const { t, lang } = useI18n();
+  const vi = lang === "vi";
+  const initialStart = timesheet.actualStartUtc ? berlinTime(timesheet.actualStartUtc) : "09:00";
+  const initialEnd = timesheet.actualEndUtc ? berlinTime(timesheet.actualEndUtc) : "17:00";
+  const initialBreak = timesheet.actualBreakMinutes ?? 30;
 
-  const [reqStart, setReqStart] = useState(timesheet.actualStartUtc ? berlinTime(timesheet.actualStartUtc) : "09:00");
-  const [reqEnd, setReqEnd] = useState(timesheet.actualEndUtc ? berlinTime(timesheet.actualEndUtc) : "17:00");
-  const [reqBreak, setReqBreak] = useState(timesheet.actualBreakMinutes ?? 30);
+  const [reqStart, setReqStart] = useState(initialStart);
+  const [reqEnd, setReqEnd] = useState(initialEnd);
+  const [reqBreak, setReqBreak] = useState(initialBreak);
   const [reason, setReason] = useState("");
+  const [evidenceUrl, setEvidenceUrl] = useState("");
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
 
-  const changed = useDraftChanged([reqStart, reqEnd, reqBreak, reason]);
+  const changed = useDraftChanged([reqStart, reqEnd, reqBreak, reason, evidenceUrl]);
   const { requestClose, confirmation } = useDraftClose(onClose, busy, () => changed);
 
-  // Calculate delta minutes for escalation preview
-  const originalDuration = timesheet.actualStartUtc && timesheet.actualEndUtc
-    ? Math.max(0, Math.floor((new Date(timesheet.actualEndUtc).getTime() - new Date(timesheet.actualStartUtc).getTime()) / 60000))
-    : 0;
+  const origDate = timesheet.workDate;
+  const origStartMs = timesheet.actualStartUtc ? Date.parse(timesheet.actualStartUtc) : 0;
+  const origEndMs = timesheet.actualEndUtc ? Date.parse(timesheet.actualEndUtc) : 0;
 
-  const [startH, startM] = reqStart.split(":").map(Number);
-  const [endH, endM] = reqEnd.split(":").map(Number);
-  const startTotal = startH * 60 + startM;
-  const endTotal = endH * 60 + endM;
-  const newDuration = Math.max(0, (endTotal < startTotal ? endTotal + 1440 : endTotal) - startTotal);
-  const deltaMinutes = Math.abs(newDuration - originalDuration);
-  const isEscalated = deltaMinutes > 60;
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!reason.trim()) {
-      notify(lang === "vi" ? "Vui lòng nhập lý do điều chỉnh giờ công!" : "Bitte Begründung angeben!");
-      return;
-    }
-    setBusy(true);
-
+  // Match backend ReconciliationService endpoint delta: |startDiff| + |endDiff| + |breakDiff|
+  const previewDelta = (() => {
     try {
-      const workDateStr = timesheet.workDate;
-      const startIso = berlinInstant(workDateStr, reqStart);
-      const endIso = berlinInstant(reqEnd < reqStart ? addCalendarDays(workDateStr, 1) : workDateStr, reqEnd);
+      const nextStartMs = Date.parse(berlinInstant(origDate, reqStart));
+      const nextEndDate = reqEnd < reqStart ? addCalendarDays(origDate, 1) : origDate;
+      const nextEndMs = Date.parse(berlinInstant(nextEndDate, reqEnd));
+      const startDiff = origStartMs ? Math.abs(Math.round((nextStartMs - origStartMs) / 60000)) : 0;
+      const endDiff = origEndMs ? Math.abs(Math.round((nextEndMs - origEndMs) / 60000)) : 0;
+      const breakDiff = Math.abs((Number(reqBreak) || 0) - initialBreak);
+      return startDiff + endDiff + breakDiff;
+    } catch {
+      return 0;
+    }
+  })();
 
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError("");
+    setBusy(true);
+    try {
+      const startIso = berlinInstant(origDate, reqStart);
+      const endIso = berlinInstant(reqEnd < reqStart ? addCalendarDays(origDate, 1) : origDate, reqEnd);
       await api("/reconciliation/change-requests", "POST", {
         timesheetId: timesheet.timesheetId,
         employeeId: timesheet.employeeId,
         requestedStartUtc: startIso,
         requestedEndUtc: endIso,
         requestedBreakMinutes: Number(reqBreak),
-        reason,
+        reason: reason.trim(),
+        evidenceUrl: evidenceUrl.trim() || null,
       });
-
-      notify(lang === "vi" ? "Đã gửi yêu cầu điều chỉnh giờ công thành công!" : "Korrekturantrag erfolgreich eingereicht!");
       onSuccess();
-    } catch (e) {
-      notify((e as Error).message);
+    } catch (err) {
+      setError((err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -513,132 +994,57 @@ function ChangeRequestModal({
 
   return (
     <Modal
-      open={true}
-      wide={true}
-      title={lang === "vi" ? "Yêu cầu điều chỉnh giờ công" : "Antrag auf Zeitanpassung"}
-      description={
-        lang === "vi"
-          ? "Gửi đơn giải trình điều chỉnh thời gian làm việc hoặc giờ nghỉ khi có sự cố, quên quẹt thẻ hoặc lỗi thiết bị."
-          : "Nachträgliche Zeitanpassung bei Versäumnis, technischem Ausfall oder Sonderfällen."
-      }
-      onClose={requestClose} busy={busy}
+      open
+      wide
+      busy={busy}
+      title={vi ? "Đề nghị điều chỉnh giờ chấm công" : "Korrektur der Arbeitszeit beantragen"}
+      description={`${timesheet.workDate} · ${vi ? "Gốc" : "Original"}: ${initialStart}–${initialEnd} (${initialBreak}m)`}
+      onClose={requestClose}
     >
-      <form onSubmit={handleSubmit} className="space-y-4 pt-1">
-        {/* Summary Card */}
-        <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 flex items-center justify-between text-sm">
-          <div>
-            <div className="font-bold text-slate-900 dark:text-white">
-              {lang === "vi" ? "Ngày làm việc: " : "Arbeitstag: "} {timesheet.workDate}
-            </div>
-            <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              {lang === "vi" ? "Giờ quẹt thẻ gốc (Berlin): " : "Ursprünglich (Berlin): "}
-              {timesheet.actualStartUtc ? berlinTime(timesheet.actualStartUtc) : "--:--"} →{" "}
-              {timesheet.actualEndUtc ? berlinTime(timesheet.actualEndUtc) : "--:--"} ({timesheet.actualBreakMinutes}m nghỉ)
-            </div>
-          </div>
-          <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-200 text-slate-800 dark:bg-white/10 dark:text-slate-300">
-            {timesheet.status}
-          </span>
-        </div>
+      <form onSubmit={submit}>
+        <div className="modal-body space-y-4">
+          <ModalAlert tone="danger" message={error} onDismiss={() => setError("")} />
 
-        {/* Inputs */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div>
-            <label htmlFor="attendance-reqStart" className="text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-              {lang === "vi" ? "Giờ vào đề xuất *" : "Kommen soll *"}
-            </label>
-            <input id="attendance-reqStart"
-              type="time"
-              required
-              value={reqStart}
-              onChange={(e) => setReqStart(e.target.value)}
-              className="w-full h-11 px-3.5 text-sm font-medium rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-white/5 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="attendance-reqEnd" className="text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-              {lang === "vi" ? "Giờ ra đề xuất *" : "Gehen soll *"}
-            </label>
-            <input id="attendance-reqEnd"
-              type="time"
-              required
-              value={reqEnd}
-              onChange={(e) => setReqEnd(e.target.value)}
-              className="w-full h-11 px-3.5 text-sm font-medium rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-white/5 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="attendance-reqBreak" className="text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-              {lang === "vi" ? "Phút nghỉ đề xuất *" : "Pause soll (Min.) *"}
-            </label>
-            <input id="attendance-reqBreak"
-              type="number"
-              min="0"
-              max="180"
-              required
-              value={reqBreak}
-              onChange={(e) => setReqBreak(Number(e.target.value))}
-              className="w-full h-11 px-3.5 text-sm font-medium rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-white/5 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
-            />
-          </div>
-        </div>
-
-        {/* Reason */}
-        <div>
-          <label htmlFor="attendance-reason" className="text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-              {lang === "vi" ? "Lý do điều chỉnh (bắt buộc) *" : "Begründung (Pflichtfeld) *"}
-            </label>
-          <textarea id="attendance-reason"
-            required
-            rows={3}
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            placeholder={
-              lang === "vi"
-                ? "Ví dụ: Quên quẹt thẻ khi vào ca, có xác nhận từ bếp trưởng..."
-                : "Z.B. Einstempeln vergessen, Bestätigung durch Schichtleitung liegt vor..."
-            }
-            className="w-full p-3 text-sm font-medium rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-white/5 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 resize-none"
-          />
-        </div>
-
-        {/* Escalation notice if > 60m */}
-        {isEscalated && (
-          <div className="p-3.5 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 text-xs flex items-start gap-2.5">
-            <ShieldAlert size={18} className="text-amber-600 shrink-0 mt-0.5" />
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <div className="font-bold">
-                {lang === "vi"
-                  ? `Chênh lệch thời gian ${deltaMinutes} phút (> 60 phút)`
-                  : `Zeitabweichung ${deltaMinutes} Minuten (> 60 Min.)`}
-              </div>
-              <div className="mt-0.5 text-slate-600 dark:text-slate-400">
-                {lang === "vi"
-                  ? "Theo quy tắc US-026, yêu cầu chênh lệch trên 60 phút sẽ tự động được chuyển lên cấp HR xác minh bổ sung."
-                  : "Gemäß US-026 wird dieser Antrag zur HR-Prüfung eskaliert."}
-              </div>
+              <label htmlFor="attendance-reqStart" className="ui-field-label">{vi ? "Giờ vào mới *" : "Neuer Beginn *"}</label>
+              <input id="attendance-reqStart" type="time" required value={reqStart} onChange={(e) => setReqStart(e.target.value)} className="ui-input w-full" />
+            </div>
+            <div>
+              <label htmlFor="attendance-reqEnd" className="ui-field-label">{vi ? "Giờ ra mới *" : "Neues Ende *"}</label>
+              <input id="attendance-reqEnd" type="time" required value={reqEnd} onChange={(e) => setReqEnd(e.target.value)} className="ui-input w-full" />
+            </div>
+            <div>
+              <label htmlFor="attendance-reqBreak" className="ui-field-label">{vi ? "Nghỉ giải lao (phút)" : "Pause (Min.)"}</label>
+              <input id="attendance-reqBreak" type="number" min="0" value={reqBreak} onChange={(e) => setReqBreak(Number(e.target.value))} className="ui-input w-full" />
             </div>
           </div>
-        )}
 
-        {/* Action Buttons */}
-        <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200 dark:border-white/10">
-          <button
-            type="button"
-            onClick={requestClose} disabled={busy}
-            className="px-5 py-2.5 rounded-xl border border-slate-300 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/5 font-semibold text-slate-700 dark:text-slate-300 text-sm transition cursor-pointer"
-          >
-            {lang === "vi" ? "Hủy bỏ" : "Abbrechen"}
+          <div className={`ui-alert ${previewDelta > 60 ? "ui-alert-warn" : "ui-alert-info"}`}>
+            <AlertTriangle size={16} className="shrink-0 mt-0.5" />
+            <span>
+              {vi
+                ? `Tổng chênh lệch điều chỉnh: ${previewDelta} phút.${previewDelta > 60 ? " Vượt 60 phút → yêu cầu HR/Admin phê duyệt." : " Trong phạm vi quản lý trực tiếp duyệt."}`
+                : `Gesamtabweichung: ${previewDelta} Min.${previewDelta > 60 ? " Über 60 Min. → HR-/Admin-Freigabe erforderlich." : " Im Rahmen der Standortleitung."}`}
+            </span>
+          </div>
+
+          <div>
+            <label htmlFor="attendance-reason" className="ui-field-label">{vi ? "Lý do chi tiết (tối thiểu 5 ký tự) *" : "Begründung (mind. 5 Zeichen) *"}</label>
+            <textarea id="attendance-reason" rows={3} required minLength={5} value={reason} onChange={(e) => setReason(e.target.value)} className="ui-textarea w-full" />
+          </div>
+
+          <div>
+            <label htmlFor="attendance-evidence" className="ui-field-label">{vi ? "Liên kết minh chứng (tùy chọn)" : "Nachweis-URL (optional)"}</label>
+            <input id="attendance-evidence" type="url" value={evidenceUrl} onChange={(e) => setEvidenceUrl(e.target.value)} placeholder="https://…" className="ui-input w-full" />
+          </div>
+        </div>
+        <div className="modal-footer">
+          <button type="button" onClick={requestClose} disabled={busy} className="ui-btn ui-btn-secondary">
+            {t("ui.cancel")}
           </button>
-          <button
-            type="submit"
-            disabled={busy}
-            className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white font-semibold text-sm shadow-md transition cursor-pointer flex items-center gap-2 disabled:opacity-50"
-          >
-            <Send size={16} />
-            <span>{busy ? (lang === "vi" ? "Đang gửi..." : "Wird gesendet...") : (lang === "vi" ? "Gửi yêu cầu điều chỉnh" : "Antrag einreichen")}</span>
+          <button type="submit" disabled={busy} className="ui-btn ui-btn-primary">
+            {busy ? t("ui.saving") : (vi ? "Gửi đề nghị điều chỉnh" : "Antrag absenden")}
           </button>
         </div>
       </form>
@@ -649,70 +1055,70 @@ function ChangeRequestModal({
 
 function ManualEntryModal({
   branches,
+  initialBranchId,
   onClose,
   onSuccess,
 }: {
   branches: Branch[];
+  initialBranchId: string;
   onClose: () => void;
   onSuccess: () => void;
 }) {
-  const { lang } = useI18n();
-  const notify = useNotice();
-
+  const { t, lang } = useI18n();
+  const vi = lang === "vi";
+  const [branchId, setBranchId] = useState(initialBranchId || branches[0]?.id || "");
   const [employees, setEmployees] = useState<EmployeeDto[]>([]);
-  const [branchId, setBranchId] = useState<string>(branches[0]?.id ?? "");
   const [employeeId, setEmployeeId] = useState<number>(0);
-  const [workDate, setWorkDate] = useState(berlinDate());
+  const [workDate, setWorkDate] = useState(berlinDate);
   const [startTime, setStartTime] = useState("09:00");
-  const [endTime, setEndTime] = useState("17:00");
-  const [breakMins, setBreakMins] = useState(30);
-  const [breakStart, setBreakStart] = useState("");
+  const [endTime, setEndTime] = useState("17:30");
+  const [breakMinutes, setBreakMinutes] = useState(30);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const changed = useDraftChanged([branchId, employeeId, workDate, startTime, endTime, breakMinutes, reason]);
+  const { requestClose, confirmation } = useDraftClose(onClose, busy, () => changed);
 
   useEffect(() => {
-    setEmployees([]);
-    setEmployeeId(0);
     if (!branchId) return;
-    let cancelled = false;
-    api<EmployeeDto[]>("/workforce/employees?branchId=" + encodeURIComponent(branchId))
-      .then((list) => {
-        if (!cancelled && list.length > 0) {
-          setEmployees(list);
-          setEmployeeId(list[0].employeeId);
-        }
+    let active = true;
+    api<EmployeeDto[]>(`/workforce/employees?branchId=${encodeURIComponent(branchId)}&status=ACTIVE`)
+      .then((res) => {
+        if (!active) return;
+        setEmployees(res);
+        setEmployeeId(res[0]?.employeeId ?? 0);
       })
-      .catch((err) => { if (!cancelled) console.error(err); });
-    return () => { cancelled = true; };
+      .catch(() => {
+        if (active) {
+          setEmployees([]);
+          setEmployeeId(0);
+        }
+      });
+    return () => {
+      active = false;
+    };
   }, [branchId]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!reason.trim()) {
-      notify(lang === "vi" ? "Bắt buộc phải nhập lý do bổ sung giờ công!" : "Bitte Begründung angeben!");
-      return;
-    }
+    setError("");
     setBusy(true);
-
     try {
       const startIso = berlinInstant(workDate, startTime);
       const endIso = berlinInstant(endTime < startTime ? addCalendarDays(workDate, 1) : workDate, endTime);
-
       await api("/attendance/manual-entry", "POST", {
         branchId,
         employeeId,
         workDate,
         startUtc: startIso,
         endUtc: endIso,
-        breakMinutes: breakMins,
-        breakStartUtc: breakMins > 0 && breakStart ? berlinInstant(breakStart < startTime && endTime < startTime ? addCalendarDays(workDate, 1) : workDate, breakStart) : undefined,
-        reason,
+        breakMinutes: Number(breakMinutes),
+        reason: reason.trim(),
       });
-
-      notify(lang === "vi" ? "Bổ sung giờ công thủ công thành công!" : "Manuelle Zeiterfassung erfolgreich hinzugefügt!");
       onSuccess();
-    } catch (e) {
-      notify((e as Error).message);
+    } catch (err) {
+      setError((err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -720,152 +1126,75 @@ function ManualEntryModal({
 
   return (
     <Modal
-      open={true}
-      wide={true}
-      title={lang === "vi" ? "Bổ sung giờ công thủ công (F04.05)" : "Manuelle Nacherfassung (F04.05)"}
-      description={
-        lang === "vi"
-          ? "Dành cho Quản lý / HR bổ sung giờ làm việc khi có sự cố kỹ thuật hoặc mất mạng. Mọi thay đổi đều lưu audit trail."
-          : "Nachträgliches Hinzufügen von Zeiteinträgen mit Prüfpfad."
-      }
-      onClose={onClose}
+      open
+      wide
+      busy={busy}
+      title={vi ? "Bổ sung giờ công thủ công" : "Manuelle Arbeitszeiterfassung"}
+      description={vi ? "Dành cho Quản lý ghi nhận giờ làm bù khi nhân viên quên bấm thẻ." : "Nachträgliche Zeiterfassung durch die Leitung."}
+      onClose={requestClose}
     >
-      <form onSubmit={handleSubmit} className="space-y-4 pt-1">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label htmlFor="attendance-branchId" className="text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-              {lang === "vi" ? "Chi nhánh làm việc *" : "Niederlassung *"}
-            </label>
-            <select id="attendance-branchId"
-              value={branchId}
-              onChange={(e) => setBranchId(e.target.value)}
-              className="w-full h-11 px-3.5 text-sm font-medium rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-white/5 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
-            >
-              {branches.map((b) => (
-                <option key={b.id} value={b.id} className="dark:bg-slate-900">
-                  {b.name} ({b.city})
-                </option>
-              ))}
-            </select>
+      <form onSubmit={submit}>
+        <div className="modal-body space-y-4">
+          <ModalAlert tone="danger" message={error} onDismiss={() => setError("")} />
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="attendance-branchId" className="ui-field-label">{vi ? "Chi nhánh *" : "Niederlassung *"}</label>
+              <select id="attendance-branchId" value={branchId} onChange={(e) => setBranchId(e.target.value)} className="ui-select w-full">
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>{b.name}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="attendance-employeeId" className="ui-field-label">{vi ? "Nhân viên *" : "Mitarbeitende Person *"}</label>
+              <select id="attendance-employeeId" value={employeeId} onChange={(e) => setEmployeeId(Number(e.target.value))} className="ui-select w-full">
+                {employees.length === 0 ? (
+                  <option value={0}>{vi ? "Đang tải nhân viên…" : "Mitarbeitende laden…"}</option>
+                ) : (
+                  employees.map((emp) => (
+                    <option key={emp.employeeId} value={emp.employeeId}>{emp.displayName} ({emp.employeeCode})</option>
+                  ))
+                )}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <div>
+              <label htmlFor="attendance-workDate" className="ui-field-label">{vi ? "Ngày công *" : "Datum *"}</label>
+              <input id="attendance-workDate" type="date" required value={workDate} onChange={(e) => setWorkDate(e.target.value)} className="ui-input w-full" />
+            </div>
+            <div>
+              <label htmlFor="attendance-startTime" className="ui-field-label">{vi ? "Giờ vào *" : "Beginn *"}</label>
+              <input id="attendance-startTime" type="time" required value={startTime} onChange={(e) => setStartTime(e.target.value)} className="ui-input w-full" />
+            </div>
+            <div>
+              <label htmlFor="attendance-endTime" className="ui-field-label">{vi ? "Giờ ra *" : "Ende *"}</label>
+              <input id="attendance-endTime" type="time" required value={endTime} onChange={(e) => setEndTime(e.target.value)} className="ui-input w-full" />
+            </div>
+            <div>
+              <label htmlFor="attendance-breakMins" className="ui-field-label">{vi ? "Nghỉ (phút)" : "Pause (Min.)"}</label>
+              <input id="attendance-breakMins" type="number" min="0" step="5" value={breakMinutes} onChange={(e) => setBreakMinutes(Number(e.target.value))} className="ui-input w-full" />
+            </div>
           </div>
 
           <div>
-            <label htmlFor="attendance-employeeId" className="text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-              {lang === "vi" ? "Nhân viên *" : "Mitarbeiter/in *"}
-            </label>
-            <select id="attendance-employeeId"
-              value={employeeId}
-              onChange={(e) => setEmployeeId(Number(e.target.value))}
-              className="w-full h-11 px-3.5 text-sm font-medium rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-white/5 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
-            >
-              {employees.map((emp) => (
-                <option key={emp.employeeId} value={emp.employeeId} className="dark:bg-slate-900">
-                  {emp.displayName} ({emp.employeeCode})
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-          <div>
-            <label htmlFor="attendance-workDate" className="text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-              {lang === "vi" ? "Ngày làm *" : "Datum *"}
-            </label>
-            <input id="attendance-workDate"
-              type="date"
-              required
-              value={workDate}
-              onChange={(e) => setWorkDate(e.target.value)}
-              className="w-full h-11 px-3.5 text-sm font-medium rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-white/5 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="attendance-startTime" className="text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-              {lang === "vi" ? "Giờ vào *" : "Kommen *"}
-            </label>
-            <input id="attendance-startTime"
-              type="time"
-              required
-              value={startTime}
-              onChange={(e) => setStartTime(e.target.value)}
-              className="w-full h-11 px-3.5 text-sm font-medium rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-white/5 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="attendance-endTime" className="text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-              {lang === "vi" ? "Giờ ra *" : "Gehen *"}
-            </label>
-            <input id="attendance-endTime"
-              type="time"
-              required
-              value={endTime}
-              onChange={(e) => setEndTime(e.target.value)}
-              className="w-full h-11 px-3.5 text-sm font-medium rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-white/5 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="attendance-breakMins" className="text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-              {lang === "vi" ? "Nghỉ (phút) *" : "Pause (Min.) *"}
-            </label>
-            <input id="attendance-breakMins"
-              type="number"
-              min="0"
-              max="180"
-              required
-              value={breakMins}
-              onChange={(e) => setBreakMins(Number(e.target.value))}
-              className="w-full h-11 px-3.5 text-sm font-medium rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-white/5 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
-            />
+            <label htmlFor="attendance-reason-2" className="ui-field-label">{vi ? "Lý do bổ sung (tối thiểu 5 ký tự) *" : "Begründung (mind. 5 Zeichen) *"}</label>
+            <textarea id="attendance-reason-2" rows={3} required minLength={5} value={reason} onChange={(e) => setReason(e.target.value)} className="ui-textarea w-full" />
           </div>
         </div>
-
-        {breakMins > 0 && (
-          <label className="grid gap-1 text-sm">
-            {lang === "vi" ? "Bắt đầu nghỉ (để tính SFN)" : "Pausenbeginn (für SFN)"}
-            <input type="time" value={breakStart} onChange={(event) => setBreakStart(event.target.value)}
-              className="w-full h-11 px-3.5 rounded-xl border border-slate-300 dark:border-white/10 dark:bg-white/5" />
-          </label>
-        )}
-        <div>
-          <label htmlFor="attendance-reason-2" className="text-[13px] font-semibold text-slate-700 dark:text-slate-300 mb-1.5 block">
-              {lang === "vi" ? "Căn cứ & Lý do bổ sung (bắt buộc) *" : "Begründung & Nachweis *"}
-            </label>
-          <textarea id="attendance-reason-2"
-            required
-            rows={2}
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            placeholder={
-              lang === "vi"
-                ? "Ghi rõ sự cố thiết bị hoặc xác nhận ca làm..."
-                : "Begründung für die manuelle Nacherfassung..."
-            }
-            className="w-full p-3 text-sm font-medium rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-white/5 text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 resize-none"
-          />
-        </div>
-
-        <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200 dark:border-white/10">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-5 py-2.5 rounded-xl border border-slate-300 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/5 font-semibold text-slate-700 dark:text-slate-300 text-sm transition cursor-pointer"
-          >
-            {lang === "vi" ? "Hủy bỏ" : "Abbrechen"}
+        <div className="modal-footer">
+          <button type="button" onClick={requestClose} disabled={busy} className="ui-btn ui-btn-secondary">
+            {t("ui.cancel")}
           </button>
-          <button
-            type="submit"
-            disabled={busy}
-            className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white font-semibold text-sm shadow-md transition cursor-pointer flex items-center gap-2 disabled:opacity-50"
-          >
-            <Plus size={16} />
-            <span>{busy ? (lang === "vi" ? "Đang lưu..." : "Wird gespeichert...") : (lang === "vi" ? "Xác nhận bổ sung" : "Erfassen")}</span>
+          <button type="submit" disabled={busy || !employeeId} className="ui-btn ui-btn-primary">
+            <Plus size={15} />
+            {busy ? t("ui.saving") : (vi ? "Lưu giờ công" : "Speichern")}
           </button>
         </div>
       </form>
+      {confirmation}
     </Modal>
   );
 }

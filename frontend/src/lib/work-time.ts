@@ -16,11 +16,27 @@ const timeFormat = new Intl.DateTimeFormat("de-DE", {
 
 export const berlinDate = (date: Date | string = new Date()) => dateFormat.format(new Date(date));
 export const berlinTime = (date: Date | string) => timeFormat.format(new Date(date));
+export const berlinHourMinuteInput = (iso: string | null | undefined) => (iso ? berlinTime(iso) : "");
+export const nowTimestamp = () => Date.now();
+
+export function formatDurationMinutes(minutes: number | null | undefined): string {
+  const safe = Math.max(0, Math.round(minutes ?? 0));
+  const h = Math.floor(safe / 60);
+  const m = safe % 60;
+  return `${h}h ${m.toString().padStart(2, "0")}m`;
+}
 
 export function addCalendarDays(date: string, days: number) {
   const utc = new Date(date + "T00:00:00Z");
   utc.setUTCDate(utc.getUTCDate() + days);
   return utc.toISOString().slice(0, 10);
+}
+
+export function getBerlinMonday(date: string = berlinDate()): string {
+  const utc = new Date(date + "T12:00:00Z");
+  const day = utc.getUTCDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  return addCalendarDays(date, diff);
 }
 
 export function berlinInstant(date: string, time: string) {

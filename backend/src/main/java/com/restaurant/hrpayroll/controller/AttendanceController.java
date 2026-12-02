@@ -32,7 +32,34 @@ public class AttendanceController {
     return attendanceService.getStatus(targetEmpId);
   }
 
-  public record CheckInOutRequest(Long employeeId, String source, String notes) {}
+  public record CheckInOutRequest(
+    Long employeeId,
+    String source,
+    String notes,
+    String clientRequestId,
+    Boolean isOfflineSync,
+    Instant clientEventTimeUtc,
+    Double latitude,
+    Double longitude,
+    Double accuracyMeters,
+    List<Double> faceEmbedding,
+    Boolean livenessVerified,
+    String biometricFallbackReason,
+    String workLocationId
+  ) {}
+
+  private AttendanceService.PunchVerificationInput toVerification(CheckInOutRequest req) {
+    if (req == null) return null;
+    return new AttendanceService.PunchVerificationInput(
+      req.latitude(),
+      req.longitude(),
+      req.accuracyMeters(),
+      req.faceEmbedding(),
+      req.livenessVerified(),
+      req.biometricFallbackReason(),
+      req.workLocationId()
+    );
+  }
 
   @PostMapping("/check-in")
   public AttendanceTimesheetEntity checkIn(@RequestBody(required = false) CheckInOutRequest req, HttpServletRequest httpReq) {
@@ -41,7 +68,10 @@ public class AttendanceController {
     String device = httpReq.getHeader("User-Agent");
     String src = (req != null && req.source() != null) ? req.source() : "WEB_PORTAL";
     String notes = (req != null) ? req.notes() : null;
-    return attendanceService.checkIn(empId, src, ip, device, notes);
+    String reqId = req != null ? req.clientRequestId() : null;
+    boolean offline = req != null && Boolean.TRUE.equals(req.isOfflineSync());
+    Instant clientTs = req != null ? req.clientEventTimeUtc() : null;
+    return attendanceService.checkIn(empId, src, ip, device, notes, reqId, offline, clientTs, toVerification(req));
   }
 
   @PostMapping("/check-out")
@@ -49,22 +79,44 @@ public class AttendanceController {
     Long empId = access.requireSelf(req != null ? req.employeeId() : null);
     String src = (req != null && req.source() != null) ? req.source() : "WEB_PORTAL";
     String notes = (req != null) ? req.notes() : null;
-    return attendanceService.checkOut(empId, src, notes);
+    String reqId = req != null ? req.clientRequestId() : null;
+    boolean offline = req != null && Boolean.TRUE.equals(req.isOfflineSync());
+    Instant clientTs = req != null ? req.clientEventTimeUtc() : null;
+    return attendanceService.checkOut(empId, src, notes, reqId, offline, clientTs, toVerification(req));
   }
 
-  public record BreakRequest(Long employeeId, String breakType) {}
+  public record BreakRequest(
+    Long employeeId,
+    String breakType,
+    String clientRequestId,
+    Boolean isOfflineSync,
+    Instant clientEventTimeUtc
+  ) {}
 
   @PostMapping("/breaks/start")
   public BreakRecordEntity startBreak(@RequestBody(required = false) BreakRequest req) {
     Long empId = access.requireSelf(req != null ? req.employeeId() : null);
     String type = (req != null) ? req.breakType() : "STATUTORY_BREAK";
-    return attendanceService.startBreak(empId, type);
+    String reqId = req != null ? req.clientRequestId() : null;
+    boolean offline = req != null && Boolean.TRUE.equals(req.isOfflineSync());
+    Instant clientTs = req != null ? req.clientEventTimeUtc() : null;
+    return attendanceService.startBreak(empId, type, reqId, offline, clientTs);
   }
 
   @PostMapping("/breaks/end")
   public BreakRecordEntity endBreak(@RequestBody(required = false) BreakRequest req) {
     Long empId = access.requireSelf(req != null ? req.employeeId() : null);
-    return attendanceService.endBreak(empId);
+    String reqId = req != null ? req.clientRequestId() : null;
+    boolean offline = req != null && Boolean.TRUE.equals(req.isOfflineSync());
+    Instant clientTs = req != null ? req.clientEventTimeUtc() : null;
+    return attendanceService.endBreak(empId, reqId, offline, clientTs);
+  }
+
+  @PostMapping("/scan-missing-checkouts")
+  public Map<String, Object> scanMissingCheckouts(@RequestParam String branchId) {
+    access.requireScheduleBranch(branchId);
+    int flagged = attendanceService.detectMissingCheckOuts(branchId, null);
+    return Map.of("success", true, "flaggedCount", flagged);
   }
 
   @GetMapping("/my-timesheet")
@@ -74,8 +126,11 @@ public class AttendanceController {
     @RequestParam(required = false) String toDate
   ) {
     Long empId = access.requireSelf(employeeId);
-    LocalDate from = (fromDate != null && !fromDate.isBlank()) ? LocalDate.parse(fromDate) : null;
-    LocalDate to = (toDate != null && !toDate.isBlank()) ? LocalDate.parse(toDate) : null;
+    LocalDate from = parseLocalDate(fromDate);
+    LocalDate to = parseLocalDate(toDate);
+    if (from != null && to != null && to.isBefore(from)) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Khoảng ngày không hợp lệ.");
+    }
     return attendanceService.getMyTimesheets(empId, from, to);
   }
 
@@ -85,8 +140,12 @@ public class AttendanceController {
     @RequestParam(required = false) String fromDate,
     @RequestParam(required = false) String toDate
   ) {
-    LocalDate from = (fromDate != null && !fromDate.isBlank()) ? LocalDate.parse(fromDate) : null;
-    LocalDate to = (toDate != null && !toDate.isBlank()) ? LocalDate.parse(toDate) : null;
+    if (branchId == null || branchId.isBlank()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Thiếu chi nhánh.");
+    LocalDate from = parseLocalDate(fromDate);
+    LocalDate to = parseLocalDate(toDate);
+    if (from != null && to != null && to.isBefore(from)) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Khoảng ngày không hợp lệ.");
+    }
     access.requireScheduleBranch(branchId);
     return attendanceService.getBranchTimesheets(branchId, from, to);
   }
@@ -105,12 +164,14 @@ public class AttendanceController {
   @PostMapping("/manual-entry")
   public AttendanceTimesheetEntity addManualEntry(@RequestBody ManualEntryRequest req) {
     access.require("schedule.write");
-    if (req.branchId() == null || req.employeeId() == null) {
+    if (req == null || req.branchId() == null || req.branchId().isBlank() || req.employeeId() == null) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Thiếu thông tin chi nhánh hoặc nhân viên");
     }
-    LocalDate date = req.workDate() != null ? LocalDate.parse(req.workDate()) : LocalDate.now(java.time.ZoneId.of("Europe/Berlin"));
-    Instant start = Instant.parse(req.startUtc());
-    Instant end = Instant.parse(req.endUtc());
+    LocalDate date = req.workDate() != null && !req.workDate().isBlank()
+      ? parseLocalDate(req.workDate())
+      : LocalDate.now(java.time.ZoneId.of("Europe/Berlin"));
+    Instant start = parseInstant(req.startUtc());
+    Instant end = parseInstant(req.endUtc());
     access.requireScheduleBranch(req.branchId());
     if (!access.assignedTo(req.employeeId(), req.branchId(), date)) AuthService.forbidden();
     var entry = attendanceService.addManualEntry(
@@ -126,5 +187,25 @@ public class AttendanceController {
     );
     auth.audit(auth.current(), "ATTENDANCE_MANUAL_ENTRY", entry.timesheetId.toString(), entry.branchId, "");
     return entry;
+  }
+
+  private LocalDate parseLocalDate(String value) {
+    if (value == null || value.isBlank()) return null;
+    try {
+      return LocalDate.parse(value.trim());
+    } catch (java.time.format.DateTimeParseException ex) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Định dạng ngày không hợp lệ: " + value);
+    }
+  }
+
+  private Instant parseInstant(String value) {
+    if (value == null || value.isBlank()) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Thiếu mốc thời gian ISO-8601.");
+    }
+    try {
+      return Instant.parse(value.trim());
+    } catch (java.time.format.DateTimeParseException ex) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Định dạng thời gian không hợp lệ: " + value);
+    }
   }
 }

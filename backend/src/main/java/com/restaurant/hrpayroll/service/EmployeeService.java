@@ -32,9 +32,11 @@ public class EmployeeService {
     LocalDate.of(2027, 1, 1), new BigDecimal("14.60")
   ));
   private final Access access;
+  private final WorkbenchSyncService workbenchSync;
 
-  public EmployeeService(Access access) {
+  public EmployeeService(Access access, WorkbenchSyncService workbenchSync) {
     this.access = access;
+    this.workbenchSync = workbenchSync;
   }
 
   public static BigDecimal minimumWage(LocalDate date) {
@@ -47,11 +49,68 @@ public class EmployeeService {
     return minimumWage(date).multiply(BigDecimal.valueOf(130)).divide(BigDecimal.valueOf(3), 0, RoundingMode.CEILING);
   }
 
-  private static void validateWage(LocalDate date, String type, BigDecimal hourly, BigDecimal monthly) {
-    if (hourly != null && hourly.compareTo(minimumWage(date)) < 0)
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Lương giờ tối thiểu tại ngày hiệu lực: " + minimumWage(date) + " EUR.");
-    if (monthly != null && (monthly.signum() <= 0 || ("MINIJOB".equals(type) && monthly.compareTo(minijobLimit(date)) > 0)))
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Lương tháng hoặc hạn mức Minijob không hợp lệ.");
+  private static final Set<String> CONTRACT_TYPES = Set.of("UNLIMITED", "FIXED_TERM", "PROBATION", "MINIJOB");
+  private static final Set<String> PAY_TYPES = Set.of("HOURLY", "MONTHLY");
+
+  public static BigDecimal impliedMonthlyFromHourly(BigDecimal hourly, int weeklyMinutes) {
+    return hourly
+      .multiply(BigDecimal.valueOf(weeklyMinutes))
+      .multiply(BigDecimal.valueOf(13))
+      .divide(BigDecimal.valueOf(180), 2, RoundingMode.HALF_UP);
+  }
+
+  public static BigDecimal impliedHourlyFromMonthly(BigDecimal monthly, int weeklyMinutes) {
+    if (weeklyMinutes <= 0) return BigDecimal.ZERO;
+    return monthly
+      .multiply(BigDecimal.valueOf(180))
+      .divide(BigDecimal.valueOf(weeklyMinutes).multiply(BigDecimal.valueOf(13)), 4, RoundingMode.HALF_UP);
+  }
+
+  private static String normalizeContractType(String raw) {
+    String val = raw == null || raw.isBlank() ? "UNLIMITED" : raw.trim().toUpperCase(Locale.ROOT);
+    if (!CONTRACT_TYPES.contains(val))
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Loại hợp đồng không hợp lệ.");
+    return val;
+  }
+
+  private static String normalizePayType(String raw) {
+    String val = raw == null || raw.isBlank() ? "HOURLY" : raw.trim().toUpperCase(Locale.ROOT);
+    if (!PAY_TYPES.contains(val))
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Hình thức trả lương không hợp lệ (HOURLY hoặc MONTHLY).");
+    return val;
+  }
+
+  private static void validateWage(
+    LocalDate date,
+    String rawContractType,
+    String rawPayType,
+    int weeklyMinutes,
+    BigDecimal hourly,
+    BigDecimal monthly,
+    BigDecimal sfnBase
+  ) {
+    String contractType = normalizeContractType(rawContractType);
+    String payType = normalizePayType(rawPayType);
+    if (weeklyMinutes <= 0 || weeklyMinutes > 3600)
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Số giờ làm việc tuần phải trong khoảng 1–60 giờ.");
+    BigDecimal minWage = minimumWage(date);
+    if ("HOURLY".equals(payType)) {
+      if (hourly == null)
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Hợp đồng trả lương theo giờ bắt buộc nhập đơn giá giờ (EUR/h).");
+      if (hourly.compareTo(minWage) < 0)
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Lương giờ tối thiểu tại ngày hiệu lực: " + minWage + " EUR.");
+      if ("MINIJOB".equals(contractType) && impliedMonthlyFromHourly(hourly, weeklyMinutes).compareTo(minijobLimit(date)) > 0)
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Thu nhập dự kiến vượt quá trần Minijob (" + minijobLimit(date) + " EUR/tháng).");
+    } else {
+      if (monthly == null || monthly.signum() <= 0)
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Hợp đồng trả lương theo tháng bắt buộc nhập mức lương tháng > 0 EUR.");
+      if ("MINIJOB".equals(contractType) && monthly.compareTo(minijobLimit(date)) > 0)
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Lương tháng vượt quá hạn mức Minijob (" + minijobLimit(date) + " EUR/tháng).");
+      if (impliedHourlyFromMonthly(monthly, weeklyMinutes).compareTo(minWage) < 0)
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Lương tháng quy đổi giờ thấp hơn lương tối thiểu (" + minWage + " EUR/h).");
+    }
+    if (sfnBase != null && sfnBase.compareTo(minWage) < 0)
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Đơn giá cơ sở SFN không được thấp hơn lương tối thiểu (" + minWage + " EUR/h).");
   }
 
   public record EmployeeDto(
@@ -151,7 +210,7 @@ public class EmployeeService {
 
       // Active Contract
       List<EmploymentContractEntity> contracts = em.createQuery(
-        "SELECT c FROM EmploymentContractEntity c WHERE c.employeeId = :eid AND c.startDate<=:today AND (c.endDate IS NULL OR c.endDate>=:today) ORDER BY c.startDate DESC",
+        "SELECT c FROM EmploymentContractEntity c WHERE c.employeeId = :eid AND c.status = 'ACTIVE' AND c.startDate<=:today AND (c.endDate IS NULL OR c.endDate>=:today) ORDER BY c.startDate DESC",
         EmploymentContractEntity.class
       ).setParameter("eid", e.employeeId).setParameter("today", todayBerlin).setMaxResults(1).getResultList();
 
@@ -163,11 +222,11 @@ public class EmployeeService {
         EmploymentContractEntity c = contracts.get(0);
         cType = c.contractType;
         payType = c.payType;
-        weeklyHours = c.standardWeeklyMinutes != null ? c.standardWeeklyMinutes / 60 : null;
+        weeklyHours = c.standardWeeklyMinutes != null ? (int) Math.round(c.standardWeeklyMinutes / 60.0) : null;
 
         // Current Wage
         List<WageRateEntity> wages = em.createQuery(
-          "SELECT w FROM WageRateEntity w WHERE w.contractId = :cid AND w.validFrom <= :today AND (w.validTo IS NULL OR w.validTo >= :today) ORDER BY w.validFrom DESC",
+          "SELECT w FROM WageRateEntity w WHERE w.contractId = :cid AND w.approvalStatus = 'APPROVED' AND w.validFrom <= :today AND (w.validTo IS NULL OR w.validTo >= :today) ORDER BY w.validFrom DESC",
           WageRateEntity.class
         )
         .setParameter("cid", c.contractId)
@@ -181,7 +240,7 @@ public class EmployeeService {
         }
       }
 
-      // Active Restrictions
+      // Active Restrictions — Managers see ONLY masked scheduling rule flags (F08.04), never medical/confidential notes
       List<WorkRestrictionEntity> restrList = em.createQuery(
         "SELECT r FROM WorkRestrictionEntity r WHERE r.employeeId = :eid AND r.validFrom <= :today AND (r.validTo IS NULL OR r.validTo >= :today)",
         WorkRestrictionEntity.class
@@ -218,7 +277,7 @@ public class EmployeeService {
         weeklyHours,
         hourly,
         monthly,
-        privateFields ? restrSummaries : List.of()
+        restrSummaries
       ));
     }
 
@@ -245,10 +304,29 @@ public class EmployeeService {
       allWages.addAll(wages);
     }
 
+    boolean canViewSensitive = access.canViewSensitiveRestrictions();
     List<WorkRestrictionEntity> restrictions = em.createQuery(
       "SELECT r FROM WorkRestrictionEntity r WHERE r.employeeId = :eid ORDER BY r.validFrom DESC",
       WorkRestrictionEntity.class
-    ).setParameter("eid", employeeId).getResultList();
+    ).setParameter("eid", employeeId).getResultList().stream()
+      .map(r -> {
+        if (canViewSensitive) return r;
+        WorkRestrictionEntity masked = new WorkRestrictionEntity();
+        masked.restrictionId = r.restrictionId;
+        masked.employeeId = r.employeeId;
+        masked.restrictionType = "PROTECTED_GROUP";
+        masked.validFrom = r.validFrom;
+        masked.validTo = r.validTo;
+        masked.maxDailyMinutes = r.maxDailyMinutes;
+        masked.maxWeeklyMinutes = r.maxWeeklyMinutes;
+        masked.allowNightShift = r.allowNightShift;
+        masked.allowSunday = r.allowSunday;
+        masked.schedulingRuleSummary = r.schedulingRuleSummary;
+        masked.confidentialNotes = null;
+        masked.createdAtUtc = r.createdAtUtc;
+        return masked;
+      })
+      .toList();
 
     // Summary profile
     List<EmployeeDto> summaryList = listEmployees(null, null, "ALL", employeeId, true);
@@ -258,16 +336,27 @@ public class EmployeeService {
   }
 
   public EmployeeEntity createEmployee(EmployeeInput input) {
-    // 1. Validation for unique employeeCode
+    if (input.employeeCode() == null || input.employeeCode().isBlank() || input.firstName() == null
+      || input.firstName().isBlank() || input.lastName() == null || input.lastName().isBlank()) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Mã, họ và tên nhân viên là bắt buộc.");
+    }
+    String normalizedCode = input.employeeCode().trim();
     Long countCode = em.createQuery(
-      "SELECT COUNT(e) FROM EmployeeEntity e WHERE e.employeeCode = :code", Long.class
-    ).setParameter("code", input.employeeCode()).getSingleResult();
+      "SELECT COUNT(e) FROM EmployeeEntity e WHERE LOWER(e.employeeCode) = :code", Long.class
+    ).setParameter("code", normalizedCode.toLowerCase(Locale.ROOT)).getSingleResult();
     if (countCode > 0) {
-      throw new ResponseStatusException(HttpStatus.CONFLICT, "Mã nhân viên '" + input.employeeCode() + "' đã tồn tại.");
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "Mã nhân viên '" + normalizedCode + "' đã tồn tại.");
     }
 
-    LocalDate effective = input.hireDate() == null ? LocalDate.now(BERLIN_ZONE) : input.hireDate();
-    validateWage(effective, input.contractType(), input.hourlyWage(), input.monthlyWage());
+    LocalDate todayBerlin = LocalDate.now(BERLIN_ZONE);
+    LocalDate effective = input.hireDate() == null ? todayBerlin : input.hireDate();
+    if (input.dateOfBirth() != null && input.dateOfBirth().isAfter(todayBerlin)) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Ngày sinh không được ở tương lai.");
+    }
+    String contractType = normalizeContractType(input.contractType());
+    String payType = normalizePayType(input.payType());
+    int weeklyMinutes = input.weeklyMinutes() != null ? input.weeklyMinutes() : ("MINIJOB".equals(contractType) ? 600 : 2400);
+    validateWage(effective, contractType, payType, weeklyMinutes, input.hourlyWage(), input.monthlyWage(), null);
     var branch = input.branchId() == null ? null : em.find(Domain.Branch.class, input.branchId());
     var position = input.positionId() == null ? null : em.find(PositionEntity.class, input.positionId());
     if (branch == null || !branch.active || !Objects.equals(branch.legalEntityId, input.legalEntityId())
@@ -278,21 +367,17 @@ public class EmployeeService {
       "select l from WorkLocation l where l.branchId=:id and l.active=true order by l.createdAt, l.id", Domain.WorkLocation.class)
       .setParameter("id", branch.id).setMaxResults(1).getResultList().stream().findFirst()
       .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "Chi nhánh chưa có địa điểm làm việc đang hoạt động."));
-    if (input.employeeCode() == null || input.employeeCode().isBlank() || input.firstName() == null
-      || input.firstName().isBlank() || input.lastName() == null || input.lastName().isBlank()) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Mã, họ và tên nhân viên là bắt buộc.");
-    }
     String email = input.email() == null || input.email().isBlank() ? null : input.email().trim().toLowerCase(Locale.ROOT);
     if (email != null && em.createQuery("select count(e) from EmployeeEntity e where lower(e.email)=:email", Long.class)
       .setParameter("email", email).getSingleResult() != 0)
       throw new ResponseStatusException(HttpStatus.CONFLICT, "Email đã thuộc một hồ sơ nhân viên khác.");
 
     EmployeeEntity emp = new EmployeeEntity();
-    emp.employeeCode = input.employeeCode();
+    emp.employeeCode = normalizedCode;
     emp.legalEntityId = input.legalEntityId();
-    emp.firstName = input.firstName();
-    emp.lastName = input.lastName();
-    emp.displayName = input.firstName() + " " + input.lastName();
+    emp.firstName = input.firstName().trim();
+    emp.lastName = input.lastName().trim();
+    emp.displayName = emp.firstName + " " + emp.lastName;
     emp.dateOfBirth = input.dateOfBirth();
     emp.email = email;
     emp.hireDate = effective;
@@ -305,25 +390,26 @@ public class EmployeeService {
     EmploymentContractEntity contract = new EmploymentContractEntity();
     contract.employeeId = emp.employeeId;
     contract.contractNumber = "CTR-" + emp.employeeCode;
-    contract.contractType = input.contractType() != null ? input.contractType() : "UNLIMITED";
-    contract.payType = input.payType() != null ? input.payType() : "HOURLY";
+    contract.contractType = contractType;
+    contract.payType = payType;
     contract.startDate = emp.hireDate;
-    contract.standardWeeklyMinutes = input.weeklyMinutes() != null ? input.weeklyMinutes() : 2400;
+    contract.standardWeeklyMinutes = weeklyMinutes;
     contract.status = "ACTIVE";
     em.persist(contract);
     em.flush();
 
     // Create Initial Wage Rate
-    if (input.hourlyWage() != null || input.monthlyWage() != null) {
-      WageRateEntity wage = new WageRateEntity();
-      wage.contractId = contract.contractId;
-      wage.validFrom = contract.startDate;
-      wage.grossHourlyEur = input.hourlyWage();
-      wage.grossMonthlyEur = input.monthlyWage();
-      wage.currencyCode = "EUR";
-      wage.approvalStatus = "APPROVED";
-      em.persist(wage);
+    WageRateEntity wage = new WageRateEntity();
+    wage.contractId = contract.contractId;
+    wage.validFrom = contract.startDate;
+    wage.grossHourlyEur = "HOURLY".equals(payType) ? input.hourlyWage() : null;
+    wage.grossMonthlyEur = "MONTHLY".equals(payType) ? input.monthlyWage() : null;
+    if ("MONTHLY".equals(payType) && input.monthlyWage() != null) {
+      wage.sfnApprovedHourlyBaseEur = impliedHourlyFromMonthly(input.monthlyWage(), weeklyMinutes);
     }
+    wage.currencyCode = "EUR";
+    wage.approvalStatus = "APPROVED";
+    em.persist(wage);
 
     var profile = new Domain.EmployeeRef();
     profile.id = emp.employeeId.toString();
@@ -344,6 +430,7 @@ public class EmployeeService {
     assignment.timezone = location.timezone;
     assignment.addressSnapshot = location.address;
     em.persist(assignment);
+    workbenchSync.linkEmployeeEmail(emp.employeeId, email);
 
     return emp;
   }
@@ -351,27 +438,50 @@ public class EmployeeService {
   public void addContractRevision(Long employeeId, EmploymentContractEntity newContract) {
     EmployeeEntity emp = em.find(EmployeeEntity.class, employeeId);
     if (emp == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy nhân viên.");
-
-    if (newContract.startDate == null || newContract.startDate.isBefore(emp.hireDate)
-      || (newContract.endDate != null && newContract.endDate.isBefore(newContract.startDate)))
+    if (newContract == null || newContract.startDate == null || newContract.startDate.isBefore(emp.hireDate)
+      || (newContract.endDate != null && newContract.endDate.isBefore(newContract.startDate))
+      || (emp.terminationDate != null && newContract.startDate.isAfter(emp.terminationDate))) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Ngày hiệu lực hợp đồng không hợp lệ.");
+    }
 
-    // Close previous active contract by setting end_date = newContract.startDate - 1 day
-    List<EmploymentContractEntity> activeContracts = em.createQuery(
-      "SELECT c FROM EmploymentContractEntity c WHERE c.employeeId = :eid AND c.status = 'ACTIVE'",
+    String normalizedType = normalizeContractType(newContract.contractType);
+    String normalizedPay = normalizePayType(newContract.payType);
+    int weeklyMins = newContract.standardWeeklyMinutes != null ? newContract.standardWeeklyMinutes : ("MINIJOB".equals(normalizedType) ? 600 : 2400);
+    if (weeklyMins <= 0 || weeklyMins > 3600) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Số giờ làm việc tuần phải trong khoảng 1–60 giờ.");
+    }
+
+    List<EmploymentContractEntity> existingContracts = em.createQuery(
+      "SELECT c FROM EmploymentContractEntity c WHERE c.employeeId = :eid ORDER BY c.startDate DESC",
       EmploymentContractEntity.class
     ).setParameter("eid", employeeId).getResultList();
 
-    for (EmploymentContractEntity old : activeContracts) {
-      if (!old.startDate.isBefore(newContract.startDate)) throw new ResponseStatusException(HttpStatus.CONFLICT, "Đã có hợp đồng hiệu lực vào ngày này hoặc sau đó.");
-      if (old.endDate == null || !old.endDate.isBefore(newContract.startDate)) {
-        old.endDate = newContract.startDate.minusDays(1);
+    for (EmploymentContractEntity old : existingContracts) {
+      if (!old.startDate.isBefore(newContract.startDate)) {
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "Đã có hợp đồng hiệu lực vào ngày này hoặc sau đó.");
+      }
+      if ("ACTIVE".equals(old.status)) {
+        if (old.endDate == null || !old.endDate.isBefore(newContract.startDate)) {
+          old.endDate = newContract.startDate.minusDays(1);
+        }
         old.status = "EXPIRED";
       }
     }
 
+    String ctrNumber = newContract.contractNumber == null || newContract.contractNumber.isBlank()
+      ? "CTR-" + emp.employeeCode + "-" + (existingContracts.size() + 1)
+      : newContract.contractNumber.trim();
+    if (em.createQuery("SELECT COUNT(c) FROM EmploymentContractEntity c WHERE LOWER(c.contractNumber)=:n", Long.class)
+      .setParameter("n", ctrNumber.toLowerCase(Locale.ROOT)).getSingleResult() > 0) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "Số hợp đồng '" + ctrNumber + "' đã tồn tại.");
+    }
+
     newContract.contractId = null;
     newContract.employeeId = employeeId;
+    newContract.contractNumber = ctrNumber;
+    newContract.contractType = normalizedType;
+    newContract.payType = normalizedPay;
+    newContract.standardWeeklyMinutes = weeklyMins;
     newContract.status = "ACTIVE";
     em.persist(newContract);
   }
@@ -379,16 +489,32 @@ public class EmployeeService {
   public void addWageRateRevision(Long contractId, WageRateEntity newWage) {
     EmploymentContractEntity contract = em.find(EmploymentContractEntity.class, contractId);
     if (contract == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy hợp đồng.");
+    if (!"ACTIVE".equals(contract.status)) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "Chỉ có thể bổ sung mức lương cho hợp đồng đang hoạt động.");
+    }
 
-    if (newWage.validFrom == null || newWage.validFrom.isBefore(contract.startDate)
+    if (newWage == null || newWage.validFrom == null || newWage.validFrom.isBefore(contract.startDate)
       || (contract.endDate != null && newWage.validFrom.isAfter(contract.endDate))
       || (newWage.validTo != null && newWage.validTo.isBefore(newWage.validFrom))) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Ngày hiệu lực mức lương không hợp lệ.");
     }
-    validateWage(newWage.validFrom, contract.contractType, newWage.grossHourlyEur, newWage.grossMonthlyEur);
+    String currency = newWage.currencyCode == null || newWage.currencyCode.isBlank()
+      ? "EUR" : newWage.currencyCode.trim().toUpperCase(Locale.ROOT);
+    if (!"EUR".equals(currency)) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Hệ thống chỉ hỗ trợ đơn vị tiền tệ EUR.");
+    }
+    int weeklyMins = contract.standardWeeklyMinutes != null ? contract.standardWeeklyMinutes : 2400;
+    validateWage(
+      newWage.validFrom,
+      contract.contractType,
+      contract.payType,
+      weeklyMins,
+      newWage.grossHourlyEur,
+      newWage.grossMonthlyEur,
+      newWage.sfnApprovedHourlyBaseEur
+    );
 
-    // Close previous wage rate
-    List<WageRateEntity> activeWages = em.createQuery(
+    List<WageRateEntity> overlappingWages = em.createQuery(
       "SELECT w FROM WageRateEntity w WHERE w.contractId = :cid AND (w.validTo IS NULL OR w.validTo >= :vf)",
       WageRateEntity.class
     )
@@ -396,13 +522,22 @@ public class EmployeeService {
     .setParameter("vf", newWage.validFrom)
     .getResultList();
 
-    for (WageRateEntity old : activeWages) {
-      if (!old.validFrom.isBefore(newWage.validFrom)) throw new ResponseStatusException(HttpStatus.CONFLICT, "Đã có mức lương cho ngày này hoặc ngày sau đó.");
+    for (WageRateEntity old : overlappingWages) {
+      if (!old.validFrom.isBefore(newWage.validFrom)) {
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "Đã có mức lương cho ngày này hoặc ngày sau đó.");
+      }
+      if (newWage.validTo != null && old.validTo != null && old.validTo.isAfter(newWage.validTo)) {
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "Khoảng ngày mới làm đứt đoạn mức lương hiện có sau ngày " + newWage.validTo + ".");
+      }
       old.validTo = newWage.validFrom.minusDays(1);
     }
 
     newWage.wageRateId = null;
     newWage.contractId = contractId;
+    newWage.currencyCode = currency;
+    if ("MONTHLY".equals(contract.payType) && newWage.sfnApprovedHourlyBaseEur == null && newWage.grossMonthlyEur != null) {
+      newWage.sfnApprovedHourlyBaseEur = impliedHourlyFromMonthly(newWage.grossMonthlyEur, weeklyMins);
+    }
     newWage.approvalStatus = "APPROVED";
     em.persist(newWage);
   }

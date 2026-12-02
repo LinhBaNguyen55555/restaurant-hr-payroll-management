@@ -36,6 +36,7 @@ import {
   dateDE,
   initials,
   today,
+  translateAuditDetail,
   type Account,
   type Assignment,
   type Branch,
@@ -49,7 +50,8 @@ import type { Page } from "../App";
 import type { Editor } from "./editor";
 import { EditButton, Empty, Modal, Press, Scene, Status } from "./experience";
 import { MfaGate } from "./auth";
-import { useI18n } from "../lib/i18n";
+import { useI18n } from "../lib/i18n-data";
+import { formatPosition } from "../lib/positions";
 
 export function Overview({
   data,
@@ -450,8 +452,8 @@ export function OrganizationTree({
         <GitBranch size={18} />
         <span>
           {lang === "vi"
-            ? "F01 01: Cây cơ cấu chuỗi nhà hàng: Pháp nhân doanh nghiệp → Chi nhánh / Nhà hàng → Địa điểm làm việc thực tế."
-            : "F01 01: Organisationshierarchie: Rechtseinheiten → Niederlassungen → Tatsächliche Arbeitsorte."}
+            ? "Cây cơ cấu chuỗi nhà hàng: Pháp nhân doanh nghiệp → Chi nhánh / Nhà hàng → Địa điểm làm việc thực tế."
+            : "Organisationshierarchie: Rechtseinheiten → Niederlassungen → Tatsächliche Arbeitsorte."}
         </span>
       </div>
 
@@ -618,6 +620,9 @@ export function OrganizationTree({
                               <span className="pill" style={{ marginLeft: 8, fontSize: 10 }}>
                                 {loc.stateCode}
                               </span>
+                              <span className="pill" style={{ marginLeft: 6, fontSize: 10 }}>
+                                GPS {loc.geofenceRadiusMeters ?? 150}m · {loc.geofenceMode ?? "WARN_ONLY"}
+                              </span>
                             </div>
                           </div>
                           <Status active={loc.active} />
@@ -729,7 +734,7 @@ export function BranchList({
               aria-pressed={viewMode === "tree"}
               className={viewMode === "tree" ? "selected" : ""}
               onClick={() => setViewMode("tree")}
-              title={lang === "vi" ? "Cơ cấu tổ chức (F01 01: Pháp nhân → Chi nhánh → Địa điểm)" : "Organisationshierarchie (F01 01)"}
+              title={lang === "vi" ? "Cơ cấu tổ chức (Pháp nhân → Chi nhánh → Địa điểm)" : "Organisationshierarchie"}
             >
               <GitBranch size={17} />
             </button>
@@ -879,6 +884,20 @@ const actions: Record<string, string> = {
   SESSION_REVOKED: "Sitzung widerrufen",
   PASSWORD_RESET: "Passwort erneuert",
   WORKSPACE_CREATED: "Arbeitsbereich eingerichtet",
+  WORKFORCE_IMPORTED: "Personal-CSV importiert",
+  COMPLIANCE_SCANNED: "Compliance-Prüfung ausgeführt",
+  COMPLIANCE_ACKNOWLEDGED: "Compliance-Hinweis bestätigt",
+  COMPLIANCE_JUSTIFIED: "Compliance-Erklärung eingereicht",
+  COMPLIANCE_SIGNED_OFF: "Compliance-Fall abgeschlossen",
+  COMPLIANCE_RETURNED: "Compliance-Fall zurückgewiesen",
+  COMPLIANCE_EXPORTED: "Compliance-Bericht exportiert",
+  BIOMETRIC_CONSENT_GRANTED: "DSGVO Art. 9 Einwilligung erteilt",
+  BIOMETRIC_CONSENT_REVOKED: "DSGVO-Einwilligung widerrufen",
+  BIOMETRIC_DATA_ERASED: "Biometriedaten gelöscht (Art. 17)",
+  FACE_PROFILE_ENROLLED: "Gesichtsprofil registriert",
+  FACE_PROFILE_APPROVED: "Gesichtsprofil aktiviert",
+  FACE_PROFILE_REJECTED: "Gesichtsprofil abgelehnt",
+  FACE_PROFILE_REVOKED: "Gesichtsprofil widerrufen",
 };
 const actionsVi: Record<string, string> = {
   MFA_ROTATION_STARTED: "Bắt đầu đổi Authenticator",
@@ -901,6 +920,20 @@ const actionsVi: Record<string, string> = {
   SESSION_REVOKED: "Thu hồi phiên làm việc",
   PASSWORD_RESET: "Đổi mật khẩu mới",
   WORKSPACE_CREATED: "Khởi tạo không gian làm việc",
+  WORKFORCE_IMPORTED: "Nhập danh sách nhân sự (CSV)",
+  COMPLIANCE_SCANNED: "Quét kiểm tra tuân thủ F08",
+  COMPLIANCE_ACKNOWLEDGED: "Ghi nhận cảnh báo tuân thủ",
+  COMPLIANCE_JUSTIFIED: "Gửi giải trình tuân thủ",
+  COMPLIANCE_SIGNED_OFF: "Phê duyệt đóng cảnh báo F08",
+  COMPLIANCE_RETURNED: "Trả lại bổ sung giải trình",
+  COMPLIANCE_EXPORTED: "Xuất báo cáo tuân thủ CSV",
+  BIOMETRIC_CONSENT_GRANTED: "Đồng thuận sinh trắc DSGVO Art. 9",
+  BIOMETRIC_CONSENT_REVOKED: "Rút đồng thuận sinh trắc học",
+  BIOMETRIC_DATA_ERASED: "Xóa sạch dữ liệu khuôn mặt (Art. 17)",
+  FACE_PROFILE_ENROLLED: "Đăng ký mẫu khuôn mặt 128D",
+  FACE_PROFILE_APPROVED: "Kích hoạt hồ sơ khuôn mặt",
+  FACE_PROFILE_REJECTED: "Từ chối hồ sơ khuôn mặt",
+  FACE_PROFILE_REVOKED: "Thu hồi hồ sơ khuôn mặt",
 };
 export function Activity({ data, limit }: { data: Workspace; limit?: number }) {
   const { lang } = useI18n();
@@ -926,7 +959,7 @@ export function Activity({ data, limit }: { data: Workspace; limit?: number }) {
                 actions[e.action] ||
                 e.action}
             </b>
-            <p>{e.detail}</p>
+            <p>{translateAuditDetail(e.detail, lang)}</p>
             <small>{e.actorName}</small>
           </div>
           <time dateTime={e.createdAt}>
@@ -1035,7 +1068,7 @@ export function People({
                         </span>
                         <div>
                           <b>{e.name}</b>
-                          <small>{e.position}</small>
+                          <small>{formatPosition(e.position, lang)}</small>
                         </div>
                       </div>
                     </td>
@@ -1067,9 +1100,9 @@ export function People({
                     <td>
                       {a ? (
                         <>
-                          <span>{dateDE(a.validFrom)}</span>
-                          <small className="block muted">
-                            {lang === "vi" ? "đến" : "bis"} {dateDE(a.validTo)}
+                          <span>{dateDE(a.validFrom, lang)}</span>
+                          <small className="mt-1 block muted">
+                            {lang === "vi" ? "đến" : "bis"} {dateDE(a.validTo, lang)}
                           </small>
                         </>
                       ) : (
@@ -1283,8 +1316,8 @@ export function SodModal({
       wide
       title={
         lang === "vi"
-          ? "Ma trận phân quyền & Quy tắc SoD (F00 05)"
-          : "Berechtigungsmatrix & Funktionstrennung SoD (F00 05)"
+          ? "Ma trận phân quyền & Quy tắc SoD"
+          : "Berechtigungsmatrix & Funktionstrennung SoD"
       }
       description={
         lang === "vi"
@@ -1823,7 +1856,7 @@ export function BranchDetails({
                   <b>{l.name}</b>
                   <p>{l.address}</p>
                   <small>
-                    {data.states[l.stateCode]} · {l.timezone}
+                    {data.states[l.stateCode]} · {l.timezone} · GPS {l.geofenceRadiusMeters ?? 150}m ({l.geofenceMode ?? "WARN_ONLY"})
                   </small>
                   <Status active={l.active} />
                 </div>
@@ -1861,7 +1894,7 @@ export function BranchDetails({
                       ?.name || (lang === "vi" ? "Quản lý nhà hàng" : "Restaurantleitung")}
                   </b>
                   <p>
-                    {dateDE(a.validFrom)} — {dateDE(a.validTo)}
+                    {dateDE(a.validFrom, lang)} — {dateDE(a.validTo, lang)}
                   </p>
                   <Status
                     active={activeOn(a)}
@@ -1917,8 +1950,8 @@ export function BranchDetails({
               <ShieldCheck size={18} />
               <span>
                 {lang === "vi"
-                  ? "F01 02: Dùng đúng địa điểm thực tế làm việc để áp dụng lịch lễ và chính sách địa phương. Không dùng lịch lễ Baden-Württemberg cho chi nhánh chưa cấu hình hoặc ở bang khác."
-                  : "F01 02: Für Feiertagszuschläge und Arbeitszeiterfassung gilt der tatsächliche Arbeitsort. Feiertage anderer Bundesländer dürfen unkonfigurierten Standorten nicht zugewiesen werden."}
+                  ? "Dùng đúng địa điểm thực tế làm việc để áp dụng lịch lễ và chính sách địa phương. Không dùng lịch lễ Baden-Württemberg cho chi nhánh chưa cấu hình hoặc ở bang khác."
+                  : "Für Feiertagszuschläge und Arbeitszeiterfassung gilt der tatsächliche Arbeitsort. Feiertage anderer Bundesländer dürfen unkonfigurierten Standorten nicht zugewiesen werden."}
               </span>
             </div>
             <div className="table-scroll">

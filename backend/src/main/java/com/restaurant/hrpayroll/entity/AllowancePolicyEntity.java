@@ -32,4 +32,13 @@ public class AllowancePolicyEntity {
 
   @Column(name = "reference_document", length = 180)
   public String referenceDocument = "SFN-Tarifvertrag / Hausvereinbarung";
+
+  @Column(name = "stacking_mode", nullable = false, length = 30)
+  public String stackingMode = "ADDITIVE"; // ADDITIVE, PRIORITY_MAX
+
+  @Column(name = "version_number", nullable = false)
+  public Integer versionNumber = 1;
+
+  @Column(name = "description", length = 300)
+  public String description;
 }

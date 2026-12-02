@@ -13,9 +13,9 @@ import {
   type WorkLocation,
   type Workspace,
 } from "../lib/api";
-import { useDraftClose } from "./draft-close";
+import { useDraftClose } from "../lib/draft-close";
 import { Modal, Press } from "./experience";
-import { useI18n } from "../lib/i18n";
+import { useI18n } from "../lib/i18n-data";
 
 const deToViLabels: Record<string, string> = {
   "Name der Niederlassung": "Tên chi nhánh",
@@ -72,6 +72,14 @@ export function EditorModal({
   const initialValues = useRef("");
 
   const [active, setActive] = useState(row && "active" in row ? row.active : true);
+  const [restEx, setRestEx] = useState(
+    editor.kind === "entity" && editor.row ? Boolean(editor.row.restaurantRestExceptionEnabled) : false,
+  );
+  const [minFreeSundays, setMinFreeSundays] = useState(
+    editor.kind === "entity" && editor.row?.minFreeSundaysPerYear != null
+      ? String(editor.row.minFreeSundaysPerYear)
+      : "15",
+  );
   const [fromDate, setFromDate] = useState(today);
   const vi = lang === "vi";
   const availableEntities = editor.kind === "branch" ? data.entities.filter((entity) =>
@@ -86,11 +94,24 @@ export function EditorModal({
   const { requestClose, confirming, confirmation } = useDraftClose(onClose, busy, () =>
     !!form.current && JSON.stringify([...new FormData(form.current)]) !== initialValues.current
   );
+  const [selectedEmpId, setSelectedEmpId] = useState(
+    editor.kind === "assignment" ? editor.employeeId || "" : "",
+  );
+  const selectedEmployee = data.employees.find((emp) => emp.id === selectedEmpId);
+  const empLegalEntityId = selectedEmployee
+    ? data.branches.find((b) => b.id === selectedEmployee.homeBranchId)?.legalEntityId
+    : undefined;
+  const assignableBranches = data.branches.filter(
+    (b) => b.active && (!empLegalEntityId || b.legalEntityId === empLegalEntityId),
+  );
   const [branchId, setBranchId] = useState(
     editor.kind === "assignment"
-      ? data.branches.find((b) => b.active)?.id || ""
+      ? assignableBranches[0]?.id || data.branches.find((b) => b.active)?.id || ""
       : "",
   );
+  const resolvedBranchId = assignableBranches.some((b) => b.id === branchId)
+    ? branchId
+    : assignableBranches[0]?.id || "";
   const title: Record<Editor["kind"], string> = {
     branch: row
       ? (lang === "vi" ? "Chỉnh sửa chi nhánh" : "Niederlassung bearbeiten")
@@ -127,6 +148,7 @@ export function EditorModal({
     let path = "";
     let payload: object = {};
     let method = row ? "PUT" : "POST";
+    const parseCoord = (raw: string) => (raw.trim() === "" ? null : Number(raw.trim()));
     if (editor.kind === "branch") {
       path = `/org/branches${row ? `/${row.id}` : ""}`;
       payload = {
@@ -139,6 +161,10 @@ export function EditorModal({
         timezone: "Europe/Berlin",
         active,
         version: row?.version || 0,
+        latitude: parseCoord(val("latitude")),
+        longitude: parseCoord(val("longitude")),
+        geofenceRadiusMeters: val("geofenceRadiusMeters") ? Number(val("geofenceRadiusMeters")) : 150,
+        geofenceMode: val("geofenceMode") || "WARN_ONLY",
       };
     }
     if (editor.kind === "entity") {
@@ -150,6 +176,8 @@ export function EditorModal({
         address: val("address"),
         active,
         version: row?.version || 0,
+        restaurantRestExceptionEnabled: restEx,
+        minFreeSundaysPerYear: Number(minFreeSundays) || 15,
       };
     }
     if (editor.kind === "location") {
@@ -162,14 +190,24 @@ export function EditorModal({
         timezone: "Europe/Berlin",
         active,
         version: row?.version || 0,
+        latitude: val("latitude").trim() === "" ? null : Number(val("latitude").trim()),
+        longitude: val("longitude").trim() === "" ? null : Number(val("longitude").trim()),
+        geofenceRadiusMeters: val("geofenceRadiusMeters") ? Number(val("geofenceRadiusMeters")) : 150,
+        geofenceMode: val("geofenceMode") || "WARN_ONLY",
       };
     }
     if (editor.kind === "user") {
+      const selectedRoles = f.getAll("roles");
+      if (!selectedRoles.length) {
+        setError(vi ? "Vui lòng chọn ít nhất một vai trò." : "Bitte mindestens eine Rolle wählen.");
+        setBusy(false);
+        return;
+      }
       path = `/iam/users${row ? `/${row.id}` : ""}`;
       payload = {
         name: val("name"),
         email: val("email"),
-        roles: f.getAll("roles"),
+        roles: selectedRoles,
         legalEntityIds: f.getAll("legalEntityIds"),
         branchIds: f.getAll("branchIds"),
         ...(!row ? { password: val("password") } : {}),
@@ -254,6 +292,44 @@ export function EditorModal({
       {input("Gültig bis (optional)", "validTo", "", { type: "date", required: false, min: fromDate })}
     </div>
   );
+  const geofenceFields = (
+    initialLat?: number | null,
+    initialLng?: number | null,
+    initialRadius = 150,
+    initialMode = "WARN_ONLY",
+  ) => (
+    <div className="space-y-2">
+      <div className="form-grid">
+        {input(vi ? "Vĩ độ GPS (Latitude)" : "Breitengrad (Latitude)", "latitude", initialLat != null ? String(initialLat) : "", {
+          type: "number",
+          step: "any",
+          required: false,
+          placeholder: "48.7784",
+        })}
+        {input(vi ? "Kinh độ GPS (Longitude)" : "Längengrad (Longitude)", "longitude", initialLng != null ? String(initialLng) : "", {
+          type: "number",
+          step: "any",
+          required: false,
+          placeholder: "9.1800",
+        })}
+      </div>
+      <div className="form-grid">
+        {input(vi ? "Bán kính Geofence (m)" : "Geofence-Radius (m)", "geofenceRadiusMeters", String(initialRadius), {
+          type: "number",
+          min: 20,
+          max: 5000,
+          required: false,
+        })}
+        <label className="field">
+          <span>{vi ? "Chế độ kiểm tra GPS" : "GPS-Prüfmodus"}</span>
+          <select name="geofenceMode" defaultValue={initialMode || "WARN_ONLY"}>
+            <option value="WARN_ONLY">{vi ? "WARN_ONLY (Cảnh báo)" : "WARN_ONLY (Hinweis)"}</option>
+            <option value="STRICT">{vi ? "STRICT (Chặn ngoài vùng)" : "STRICT (Sperren)"}</option>
+          </select>
+        </label>
+      </div>
+    </div>
+  );
   return (
     <Modal
       open
@@ -312,6 +388,12 @@ export function EditorModal({
                 : "Zum Anlegen benötigen Sie eine aktive Rechtseinheit in Ihrem Zuständigkeitsbereich."}</p>}
               {input("Vollständige Adresse", "address", editor.row?.address)}
               {state(editor.row?.stateCode)}
+              {geofenceFields(
+                editor.row?.latitude,
+                editor.row?.longitude,
+                editor.row?.geofenceRadiusMeters ?? 150,
+                editor.row?.geofenceMode ?? "WARN_ONLY",
+              )}
               <div className="note">
                 <Clock3 size={16} />
                 {lang === "vi" ? "Múi giờ Europe/Berlin · Lịch nghỉ lễ tính theo địa điểm làm việc thực tế" : "Zeitzone Europe/Berlin · Feiertage nach tatsächlichem Arbeitsort"}
@@ -333,6 +415,26 @@ export function EditorModal({
                 )}
               </div>
               {input("Geschäftsanschrift", "address", editor.row?.address)}
+              <div className="form-grid">
+                <label className="field">
+                  <span>{vi ? "Tối thiểu Chủ nhật nghỉ/năm (§ 11)" : "Min. freie Sonntage/Jahr (§ 11)"}</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={52}
+                    value={minFreeSundays}
+                    onChange={(e) => setMinFreeSundays(e.target.value)}
+                  />
+                </label>
+                <label className="check-row" style={{ alignSelf: "end", paddingBottom: "0.45rem" }}>
+                  <input
+                    type="checkbox"
+                    checked={restEx}
+                    onChange={(e) => setRestEx(e.target.checked)}
+                  />
+                  <span>{vi ? "Ngoại lệ nghỉ 10h ngành nhà hàng (ArbZG § 5 Abs. 2)" : "Gaststätten-Ruhezeitausnahme 10h (§ 5 Abs. 2)"}</span>
+                </label>
+              </div>
             </>
           )}
           {editor.kind === "location" && (
@@ -344,6 +446,12 @@ export function EditorModal({
                 editor.row?.address || editor.branch.address,
               )}
               {state(editor.row?.stateCode || editor.branch.stateCode)}
+              {geofenceFields(
+                editor.row?.latitude ?? editor.branch.latitude,
+                editor.row?.longitude ?? editor.branch.longitude,
+                editor.row?.geofenceRadiusMeters ?? editor.branch.geofenceRadiusMeters ?? 150,
+                editor.row?.geofenceMode ?? editor.branch.geofenceMode ?? "WARN_ONLY",
+              )}
               <div className="note">
                 <MapPin size={16} />
                 {vi ? "Thuộc chi nhánh" : "Zugehörig zu"} {editor.branch.name}
@@ -444,7 +552,19 @@ export function EditorModal({
                 <select
                   name="employeeId"
                   required
-                  defaultValue={editor.employeeId || ""}
+                  value={selectedEmpId}
+                  onChange={(e) => {
+                    const nextEmpId = e.target.value;
+                    setSelectedEmpId(nextEmpId);
+                    const nextEmp = data.employees.find((emp) => emp.id === nextEmpId);
+                    const nextEntityId = nextEmp
+                      ? data.branches.find((b) => b.id === nextEmp.homeBranchId)?.legalEntityId
+                      : undefined;
+                    const firstAllowed = data.branches.find(
+                      (b) => b.active && (!nextEntityId || b.legalEntityId === nextEntityId),
+                    );
+                    if (firstAllowed) setBranchId(firstAllowed.id);
+                  }}
                 >
                   <option value="">{lang === "vi" ? "-- Vui lòng chọn --" : "Bitte wählen"}</option>
                   {data.employees.map((e) => (
@@ -459,29 +579,27 @@ export function EditorModal({
                 <select
                   name="branchId"
                   required
-                  value={branchId}
+                  value={resolvedBranchId}
                   onChange={(e) => setBranchId(e.target.value)}
                 >
-                  {data.branches
-                    .filter((b) => b.active)
-                    .map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name}
-                      </option>
-                    ))}
+                  {assignableBranches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
                 </select>
               </label>
               <label className="field">
                 <span>{lang === "vi" ? "Địa điểm làm việc cụ thể" : "Tatsächlicher Arbeitsort"}</span>
                 <select
-                  key={branchId}
+                  key={resolvedBranchId}
                   name="workLocationId"
                   required
                   defaultValue=""
                 >
                   <option value="">{lang === "vi" ? "-- Vui lòng chọn --" : "Bitte wählen"}</option>
                   {data.locations
-                    .filter((l) => l.branchId === branchId && l.active)
+                    .filter((l) => l.branchId === resolvedBranchId && l.active)
                     .map((l) => (
                       <option key={l.id} value={l.id}>
                         {l.name} · {data.states[l.stateCode]}

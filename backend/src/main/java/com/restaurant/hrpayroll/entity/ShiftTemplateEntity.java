@@ -32,4 +32,7 @@ public class ShiftTemplateEntity {
 
   @Column(name = "default_break_minutes", nullable = false)
   public Integer defaultBreakMinutes = 30;
+
+  @Column(name = "required_headcount", nullable = false)
+  public Integer requiredHeadcount = 1;
 }

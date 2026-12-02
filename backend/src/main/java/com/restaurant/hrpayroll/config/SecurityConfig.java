@@ -6,17 +6,40 @@ import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 import java.io.IOException;
 import java.util.List;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.*;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.*;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.csrf.*;
+import org.springframework.web.cors.*;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 @Configuration
 public class SecurityConfig {
+
+  @Bean
+  CorsConfigurationSource corsConfigurationSource(
+    @Value("${app.base-url:http://localhost:5173}") String baseUrl
+  ) {
+    CorsConfiguration config = new CorsConfiguration();
+    config.setAllowedOrigins(
+      new java.util.ArrayList<>(
+        new java.util.LinkedHashSet<>(
+          List.of(baseUrl, "http://localhost:5173", "http://127.0.0.1:5173")
+        )
+      )
+    );
+    config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
+    config.setAllowedHeaders(List.of("Content-Type", "X-XSRF-TOKEN", "Accept", "Origin"));
+    config.setAllowCredentials(true);
+    UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+    source.registerCorsConfiguration("/api/**", config);
+    return source;
+  }
 
   @Bean
   org.springframework.security.core.userdetails.UserDetailsService sessionOnlyUsers() {
@@ -34,6 +57,7 @@ public class SecurityConfig {
   ) throws Exception {
     var handler = new CsrfTokenRequestAttributeHandler();
     http
+      .cors(Customizer.withDefaults())
       .csrf(csrf ->
         csrf
           .csrfTokenRepository(CookieCsrfTokenRepository.withHttpOnlyFalse())
@@ -75,12 +99,12 @@ public class SecurityConfig {
             HttpServletResponse res,
             FilterChain chain
           ) throws ServletException, IOException {
-            var user = auth.identity(req.getSession(false));
+            var user = auth.identity(req, res);
             if (user != null
               && !req.getRequestURI().startsWith(req.getContextPath() + "/api/v1/auth/")
               && !req.getRequestURI().equals(req.getContextPath() + "/api/v1/health")
               && (user.mfaEnabled || AuthService.sensitive(user))
-              && (!user.mfaEnabled || !Boolean.TRUE.equals(req.getSession(false).getAttribute("mfaVerified")))) {
+              && (!user.mfaEnabled || !auth.isMfaVerified(req))) {
               res.setStatus(403);
               res.setContentType("application/json;charset=UTF-8");
               res.getWriter().write("{\"message\":\"Bitte zuerst die Zwei-Faktor-Anmeldung abschließen.\"}");

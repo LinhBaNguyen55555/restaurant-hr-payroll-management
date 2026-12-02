@@ -1,30 +1,21 @@
 import { useState, type ReactNode } from "react";
-import { useI18n } from "../lib/i18n";
+import { useI18n } from "../lib/i18n-data";
+import { useDraftChanged, useDraftClose } from "../lib/draft-close";
 import { Modal, Press } from "./experience";
 
-export function useDraftChanged(values: unknown[]) {
-  const snapshot = JSON.stringify(values);
-  const [initial] = useState(snapshot);
-  return snapshot !== initial;
-}
-
-export function useDraftClose(
-  onClose: () => void,
-  busy: boolean,
-  changed: () => boolean,
-) {
+export function DiscardChangesModal({
+  onCancel,
+  onConfirm,
+}: {
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
   const { lang } = useI18n();
   const vi = lang === "vi";
-  const [confirming, setConfirming] = useState(false);
-  function requestClose() {
-    if (busy) return;
-    if (changed()) setConfirming(true);
-    else onClose();
-  }
-  const confirmation = confirming && (
+  return (
     <Modal
       open
-      onClose={() => setConfirming(false)}
+      onClose={onCancel}
       title={
         vi ? "Bỏ thay đổi chưa lưu?" : "Ungespeicherte Änderungen verwerfen?"
       }
@@ -35,20 +26,19 @@ export function useDraftClose(
       }
     >
       <div className="modal-footer">
-        <Press type="button" onClick={() => setConfirming(false)}>
+        <Press type="button" onClick={onCancel}>
           {vi ? "Tiếp tục chỉnh sửa" : "Weiter bearbeiten"}
         </Press>
         <button
           type="button"
           className="button button-secondary"
-          onClick={onClose}
+          onClick={onConfirm}
         >
           {vi ? "Bỏ thay đổi" : "Änderungen verwerfen"}
         </button>
       </div>
     </Modal>
   );
-  return { requestClose, confirming, confirmation };
 }
 
 export function DraftModal({
