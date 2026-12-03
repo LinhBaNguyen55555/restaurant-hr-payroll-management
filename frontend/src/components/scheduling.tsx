@@ -977,7 +977,7 @@ function PublishAuditModal({
                 {summary.violations.map((v, i) => (
                   <div key={i} className={`ui-alert ${v.severity === "BLOCKER" ? "ui-alert-danger" : "ui-alert-warn"} flex-col items-stretch`}>
                     <div className="font-bold text-xs">
-                      [{v.severity}] {v.legalBasis} · #{v.employeeId}
+                      [{v.severity}] {v.legalBasis}{v.employeeId != null ? ` · #${v.employeeId}` : ""}
                     </div>
                     <div className="text-xs">{vi ? v.messageVi : v.messageDe}</div>
                   </div>

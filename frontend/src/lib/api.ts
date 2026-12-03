@@ -262,6 +262,18 @@ export function translateErrorMessage(message: string): string {
     ["Das neue Passwort muss sich vom bisherigen Passwort unterscheiden", "Mật khẩu mới phải khác mật khẩu hiện tại."],
     ["Das Passwort muss 12 bis 72 Zeichen enthalten", "Mật khẩu phải dài từ 12 đến 72 ký tự và không chỉ gồm khoảng trắng."],
     ["Das Passwort ist zu lang", "Mật khẩu quá dài (tối đa 72 ký tự)."],
+    ["Dieser Datensatz wurde geändert", "Dữ liệu này đã được thay đổi trước đó. Vui lòng đóng hộp thoại và tải lại trang."],
+    ["Datensatz nicht gefunden", "Không tìm thấy dữ liệu."],
+    ["Für diese Aktion fehlt die Berechtigung", "Tài khoản không đủ quyền thực hiện thao tác này."],
+    ["Einrichtung abgelaufen", "Phiên thiết lập đã hết hạn. Vui lòng thực hiện lại."],
+    ["Der Code ist ungültig oder bereits verwendet", "Mã xác thực không đúng hoặc đã được sử dụng. Vui lòng thử mã kế tiếp."],
+    ["Das Konto ist deaktiviert", "Tài khoản đã ngừng hoạt động. Vui lòng liên hệ quản trị viên."],
+    ["Der Code oder die E-Mail existiert bereits", "Mã hoặc email đã tồn tại, hoặc dữ liệu vừa bị thay đổi. Vui lòng tải lại trang."],
+    ["Die Eingaben sind unvollständig oder ungültig", "Dữ liệu nhập chưa đầy đủ hoặc không hợp lệ."],
+    ["Ungültiges Jahr", "Năm không hợp lệ."],
+    ["Ungültiges Bundesland", "Vùng bang không hợp lệ."],
+    ["Ungültiger Zeitraum", "Khoảng thời gian không hợp lệ."],
+    ["Anfrage nicht möglich", "Không thể thực hiện yêu cầu."],
   ];
   for (const [deSnippet, viText] of deToVi) {
     if (m.includes(deSnippet)) return viText;

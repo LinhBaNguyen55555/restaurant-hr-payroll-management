@@ -1988,6 +1988,7 @@ table:not(.ui-table) td .row-button.table-identity {
   flex-direction: column;
   min-height: 0;
   flex: 1 1 auto;
+  overflow: hidden;
 }
 .modal-wide {
   width: min(720px, calc(100vw - 32px));
@@ -2032,6 +2033,26 @@ table:not(.ui-table) td .row-button.table-identity {
   flex: 1 1 auto;
   min-height: 0;
   background: var(--surface);
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(27, 67, 50, 0.32) transparent;
+}
+.modal-body::-webkit-scrollbar {
+  width: 8px;
+}
+.modal-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+.modal-body::-webkit-scrollbar-thumb {
+  background: rgba(27, 67, 50, 0.28);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+.modal-body::-webkit-scrollbar-thumb:hover {
+  background: rgba(27, 67, 50, 0.48);
+  border: 2px solid transparent;
+  background-clip: content-box;
 }
 .modal-body > p {
   font-size: 14px;
@@ -2101,6 +2122,7 @@ table:not(.ui-table) td .row-button.table-identity {
   justify-content: flex-end;
   align-items: center;
   flex-wrap: wrap;
+  flex-shrink: 0;
   gap: 10px;
   border-top: 1px solid var(--line);
   background: var(--surface-soft);

@@ -1140,7 +1140,8 @@ function ChangePasswordModal({
       description={email}
     >
       <form onSubmit={submit} noValidate aria-busy={busy}>
-        <fieldset className="modal-body editor-body" disabled={busy}>
+        <div className="modal-body">
+        <fieldset className="editor-body" disabled={busy}>
           <label className="field">
             <span>{vi ? "Mật khẩu hiện tại" : "Aktuelles Passwort"}</span>
             <input
@@ -1186,6 +1187,7 @@ function ChangePasswordModal({
             </div>
           )}
         </fieldset>
+        </div>
         <div className="modal-footer">
           <button type="button" className="button button-secondary" onClick={onClose} disabled={busy}>
             {t("ui.cancel", "Abbrechen")}

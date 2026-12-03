@@ -78,9 +78,11 @@ export function DraftModal({
           }
         }}
       >
-        <fieldset disabled={busy} className="modal-body editor-body">
-          {children}
-        </fieldset>
+        <div className="modal-body">
+          <fieldset disabled={busy} className="editor-body">
+            {children}
+          </fieldset>
+        </div>
         <div className="modal-footer">
           <button
             type="button"

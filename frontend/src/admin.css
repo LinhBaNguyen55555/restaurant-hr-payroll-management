@@ -282,11 +282,10 @@
 .branch-record-meta { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 10px; }
 .branch-record-meta .ops-code { margin: 0; }
 .branch-record-meta .record-action { min-height: 28px; padding-inline: 5px; border-color: transparent; }
-.editor-body { min-inline-size: 0; border: 0; margin: 0; }
+.editor-body { min-inline-size: 0; border: 0; margin: 0; padding: 0; }
 .editor-body .field-hint, .editor-state p { font-size: 13px; color: var(--muted); }
 .editor-state { border-top: 1px solid var(--line); padding-top: 12px; }
 .editor-state .field { margin-bottom: 4px; }
-.editor-body + .modal-footer { position: sticky; bottom: 0; background: var(--surface); z-index: 1; }
 .shift-delete { margin-top: 8px; }
 .shift-delete:hover { color: #a62f26; }
 .dark .shift-delete:hover { color: #ffb7ae; }

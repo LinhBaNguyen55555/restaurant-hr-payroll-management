@@ -756,7 +756,7 @@ public class LaborLawChecker {
             "WARNING",
             "Thiếu định biên mẫu ca '" + tmpl.templateName + "' ngày " + targetDay + ": mới xếp " + assigned + "/" + required + " nhân sự.",
             "Unterbesetzung bei Schichtvorlage '" + tmpl.templateName + "' am " + targetDay + ": " + assigned + "/" + required + " eingeplant.",
-            "Định biên khung giờ (F03.01)",
+            "Định biên khung giờ",
             null,
             null
           ));

@@ -372,7 +372,8 @@ export function EditorModal({
       }
     >
       <form ref={bindForm} onSubmit={submit} aria-busy={busy} noValidate>
-        <fieldset className="modal-body editor-body" disabled={busy}>
+        <div className="modal-body">
+        <fieldset className="editor-body" disabled={busy}>
           {editor.kind === "branch" && (
             <>
               {input("Name der Niederlassung", "name", editor.row?.name)}
@@ -705,6 +706,7 @@ export function EditorModal({
             </div>
           )}
         </fieldset>
+        </div>
         <div className="modal-footer">
           <button
             className="button button-secondary"
