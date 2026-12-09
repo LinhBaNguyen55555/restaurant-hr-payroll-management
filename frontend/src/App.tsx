@@ -35,9 +35,16 @@ import {
   Clock,
   FileCheck,
   CalendarDays,
+  BarChart3,
   Coins,
+  HeartPulse,
   KeyRound,
+  Landmark,
+  ReceiptText,
+  Send,
+  Shield,
   ShieldAlert,
+  Wallet,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -70,6 +77,13 @@ import { ReconciliationView } from "./components/reconciliation";
 import { LeaveView } from "./components/leave";
 import { AllowancesView } from "./components/allowances";
 import { ComplianceView } from "./components/compliance";
+import { PayrollView } from "./components/payroll";
+import { TaxView } from "./components/tax";
+import { SocialInsuranceView } from "./components/social-insurance";
+import { PayslipsView } from "./components/payslips";
+import { AttendanceDashboardView } from "./components/attendance-dashboard";
+import { PayrollOpsView } from "./components/payroll-ops";
+import { GovernanceView } from "./components/governance";
 import { EditorModal, type Editor } from "./components/editor";
 import { I18nProvider, LanguageSwitcher } from "./lib/i18n";
 import { useI18n } from "./lib/i18n-data";
@@ -86,14 +100,21 @@ export type Page =
   | "workforce"
   | "scheduling"
   | "attendance"
+  | "attendanceDashboard"
   | "reconciliation"
   | "leave"
   | "allowances"
+  | "payroll"
+  | "tax"
+  | "socialInsurance"
+  | "payslips"
+  | "payrollOps"
   | "compliance"
   | "branches"
   | "entities"
   | "people"
   | "access"
+  | "governance"
   | "security"
   | "activity";
 const navDefinition: {
@@ -138,11 +159,50 @@ const navDefinition: {
     icon: CalendarDays,
   },
   {
+    page: "attendanceDashboard",
+    deLabel: "Arbeitszeit- & Zuschlagsübersicht",
+    key: "nav.attendanceDashboard",
+    icon: BarChart3,
+  },
+  {
     page: "allowances",
     deLabel: "SFN-Zuschläge & Feiertage",
     key: "nav.allowances",
     icon: Coins,
     permission: "allowance.read",
+  },
+  {
+    page: "payroll",
+    deLabel: "Bruttolohn & Bezüge",
+    key: "nav.payroll",
+    icon: Wallet,
+    permission: "payroll.read",
+  },
+  {
+    page: "tax",
+    deLabel: "Lohnsteuer & ELStAM",
+    key: "nav.tax",
+    icon: Landmark,
+    permission: "payroll.read",
+  },
+  {
+    page: "socialInsurance",
+    deLabel: "Sozialversicherung & Abzüge",
+    key: "nav.socialInsurance",
+    icon: HeartPulse,
+    permission: "payroll.read",
+  },
+  {
+    page: "payslips",
+    deLabel: "Nettolohn & Entgeltbescheinigung",
+    key: "nav.payslips",
+    icon: ReceiptText,
+  },
+  {
+    page: "payrollOps",
+    deLabel: "Lohnabschluss, SEPA & Meldungen",
+    key: "nav.payrollOps",
+    icon: Send,
   },
   {
     page: "compliance",
@@ -179,6 +239,12 @@ const navDefinition: {
     icon: ShieldCheck,
     permission: "iam.read",
   },
+  {
+    page: "governance",
+    deLabel: "Regelwerke, Datenschutz & Revision",
+    key: "nav.governance",
+    icon: Shield,
+  },
   { page: "security", deLabel: "Meine Sicherheit", key: "nav.security", icon: Fingerprint },
   {
     page: "activity",
@@ -191,8 +257,9 @@ const navDefinition: {
 const navigationGroups: { vi: string; de: string; pages: Page[] }[] = [
   { vi: "Vận hành", de: "Betrieb", pages: ["overview", "scheduling", "attendance", "leave"] },
   { vi: "Nhân sự & tổ chức", de: "Personal & Organisation", pages: ["workforce", "people", "branches", "entities"] },
-  { vi: "Giờ công & phụ cấp", de: "Arbeitszeit & Zuschläge", pages: ["reconciliation", "allowances", "compliance"] },
-  { vi: "Quản trị hệ thống", de: "Systemverwaltung", pages: ["access", "activity", "security"] },
+  { vi: "Giờ công & phụ cấp", de: "Arbeitszeit & Zuschläge", pages: ["attendanceDashboard", "reconciliation", "allowances", "compliance"] },
+  { vi: "Tiền lương & thuế Đức", de: "Lohn & Steuer", pages: ["payroll", "tax", "socialInsurance", "payslips", "payrollOps"] },
+  { vi: "Quản trị hệ thống", de: "Systemverwaltung", pages: ["access", "governance", "activity", "security"] },
 ];
 const fromHash = (): Page =>
   navDefinition.some((n) => n.page === location.hash.slice(1))
@@ -209,13 +276,27 @@ export default function App() {
 }
 function Application() {
   const { lang, t, roleName } = useI18n();
-  const nav = navDefinition.map((n) => ({
-    ...n,
-    label: t(n.key, n.deLabel),
-  }));
   const [user, setUser] = useState<User | null>(null);
   const [ready, setReady] = useState(false);
   const [data, setData] = useState<Workspace | null>(null);
+  const isPersonalPayslipOnly =
+    data != null &&
+    !data.permissions.includes("payroll.read") &&
+    data.selfEmployeeId != null;
+  const hasAdminGov =
+    data != null &&
+    ["audit.read", "privacy.read", "retention.read", "integration.read", "config.write", "allowance.write"].some((p) =>
+      data.permissions.includes(p),
+    );
+  const nav = navDefinition.map((n) => ({
+    ...n,
+    label:
+      n.page === "payslips" && isPersonalPayslipOnly
+        ? t("nav.myPayslips", "Meine Entgeltbescheinigungen")
+        : n.page === "governance" && data != null && !hasAdminGov && data.selfEmployeeId != null
+          ? t("nav.myPrivacy", "Meine Datenschutzrechte")
+          : t(n.key, n.deLabel),
+  }));
   const [page, setPage] = useState<Page>(fromHash);
   const [mobile, setMobile] = useState(false);
   const [dark, setDark] = useState(
@@ -405,7 +486,15 @@ function Application() {
   const canAccessPage = (item: { page: Page; permission?: string }) => {
     if (item.permission && !has(item.permission)) return false;
     if (item.page === "attendance") return data.selfEmployeeId != null || has("schedule.write") || has("biometric.read");
+    if (item.page === "attendanceDashboard") {
+      return data.selfEmployeeId != null || has("schedule.write") || has("biometric.read") || has("payroll.read") || has("allowance.write");
+    }
     if (item.page === "leave") return data.selfEmployeeId != null || has("schedule.write") || has("workforce.write");
+    if (item.page === "payslips") return has("payroll.read") || data.selfEmployeeId != null;
+    if (item.page === "payrollOps") {
+      return has("payroll.read") || has("finance.approve") || has("payroll.export") || has("statutory.submit");
+    }
+    if (item.page === "governance") return hasAdminGov || data.selfEmployeeId != null;
     return true;
   };
   const current = nav.find((n) => n.page === page)!;
@@ -448,7 +537,11 @@ function Application() {
             );
             const label = items.length === 1 && items[0].page === "security"
               ? (lang === "vi" ? "Tài khoản cá nhân" : "Mein Konto")
-              : group[lang];
+              : items.length === 1 && items[0].page === "payslips"
+                ? (lang === "vi" ? "Phiếu lương cá nhân" : "Meine Bescheinigungen")
+                : group.de === "Systemverwaltung" && !has("iam.read") && !hasAdminGov
+                  ? (lang === "vi" ? "Tài khoản & Dữ liệu cá nhân" : "Konto & Datenschutz")
+                  : group[lang];
             return items.length > 0 && (
               <nav key={group.de} aria-label={label}>
                 <div className="nav-caption">{label}</div>
@@ -719,6 +812,27 @@ function Application() {
               )}
               {page === "allowances" && (
                 <AllowancesView branches={data.branches} entities={data.entities} canManagePolicy={has("allowance.write")} />
+              )}
+              {page === "attendanceDashboard" && (
+                <AttendanceDashboardView entities={data.entities} branches={data.branches} />
+              )}
+              {page === "payroll" && (
+                <PayrollView entities={data.entities} branches={data.branches} canWrite={has("payroll.write")} />
+              )}
+              {page === "tax" && (
+                <TaxView entities={data.entities} canWriteTax={has("payroll.tax.write")} />
+              )}
+              {page === "socialInsurance" && (
+                <SocialInsuranceView entities={data.entities} canWrite={has("payroll.write")} />
+              )}
+              {page === "payslips" && (
+                <PayslipsView entities={data.entities} canManage={has("payroll.read")} canWrite={has("payroll.write")} />
+              )}
+              {page === "payrollOps" && (
+                <PayrollOpsView entities={data.entities} />
+              )}
+              {page === "governance" && (
+                <GovernanceView entities={data.entities} selfEmployeeId={data.selfEmployeeId} hasAdminAccess={hasAdminGov} />
               )}
               {page === "compliance" && (
                 <ComplianceView branches={data.branches} entities={data.entities} userRoles={user.roles} selfEmployeeId={data.selfEmployeeId} canSignOff={has("compliance.signoff")} />

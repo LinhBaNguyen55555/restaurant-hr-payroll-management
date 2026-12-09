@@ -7,7 +7,8 @@ export function workspaceKind(data: Workspace) {
   if (
     data.permissions.includes("org.read") ||
     data.permissions.includes("workforce.read") ||
-    data.permissions.includes("allowance.read")
+    data.permissions.includes("allowance.read") ||
+    data.permissions.includes("payroll.read")
   )
     return "office";
   if (data.selfPostings?.some((p) => p.positionCode === "KITCHEN"))

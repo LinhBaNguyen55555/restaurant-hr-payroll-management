@@ -168,6 +168,26 @@ export const translations = {
   "nav.allowances": { de: "SFN-Zuschläge & Feiertage", vi: "Phụ cấp SFN & Ngày lễ" },
   "sub.allowances": { de: "Sonntags-, Feiertags- & Nachtzuschläge sowie steuer- und SV-freie Anteile.", vi: "Tính phụ cấp ca đêm, Chủ nhật, ngày lễ và phần miễn thuế TNCN / miễn BHXH." },
 
+  // Gross Payroll & German Payroll Tax
+  "nav.payroll": { de: "Bruttolohn & Bezüge", vi: "Bảng lương gộp" },
+  "sub.payroll": { de: "Stunden- und Monatslöhne, Zuschläge, Entgeltfortzahlung, Mindestlohnprüfung & Kostenstellen.", vi: "Ghép giờ công duyệt, lương hợp đồng, phụ cấp, nghỉ có lương, kiểm tra lương tối thiểu và phân bổ chi phí." },
+  "nav.tax": { de: "Lohnsteuer & ELStAM", vi: "Thuế lương Đức & PAP" },
+  "sub.tax": { de: "ELStAM-Merkmale, PAP-Steuerberechnung, SolZ & KiSt, Prüfblocker sowie Berechnungstrace.", vi: "Hồ sơ thuế ELStAM, động cơ PAP theo năm, SolZ/Kirchensteuer, chặn thiếu dữ liệu và truy vết tính thuế." },
+  "nav.socialInsurance": { de: "Sozialversicherung & Abzüge", vi: "Bảo hiểm xã hội & Khấu trừ" },
+  "sub.socialInsurance": { de: "SV-Status, Jahresgrenzen ohne Hardcoding, AN-/AG-Beiträge, § 1 SvEV & genehmigte Abzüge.", vi: "Phân loại đối tượng bảo hiểm, bảng tỷ lệ trần theo năm, phần nhân viên/doanh nghiệp và khấu trừ có căn cứ." },
+  "nav.payslips": { de: "Nettolohn & Entgeltbescheinigung", vi: "Lương ròng & Phiếu lương" },
+  "sub.payslips": { de: "Gross-to-Net-Abgleich, unveränderliche Entgeltbescheinigungen, Zugriffslogs & Korrekturversionen.", vi: "Tổng hợp lương ròng, phát hành phiếu lương điện tử bất biến, nhật ký truy cập và phát hành lại khi điều chỉnh." },
+  "nav.myPayslips": { de: "Meine Entgeltbescheinigungen", vi: "Phiếu lương của tôi" },
+  "sub.myPayslips": { de: "Persönliche, unveränderliche Lohnabrechnungen einsehen und herunterladen.", vi: "Tra cứu, xem chi tiết các khoản và tải xuống phiếu lương điện tử bảo mật của riêng bạn." },
+  "nav.attendanceDashboard": { de: "Arbeitszeit- & Zuschlagsübersicht", vi: "Tổng hợp giờ công & phụ cấp" },
+  "sub.attendanceDashboard": { de: "Rollenspezifische Übersicht über geprüfte Stunden, offene Ausnahmen und SFN-Zuschläge.", vi: "Thống kê giờ công đã duyệt, ngoại lệ còn mở và phụ cấp SFN theo vai trò phụ trách." },
+  "nav.payrollOps": { de: "Lohnabschluss, SEPA & Meldungen", vi: "Kỳ lương, SEPA & Khai báo" },
+  "sub.payrollOps": { de: "Freigabe-Workflow, Abschlussprüfungen, Nachberechnungen, SEPA-Zahlungen & DEÜV/ELSTER.", vi: "Kiểm tra điều kiện khóa kỳ, vòng đời duyệt, điều chỉnh kỳ cũ, SEPA và khai báo pháp định." },
+  "nav.governance": { de: "Regelwerke, Datenschutz & Revision", vi: "Cấu hình, Dữ liệu & Kiểm toán" },
+  "sub.governance": { de: "Tarifregeln, unveränderliche Audit-Logs, DSGVO-Anfragen, Aufbewahrung & Schnittstellen.", vi: "Phiên bản quy tắc, nhật ký kiểm toán bất biến, bảo vệ dữ liệu, lưu trữ và giám sát tích hợp." },
+  "nav.myPrivacy": { de: "Meine Datenschutzrechte", vi: "Quyền dữ liệu cá nhân" },
+  "sub.myPrivacy": { de: "DSGVO-Auskunfts-, Berichtigungs- und Löschanfragen sicher einreichen und verfolgen.", vi: "Gửi và theo dõi yêu cầu truy cập, chỉnh sửa hoặc xóa dữ liệu cá nhân theo luật định." },
+
   // Compliance Monitoring
   "nav.compliance": { de: "Arbeitszeit-Compliance", vi: "Tuân thủ giờ làm" },
   "sub.compliance": { de: "Ausgleichszeitraum (24 Wochen), freie Sonntage, Schutzgruppen & revisionssichere Klärung.", vi: "Giám sát kỳ bình quân 24 tuần, ngày nghỉ Chủ nhật, giải trình cảnh báo và báo cáo đa chi nhánh." },

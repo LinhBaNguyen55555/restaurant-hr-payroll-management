@@ -47,7 +47,12 @@ public class Access {
             "compliance.signoff",
             "allowance.read",
             "allowance.write",
-            "biometric.read"
+            "biometric.read",
+            "config.write",
+            "retention.read",
+            "integration.read",
+            "integration.write",
+            "privacy.read"
           )
         );
         case HR_OFFICER -> out.addAll(
@@ -66,7 +71,14 @@ public class Access {
             "compliance.resolve",
             "compliance.signoff",
             "biometric.read",
-            "biometric.review"
+            "biometric.review",
+            "payroll.read",
+            "payroll.write",
+            "payroll.tax.write",
+            "payroll.export",
+            "statutory.submit",
+            "retention.read",
+            "integration.read"
           )
         );
         case RESTAURANT_MANAGER -> out.addAll(
@@ -81,10 +93,10 @@ public class Access {
             "biometric.review"
           )
         );
-        case AUDITOR -> out.addAll(Set.of("org.read", "audit.read", "compliance.read"));
-        case DPO -> out.addAll(Set.of("org.read", "audit.read", "compliance.read", "biometric.read", "biometric.review"));
-        case PAYROLL_OFFICER -> out.addAll(Set.of("org.read", "allowance.read", "allowance.write", "compliance.read"));
-        case FINANCE_APPROVER -> out.add("org.read");
+        case AUDITOR -> out.addAll(Set.of("org.read", "audit.read", "compliance.read", "payroll.read", "retention.read", "integration.read"));
+        case DPO -> out.addAll(Set.of("org.read", "audit.read", "compliance.read", "biometric.read", "biometric.review", "privacy.read", "privacy.write", "retention.read", "retention.write", "integration.read"));
+        case PAYROLL_OFFICER -> out.addAll(Set.of("org.read", "allowance.read", "allowance.write", "compliance.read", "payroll.read", "payroll.write", "payroll.tax.write", "payroll.export", "statutory.submit", "integration.read"));
+        case FINANCE_APPROVER -> out.addAll(Set.of("org.read", "payroll.read", "finance.approve"));
         case EMPLOYEE -> out.add("schedule.read");
       }
     return out;
@@ -143,6 +155,14 @@ public class Access {
 
   public void entity(String id) {
     if (!entity(auth.current(), id)) AuthService.forbidden();
+  }
+
+  public List<String> scopedEntityIds() {
+    UserAccount user = auth.current();
+    return db.all(LegalEntity.class).stream()
+      .map(e -> e.id)
+      .filter(id -> entity(user, id))
+      .toList();
   }
 
   public static Long numericId(String value) {

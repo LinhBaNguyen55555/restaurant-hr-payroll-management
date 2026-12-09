@@ -43,6 +43,12 @@ public class EmployeeEntity {
   @Column(name = "employment_status", nullable = false, length = 25)
   public String employmentStatus = "ACTIVE";
 
+  @Column(name = "iban", length = 40)
+  public String iban;
+
+  @Column(name = "bic", length = 20)
+  public String bic;
+
   @Column(name = "created_at_utc")
   public Instant createdAtUtc = Instant.now();
 }

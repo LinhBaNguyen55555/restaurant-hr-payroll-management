@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   ArrowRight,
+  BarChart3,
   Building2,
   CalendarDays,
   CalendarCheck,
@@ -8,14 +9,22 @@ import {
   Coins,
   FileCheck,
   Fingerprint,
+  HeartPulse,
+  Landmark,
   MapPin,
+  ReceiptText,
+  Send,
+  Shield,
   UserCheck,
   Users,
+  Wallet,
 } from "lucide-react";
 import type { Page } from "../App";
 import {
   api,
+  getMyPayslips,
   type AttendanceStatus,
+  type MyPayslipRow,
   type Shift,
   type Workspace,
 } from "../lib/api";
@@ -148,6 +157,48 @@ export function WorkspaceActions({
       de: "SFN-Zuschläge",
       permission: "allowance.read",
     },
+    payroll: {
+      icon: Wallet,
+      vi: "Bảng lương gộp",
+      de: "Bruttolohn & Bezüge",
+      permission: "payroll.read",
+    },
+    tax: {
+      icon: Landmark,
+      vi: "Thuế lương Đức & PAP",
+      de: "Lohnsteuer & ELStAM",
+      permission: "payroll.read",
+    },
+    socialInsurance: {
+      icon: HeartPulse,
+      vi: "Bảo hiểm xã hội & Khấu trừ",
+      de: "Sozialversicherung & Abzüge",
+      permission: "payroll.read",
+    },
+    payslips: {
+      icon: ReceiptText,
+      vi: data.permissions.includes("payroll.read") ? "Lương ròng & Phiếu lương" : "Phiếu lương của tôi",
+      de: data.permissions.includes("payroll.read") ? "Nettolohn & Entgeltbescheinigung" : "Meine Entgeltbescheinigungen",
+      permission: "",
+    },
+    attendanceDashboard: {
+      icon: BarChart3,
+      vi: "Tổng hợp giờ công",
+      de: "Arbeitszeitübersicht",
+      permission: "",
+    },
+    payrollOps: {
+      icon: Send,
+      vi: "Chốt kỳ, SEPA & Khai báo",
+      de: "Lohnabschluss & SEPA",
+      permission: "payroll.read",
+    },
+    governance: {
+      icon: Shield,
+      vi: "Cấu hình & Kiểm toán",
+      de: "Regelwerke & Revision",
+      permission: "audit.read",
+    },
     access: {
       icon: Users,
       vi: "Tài khoản & phân quyền",
@@ -192,12 +243,12 @@ export function WorkspaceActions({
     },
   };
   let pages: (keyof typeof items)[];
-  if (kind === "admin") pages = ["branches", "workforce", "access", "activity"];
+  if (kind === "admin") pages = ["branches", "workforce", "access", "governance", "activity"];
   else if (kind === "manager")
-    pages = ["scheduling", "reconciliation", "leave", "workforce"];
+    pages = ["scheduling", "attendanceDashboard", "reconciliation", "leave", "workforce"];
   else if (kind === "office")
-    pages = ["workforce", "allowances", "leave", "branches", "activity", "security"];
-  else pages = ["attendance", "scheduling", "leave", "security"];
+    pages = ["workforce", "payroll", "payrollOps", "payslips", "governance", "tax", "allowances", "leave", "branches", "activity", "security"];
+  else pages = ["attendance", "scheduling", "leave", "payslips", "attendanceDashboard", "security"];
 
   const visiblePages = pages
     .filter(
@@ -206,8 +257,15 @@ export function WorkspaceActions({
           ? data.selfEmployeeId != null ||
             data.permissions.includes("workforce.write") ||
             data.permissions.includes("schedule.write")
-          : !items[p].permission ||
-            data.permissions.includes(items[p].permission),
+          : p === "payslips"
+            ? data.permissions.includes("payroll.read") || data.selfEmployeeId != null
+            : p === "attendanceDashboard"
+              ? data.selfEmployeeId != null ||
+                data.permissions.includes("schedule.write") ||
+                data.permissions.includes("biometric.read") ||
+                data.permissions.includes("payroll.read")
+              : !items[p].permission ||
+                data.permissions.includes(items[p].permission),
     )
     .slice(0, 4);
 
@@ -410,7 +468,57 @@ export function DutyHome({
           </p>
         )}
       </section>
+      {!team && data.selfEmployeeId != null && <MyPayslipsCard />}
     </>
+  );
+}
+
+function MyPayslipsCard() {
+  const vi = useI18n().lang === "vi";
+  const [rows, setRows] = useState<MyPayslipRow[]>([]);
+  useEffect(() => {
+    let active = true;
+    getMyPayslips()
+      .then((res) => {
+        if (active) setRows(res);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+  const latest = rows[0];
+  return (
+    <section className="ops-panel mt-3">
+      <header className="ops-panel-heading">
+        <h2>{vi ? "Thu nhập & phiếu lương của tôi" : "Meine Entgeltübersicht"}</h2>
+        {latest && (
+          <span className="text-xs font-medium text-[var(--muted)]">
+            {`${latest.periodCode} · ${latest.items.length} ${vi ? "khoản mục" : "Positionen"}`}
+          </span>
+        )}
+      </header>
+      {!latest ? (
+        <p className="agenda-message">
+          {vi ? "Chưa có kỳ lương nào được chốt hoặc tính cho bạn." : "Noch keine Entgeltabrechnung vorhanden."}
+        </p>
+      ) : (
+        <div className="grid gap-3 sm:grid-cols-3 text-sm">
+          <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-soft)] p-3">
+            <div className="text-xs text-[var(--muted)]">{vi ? "Tổng thu nhập gộp (Gross)" : "Brutto gesamt"}</div>
+            <strong className="text-base">{`${Number(latest.grossPayEur ?? 0).toFixed(2)} €`}</strong>
+          </div>
+          <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-soft)] p-3">
+            <div className="text-xs text-[var(--muted)]">{vi ? "Thuế TNCN tạm tính" : "Steuern"}</div>
+            <strong className="text-base">{`${Number(latest.incomeTaxEur ?? 0).toFixed(2)} €`}</strong>
+          </div>
+          <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-soft)] p-3">
+            <div className="text-xs text-[var(--muted)]">{vi ? "Còn lại sau thuế" : "Nach Steuern"}</div>
+            <strong className="text-base">{`${Number(latest.netPayEur ?? 0).toFixed(2)} €`}</strong>
+          </div>
+        </div>
+      )}
+    </section>
   );
 }
 

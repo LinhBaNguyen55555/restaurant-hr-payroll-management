@@ -884,8 +884,9 @@ class PlatformIntegrationTests {
     var employeeSession = login("employee@atelier.local");
     var employee = demoEmployee();
     var branch = demoBranch("STR-01");
-    String start = "2026-12-09T08:00:00Z";
-    String end = "2026-12-09T14:00:00Z";
+    LocalDate futureDay = LocalDate.now(ZoneId.of("Europe/Berlin")).plusDays(3);
+    String start = futureDay + "T08:00:00Z";
+    String end = futureDay + "T14:00:00Z";
     long id = okJson(submit("/api/v1/scheduling/shifts", manager, Map.of("branchId", branch.id,
       "employeeId", employee.employeeId, "start", start, "end", end, "breakMinutes", 30))).get("shiftId").asLong();
     var period = get("/api/v1/scheduling/shifts").param("start", start).param("end", end).session(employeeSession);

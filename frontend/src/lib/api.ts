@@ -274,6 +274,60 @@ export function translateErrorMessage(message: string): string {
     ["Ungültiges Bundesland", "Vùng bang không hợp lệ."],
     ["Ungültiger Zeitraum", "Khoảng thời gian không hợp lệ."],
     ["Anfrage nicht möglich", "Không thể thực hiện yêu cầu."],
+    ["Rechtseinheit ist erforderlich", "Vui lòng chọn pháp nhân."],
+    ["Abrechnungsperiode existiert bereits", "Kỳ lương này đã tồn tại."],
+    ["Abrechnungsperiode nicht gefunden", "Không tìm thấy kỳ tính lương."],
+    ["Abrechnungsperiode ist erforderlich", "Vui lòng chọn kỳ tính lương."],
+    ["Periodenende darf nicht vor Periodenbeginn liegen", "Ngày kết thúc kỳ lương không được trước ngày bắt đầu."],
+    ["Abgeschlossene Periode erlaubt nur Nachberechnungsläufe", "Kỳ lương đã chốt chỉ cho phép chạy truy lĩnh / tính lại lịch sử."],
+    ["Ungültiger Lauf-Typ", "Loại đợt chạy lương không hợp lệ."],
+    ["Entgeltlauf nicht gefunden", "Không tìm thấy đợt chạy lương."],
+    ["Entgeltlauf ist bereits gesperrt", "Đợt chạy lương này đã được chốt khóa."],
+    ["Brutto-Entgeltlauf wurde noch nicht berechnet", "Chưa chạy tính tổng thu nhập gộp cho kỳ này."],
+    ["Steuerberechnung nach PAP liegt für diesen Entgeltlauf noch nicht vor", "Chưa chạy tính thuế PAP cho đợt lương này."],
+    ["Entgeltlauf kann nicht gesperrt werden", "Không thể chốt khóa kỳ lương: vẫn còn cảnh báo chặn hoặc thiếu dữ liệu thuế cần xử lý."],
+    ["Vergütungscode existiert bereits", "Mã khoản thu nhập này đã tồn tại."],
+    ["Vergütungscode ist erforderlich", "Vui lòng nhập mã khoản thu nhập."],
+    ["Bezeichnung ist erforderlich", "Vui lòng nhập tên khoản thu nhập / trung tâm chi phí."],
+    ["Vergütungsart gehört zu einer anderen Rechtseinheit", "Loại thu nhập không thuộc cùng pháp nhân với nhân viên."],
+    ["Betrag muss größer als 0 sein", "Số tiền phải lớn hơn 0 EUR."],
+    ["Gültigkeitsdatum ist erforderlich", "Vui lòng chọn ngày bắt đầu hiệu lực."],
+    ["Enddatum darf nicht vor Startdatum liegen", "Ngày kết thúc không được trước ngày bắt đầu."],
+    ["Ungültiger Prüfstatus", "Trạng thái rà soát không hợp lệ."],
+    ["Mindestlohnprüfung nicht gefunden", "Không tìm thấy bản ghi kiểm tra lương tối thiểu."],
+    ["Kostenstellencode existiert bereits", "Mã trung tâm chi phí đã tồn tại."],
+    ["Kostenstellencode ist erforderlich", "Vui lòng nhập mã trung tâm chi phí."],
+    ["Mitarbeitender und Vergütungsart sind erforderlich", "Vui lòng chọn nhân viên và loại thu nhập."],
+    ["Mitarbeitender ist erforderlich", "Vui lòng chọn nhân viên."],
+    ["Mitarbeitender nicht gefunden", "Không tìm thấy nhân viên."],
+    ["Steuerklasse muss zwischen 1 und 6 liegen", "Bậc thuế Đức phải nằm trong khoảng từ bậc 1 đến bậc 6."],
+    ["Steuer-ID muss aus genau 11 Ziffern bestehen", "Mã số thuế cá nhân Đức (Steuer-ID) phải gồm đúng 11 chữ số."],
+    ["ELStAM-Live-Synchronisation ist nicht aktiviert", "Kết nối ELStAM trực tuyến chưa được kích hoạt phép truy cập. Vui lòng dùng chế độ mô phỏng ELStAM hoặc nhập thủ công."],
+    ["Gesperrter Lauf kann nur als historische Nachberechnung", "Kỳ lương đã chốt chỉ được phép chạy tính lại thuế lịch sử."],
+    ["Pflichtdaten-Blocker", "Cảnh báo thiếu dữ liệu thuế bắt buộc (như thiếu bậc thuế) không thể bỏ qua — vui lòng cập nhật hồ sơ thuế trước."],
+    ["Bitte geben Sie eine Begründung mit mindestens 10 Zeichen an", "Vui lòng nhập lý do xác nhận hợp lệ dài tối thiểu 10 ký tự."],
+    ["Validierung nicht gefunden", "Không tìm thấy mục kiểm tra dữ liệu thuế."],
+    ["Steuerberechnung nicht gefunden", "Không tìm thấy kết quả tính thuế."],
+    ["Krankenkassen-Code ist erforderlich", "Vui lòng nhập mã quỹ bảo hiểm y tế."],
+    ["Name der Krankenkasse ist erforderlich", "Vui lòng nhập tên quỹ bảo hiểm y tế."],
+    ["Krankenkasse existiert bereits", "Mã quỹ bảo hiểm này đã tồn tại."],
+    ["Regelwerkscode und Version sind erforderlich", "Vui lòng nhập mã quy tắc và phiên bản áp dụng."],
+    ["Gültigkeitsjahr und Startdatum sind erforderlich", "Vui lòng chọn năm áp dụng và ngày bắt đầu hiệu lực."],
+    ["Diese SV-Regelversion existiert bereits", "Phiên bản quy tắc bảo hiểm này đã tồn tại."],
+    ["Beitragssatz muss zwischen 0 und 1 liegen", "Tỷ lệ đóng bảo hiểm dạng thập phân phải nằm trong khoảng 0 đến 1 (ví dụ 0.1460 cho 14,60%)."],
+    ["Kinderanzahl muss zwischen 0 und 20 liegen", "Số con hợp lệ phải từ 0 đến 20."],
+    ["Rechtsgrundlage oder Begründung für die SV-Einstufung ist erforderlich", "Vui lòng nhập căn cứ phân loại đối tượng bảo hiểm xã hội (tối thiểu 3 ký tự)."],
+    ["Ungültige SV-Kategorie", "Nhóm đối tượng bảo hiểm xã hội không hợp lệ."],
+    ["Abzugscode ist erforderlich", "Vui lòng nhập mã khoản khấu trừ."],
+    ["Abzüge erfordern eine nachvollziehbare Rechtsgrundlage", "Khoản khấu trừ bắt buộc phải có căn cứ pháp lý hoặc thỏa thuận hợp lệ (tối thiểu 5 ký tự)."],
+    ["Maximaler Netto-Anteil muss zwischen 0 und 100 Prozent liegen", "Tỷ lệ giới hạn tối đa trên lương ròng phải nằm trong khoảng 0–100%."],
+    ["Abzug nicht gefunden", "Không tìm thấy khoản khấu trừ."],
+    ["Abzug ohne dokumentierte Rechtsgrundlage kann nicht genehmigt werden", "Không thể duyệt khoản khấu trừ chưa có căn cứ rõ ràng."],
+    ["Bitte eine Ablehnungsbegründung angeben", "Vui lòng nhập lý do từ chối khoản khấu trừ (tối thiểu 5 ký tự)."],
+    ["Entgeltnachweis nicht gefunden", "Không tìm thấy phiếu lương điện tử."],
+    ["Nur aktuell gültige Entgeltnachweise", "Chỉ có thể hủy hoặc phát hành bản thay thế đối với phiếu lương đang phát hành."],
+    ["Ungültiger Korrekturtyp", "Loại điều chỉnh phiếu lương không hợp lệ."],
+    ["Zugehöriges Abrechnungsergebnis nicht gefunden", "Không tìm thấy dữ liệu kết quả tính lương gốc."],
   ];
   for (const [deSnippet, viText] of deToVi) {
     if (m.includes(deSnippet)) return viText;
@@ -400,7 +454,20 @@ export const dateDE = (s: string | null | undefined, lang: "vi" | "de" = "de") =
       }).format(new Date(s.length === 10 ? `${s}T12:00:00Z` : s))
     : (lang === "vi" ? "Không thời hạn" : "Unbefristet");
 
-const AUDIT_TEXT_VI: Record<string, string> = {
+export const dateTimeDE = (s: string | null | undefined, lang: "vi" | "de" = "de") =>
+  s
+    ? new Intl.DateTimeFormat(lang === "vi" ? "vi-VN" : "de-DE", {
+        timeZone: "Europe/Berlin",
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+      }).format(new Date(s))
+    : "—";
+
+export const AUDIT_TEXT_VI: Record<string, string> = {
   "Sitzung gestartet": "Đăng nhập phiên làm việc",
   "Sitzung beendet": "Đăng xuất phiên làm việc",
   "Authenticator bestätigt": "Đã xác thực TOTP Authenticator",
@@ -1391,6 +1458,1318 @@ export const rejectBiometricProfile = (employeeId: number, notes?: string) =>
 
 export const revokeBiometricProfile = (employeeId: number, notes?: string) =>
   api<FaceProfile>(`/attendance/biometrics/profiles/${employeeId}/revoke`, "POST", { notes });
+
+// Gross Payroll & German Payroll Tax API
+export type PayrollPeriod = {
+  periodId: number;
+  legalEntityId: string;
+  legalEntityName: string;
+  periodCode: string;
+  periodStart: string;
+  periodEnd: string;
+  paymentDueDate: string | null;
+  status: "OPEN" | "PLANNED" | "LOCKED";
+};
+
+export type PayrollRun = {
+  payrollRunId: number;
+  periodId: number;
+  periodCode: string;
+  legalEntityId: string;
+  legalEntityName: string;
+  runNumber: number;
+  runType: "REGULAR" | "RETRO";
+  status: "DRAFT" | "GROSS_CALCULATED" | "TAX_CALCULATED" | "LOCKED";
+  totalGrossEur: number;
+  notes: string | null;
+  createdByUserId: string;
+  createdAtUtc: string;
+  lockedAtUtc: string | null;
+  employeeCount: number;
+  minWageWarningCount: number;
+  openBlockerCount: number;
+};
+
+export type PayrollItem = {
+  itemId: number;
+  resultId: number;
+  employeeId: number;
+  itemCode: string;
+  itemType: string;
+  description: string;
+  quantity: number;
+  rateEur: number;
+  amountEur: number;
+  incomeTaxTreatment: "TAXABLE" | "TAX_EXEMPT" | "FLAT_TAX" | "REVIEW_REQUIRED";
+  socialInsuranceTreatment: "SV_SUBJECT" | "SV_EXEMPT" | "REVIEW_REQUIRED";
+  sourceReference: string | null;
+  branchId: string | null;
+  branchName: string | null;
+  costCenterId: number | null;
+  costCenterCode: string | null;
+  taxExemptAmountEur: number;
+  svExemptAmountEur: number;
+};
+
+export type PayrollEmployeeResult = {
+  resultId: number;
+  payrollRunId: number;
+  employeeId: number;
+  employeeCode: string;
+  employeeName: string;
+  contractType: string;
+  payType: string;
+  grossPayEur: number;
+  basePayEur: number;
+  paidAbsenceEur: number;
+  allowancesEur: number;
+  otherEarningsEur: number;
+  incomeTaxEur: number;
+  netPayEur: number;
+  resultStatus: string;
+  items: PayrollItem[];
+};
+
+export type AbsencePayCalculation = {
+  calcId: number;
+  payrollRunId: number;
+  employeeId: number;
+  employeeCode: string;
+  employeeName: string;
+  sourceType: "LEAVE" | "SICKNESS" | "PUBLIC_HOLIDAY";
+  sourceRefId: number | null;
+  absenceDate: string;
+  paidMinutes: number;
+  hourlyRateEur: number;
+  grossAmountEur: number;
+  dedupReason: string | null;
+  status: string;
+};
+
+export type MinimumWageCheck = {
+  checkId: number;
+  payrollRunId: number;
+  employeeId: number;
+  employeeCode: string;
+  employeeName: string;
+  periodCode: string;
+  statutoryMinWageEur: number;
+  effectiveHourlyRateEur: number;
+  qualifyingGrossEur: number;
+  totalHours: number;
+  shortfallEur: number;
+  severity: "OK" | "WARNING" | "RISK";
+  reviewStatus: "OK" | "PENDING_REVIEW" | "RESOLVED" | "ACKNOWLEDGED";
+  resolutionNotes: string | null;
+  reviewedByUserId: string | null;
+  reviewedAtUtc: string | null;
+};
+
+export type CostCenterSummary = {
+  costCenterId: number | null;
+  costCenterCode: string;
+  costCenterName: string;
+  legalEntityId: string;
+  legalEntityName: string;
+  branchId: string;
+  branchName: string;
+  employeeCount: number;
+  workedHours: number;
+  baseGrossEur: number;
+  absencePayEur: number;
+  allowancesEur: number;
+  otherEarningsEur: number;
+  totalGrossEur: number;
+};
+
+export type CostAllocationRow = {
+  allocationId: number;
+  payrollRunId: number;
+  employeeId: number;
+  employeeCode: string;
+  employeeName: string;
+  costCenterId: number | null;
+  costCenterCode: string;
+  costCenterName: string;
+  legalEntityId: string;
+  legalEntityName: string;
+  actualBranchId: string;
+  actualBranchName: string;
+  workedHours: number;
+  baseGrossEur: number;
+  absencePayEur: number;
+  allowancesEur: number;
+  otherEarningsEur: number;
+  totalGrossEur: number;
+};
+
+export type ReconciliationReport = {
+  payrollRunId: number;
+  periodCode: string;
+  legalEntityId: string;
+  legalEntityName: string;
+  employeeResultsTotalGrossEur: number;
+  allocatedTotalGrossEur: number;
+  varianceEur: number;
+  balanced: boolean;
+  costCenterSummaries: CostCenterSummary[];
+  rows: CostAllocationRow[];
+};
+
+export type EarningType = {
+  earningTypeId: number;
+  legalEntityId: string;
+  code: string;
+  nameVi: string;
+  nameDe: string;
+  frequency: "RECURRING" | "ONE_TIME";
+  defaultAmountEur: number;
+  incomeTaxTreatment: "TAXABLE" | "TAX_EXEMPT" | "FLAT_TAX" | "REVIEW_REQUIRED";
+  socialInsuranceTreatment: "SV_SUBJECT" | "SV_EXEMPT" | "REVIEW_REQUIRED";
+  countsForMinWage: boolean;
+  active: boolean;
+};
+
+export type EmployeeEarning = {
+  employeeEarningId: number;
+  employeeId: number;
+  employeeCode: string;
+  employeeName: string;
+  earningTypeId: number;
+  earningCode: string;
+  earningNameVi: string;
+  earningNameDe: string;
+  frequency: "RECURRING" | "ONE_TIME";
+  incomeTaxTreatment: string;
+  socialInsuranceTreatment: string;
+  amountEur: number;
+  validFrom: string;
+  validTo: string | null;
+  targetPeriodId: number | null;
+  branchId: string | null;
+  notes: string | null;
+  status: "ACTIVE" | "CANCELLED";
+};
+
+export type CostCenter = {
+  costCenterId: number;
+  legalEntityId: string;
+  branchId: string | null;
+  code: string;
+  nameVi: string;
+  nameDe: string;
+  departmentCode: string | null;
+  active: boolean;
+};
+
+export type PayrollEmployeeOption = {
+  employeeId: number;
+  employeeCode: string;
+  displayName: string;
+  legalEntityId: string;
+  contractType: string;
+  payType: string;
+};
+
+export type PayrollOverview = {
+  periods: PayrollPeriod[];
+  runs: PayrollRun[];
+  earningTypes: EarningType[];
+  employeeEarnings: EmployeeEarning[];
+  costCenters: CostCenter[];
+  employees: PayrollEmployeeOption[];
+};
+
+export type PayrollRunDetail = {
+  run: PayrollRun;
+  period: PayrollPeriod;
+  employeeResults: PayrollEmployeeResult[];
+  absencePayCalculations: AbsencePayCalculation[];
+  minimumWageChecks: MinimumWageCheck[];
+  reconciliation: ReconciliationReport;
+};
+
+export type MyPayslipRow = {
+  payrollRunId: number;
+  periodCode: string;
+  periodStart: string;
+  periodEnd: string;
+  runStatus: string;
+  grossPayEur: number;
+  incomeTaxEur: number;
+  netPayEur: number;
+  resultStatus: string;
+  items: PayrollItem[];
+};
+
+export type EmployeeTaxProfile = {
+  taxProfileId: number;
+  employeeId: number;
+  employeeCode: string;
+  employeeName: string;
+  legalEntityId: string | null;
+  validFrom: string;
+  validTo: string | null;
+  taxClass: number | null;
+  churchTaxIndicator: string;
+  childAllowanceFactor: number;
+  elstamStatus: string;
+  verificationStatus: "PENDING_REVIEW" | "VERIFIED" | "REJECTED";
+  taxIdNr: string | null;
+  federalStateCode: string | null;
+  source: "MANUAL" | "ELSTAM_SIMULATOR" | "ELSTAM_LIVE";
+  versionNumber: number;
+  taxFactor: number | null;
+  taxFreeAllowanceAnnualEur: number;
+  additionalAnnualAmountEur: number;
+  singleParentRelief: boolean;
+  notes: string | null;
+};
+
+export type ElstamEvent = {
+  elstamEventId: number;
+  employeeId: number;
+  employeeName: string;
+  taxProfileId: number | null;
+  eventType: string;
+  channelMode: string;
+  status: string;
+  sourceVersion: number;
+  payloadJson: string | null;
+  message: string;
+  createdByUserId: string | null;
+  createdAtUtc: string;
+};
+
+export type TaxCalculationRun = {
+  taxRunId: number;
+  payrollRunId: number;
+  periodId: number;
+  periodCode: string;
+  legalEntityId: string;
+  papVersion: string;
+  taxYear: number;
+  isRetroRecalculation: boolean;
+  status: "CALCULATED" | "BLOCKED" | "OVERRIDDEN";
+  totalTaxableBasisEur: number;
+  totalLohnsteuerEur: number;
+  totalSolzEur: number;
+  totalKistEur: number;
+  calculatedByUserId: string;
+  calculatedAtUtc: string;
+};
+
+export type PayrollTaxItem = {
+  taxItemId: number;
+  taxRunId: number;
+  employeeId: number;
+  employeeCode: string;
+  employeeName: string;
+  taxCategory: "LOHNSTEUER" | "SOLIDARITAETSZUSCHLAG" | "KIRCHENSTEUER";
+  taxableBasisEur: number;
+  taxFreeAllowanceEur: number;
+  appliedRateInfo: string | null;
+  amountEur: number;
+  federalStateCode: string | null;
+  churchTaxIndicator: string | null;
+  papVersion: string;
+};
+
+export type PayrollValidation = {
+  validationId: number;
+  payrollRunId: number;
+  taxRunId: number | null;
+  employeeId: number | null;
+  employeeCode: string;
+  employeeName: string;
+  phase: "GROSS" | "TAX" | "LOCK";
+  ruleCode: string;
+  severity: "BLOCKER" | "WARNING";
+  overridable: boolean;
+  messageVi: string;
+  messageDe: string;
+  status: "OPEN" | "RESOLVED" | "OVERRIDDEN";
+  overrideReason: string | null;
+  overriddenByUserId: string | null;
+  overriddenAtUtc: string | null;
+  createdAtUtc: string;
+};
+
+export type TaxSnapshot = {
+  snapshotId: number;
+  taxRunId: number;
+  employeeId: number;
+  employeeCode: string;
+  employeeName: string;
+  papVersion: string;
+  taxProfileVersion: number;
+  taxableBasisEur: number;
+  taxFreeAllowanceEur: number;
+  lohnsteuerEur: number;
+  solzEur: number;
+  kistEur: number;
+  totalTaxEur: number;
+  inputSnapshotJson: string;
+  traceJson: string;
+  createdAtUtc: string;
+};
+
+export type TaxRunDetail = {
+  run: TaxCalculationRun;
+  items: PayrollTaxItem[];
+  validations: PayrollValidation[];
+  snapshots: TaxSnapshot[];
+};
+
+export type TaxOverview = {
+  elstamLiveEnabled: boolean;
+  supportedPapVersions: string[];
+  profiles: EmployeeTaxProfile[];
+  elstamEvents: ElstamEvent[];
+  taxRuns: TaxCalculationRun[];
+  validations: PayrollValidation[];
+};
+
+export type GoldenCaseEvaluation = {
+  caseId: string;
+  title: string;
+  papVersion: string;
+  taxClass: number;
+  monthlyTaxableGrossEur: number;
+  federalStateCode: string;
+  churchTaxIndicator: string;
+  actualLohnsteuerEur: number;
+  actualSolzEur: number;
+  actualKistEur: number;
+  actualTotalTaxEur: number;
+  expectedMinLohnsteuerEur: number;
+  expectedMaxLohnsteuerEur: number;
+  passed: boolean;
+};
+
+export const getPayrollOverview = (legalEntityId?: string) =>
+  api<PayrollOverview>(`/payroll/overview${legalEntityId ? `?legalEntityId=${encodeURIComponent(legalEntityId)}` : ""}`);
+
+export const createPayrollPeriod = (body: {
+  legalEntityId: string;
+  periodCode: string;
+  periodStart: string;
+  periodEnd: string;
+  paymentDueDate?: string;
+}) => api<PayrollPeriod>("/payroll/periods", "POST", body);
+
+export const createAndComputePayrollRun = (body: {
+  periodId: number;
+  runType?: "REGULAR" | "RETRO";
+  notes?: string;
+}) => api<PayrollRunDetail>("/payroll/runs", "POST", body);
+
+export const recomputePayrollRun = (runId: number) =>
+  api<PayrollRunDetail>(`/payroll/runs/${runId}/compute`, "POST");
+
+export const getPayrollRunDetail = (runId: number) =>
+  api<PayrollRunDetail>(`/payroll/runs/${runId}`);
+
+export const lockPayrollRun = (runId: number) =>
+  api<PayrollRun>(`/payroll/runs/${runId}/lock`, "POST");
+
+export const createEarningType = (body: {
+  legalEntityId: string;
+  code: string;
+  nameVi: string;
+  nameDe?: string;
+  frequency: "RECURRING" | "ONE_TIME";
+  defaultAmountEur: number;
+  incomeTaxTreatment: string;
+  socialInsuranceTreatment: string;
+  countsForMinWage: boolean;
+}) => api<EarningType>("/payroll/earning-types", "POST", body);
+
+export const createEmployeeEarning = (body: {
+  employeeId: number;
+  earningTypeId: number;
+  amountEur: number;
+  validFrom: string;
+  validTo?: string;
+  targetPeriodId?: number;
+  branchId?: string;
+  notes?: string;
+}) => api<EmployeeEarning>("/payroll/employee-earnings", "POST", body);
+
+export const cancelEmployeeEarning = (id: number) =>
+  api<{ success: boolean }>(`/payroll/employee-earnings/${id}/cancel`, "POST");
+
+export const reviewMinimumWageCheck = (checkId: number, status: "RESOLVED" | "ACKNOWLEDGED", notes?: string) =>
+  api<MinimumWageCheck>(`/payroll/minimum-wage/${checkId}/review`, "POST", { status, notes });
+
+export const createCostCenter = (body: {
+  legalEntityId: string;
+  branchId?: string;
+  code: string;
+  nameVi: string;
+  nameDe?: string;
+  departmentCode?: string;
+}) => api<CostCenter>("/payroll/cost-centers", "POST", body);
+
+export const getMyPayslips = () => api<MyPayslipRow[]>("/payroll/my");
+
+export const getTaxOverview = (legalEntityId?: string, payrollRunId?: number) => {
+  const p = new URLSearchParams();
+  if (legalEntityId) p.set("legalEntityId", legalEntityId);
+  if (payrollRunId) p.set("payrollRunId", String(payrollRunId));
+  return api<TaxOverview>(`/tax/overview?${p.toString()}`);
+};
+
+export const saveEmployeeTaxProfile = (body: {
+  employeeId: number;
+  validFrom: string;
+  validTo?: string;
+  taxClass: number;
+  churchTaxIndicator: string;
+  childAllowanceFactor: number;
+  taxIdNr?: string;
+  federalStateCode: string;
+  taxFactor?: number;
+  taxFreeAllowanceAnnualEur: number;
+  additionalAnnualAmountEur: number;
+  singleParentRelief: boolean;
+  verificationStatus?: string;
+  notes?: string;
+}) => api<EmployeeTaxProfile>("/tax/profiles", "POST", body);
+
+export const simulateElstam = (body: {
+  employeeId: number;
+  validFrom?: string;
+  preferredTaxClass?: number;
+  federalStateCode?: string;
+}) => api<EmployeeTaxProfile>("/tax/elstam/simulate", "POST", body);
+
+export const attemptLiveElstamSync = (body: { legalEntityId?: string; employeeId?: number }) =>
+  api<{ success: boolean; liveEnabled: boolean }>("/tax/elstam/sync-live", "POST", body);
+
+export const calculatePayrollTax = (body: {
+  payrollRunId: number;
+  papVersion: string;
+  isRetroRecalculation: boolean;
+}) => api<TaxRunDetail>("/tax/runs", "POST", body);
+
+export const getTaxRunDetail = (taxRunId: number) =>
+  api<TaxRunDetail>(`/tax/runs/${taxRunId}`);
+
+export const overridePayrollValidation = (validationId: number, reason: string) =>
+  api<PayrollValidation>(`/tax/validations/${validationId}/override`, "POST", { reason });
+
+export const getPapGoldenCases = () => api<GoldenCaseEvaluation[]>("/tax/pap/golden-cases");
+
+// Social Insurance & Deductions API
+export type HealthInsuranceFund = {
+  fundId: number;
+  fundCode: string;
+  fundDisplayName: string;
+  fundType: "STATUTORY" | "PRIVATE" | "MINIJOB_CENTRAL";
+  approvalStatus: string;
+  additionalContributionRate: number;
+};
+
+export type SocialInsuranceRule = {
+  ruleId: number;
+  ruleCode: string;
+  ruleVersion: string;
+  validYear: number;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+  kvGeneralRate: number;
+  kvReducedRate: number;
+  defaultKvAdditionalRate: number;
+  pvBaseRate: number;
+  pvChildlessSurchargeRate: number;
+  pvChildDiscountPerChild: number;
+  rvRate: number;
+  avRate: number;
+  u1Rate: number;
+  u2Rate: number;
+  insolvencyU3Rate: number;
+  minijobKvEmployerFlatRate: number;
+  minijobRvEmployerFlatRate: number;
+  minijobRvEmployeeTopupRate: number;
+  bbgKvPvMonthlyEur: number;
+  bbgRvAvMonthlyEur: number;
+  minijobThresholdEur: number;
+  midijobUpperEur: number;
+  midijobFactorF: number;
+  sfnSvevHourlyCapEur: number;
+  validationStatus: string;
+  sourceReference: string | null;
+  active: boolean;
+};
+
+export type EmployeeInsuranceProfile = {
+  insuranceProfileId: number;
+  employeeId: number;
+  employeeCode: string;
+  employeeName: string;
+  legalEntityId: string | null;
+  fundId: number | null;
+  fundCode: string | null;
+  fundDisplayName: string | null;
+  fundAdditionalRate: number | null;
+  validFrom: string;
+  validTo: string | null;
+  insuranceCategory: "REGULAR_COMPULSORY" | "MIDIJOB" | "MINIJOB" | "VOLUNTARY_STATUTORY" | "PRIVATE_EXEMPT" | "NOT_DETERMINED";
+  pensionCategory: string;
+  unemploymentCategory: string;
+  careInsuranceCategory: string;
+  verificationStatus: "PENDING_REVIEW" | "VERIFIED" | "REJECTED";
+  legalBasis: string | null;
+  isChildlessSurcharge: boolean;
+  eligibleChildrenCount: number;
+  kvAdditionalRateOverride: number | null;
+  rvExemptionMinijob: boolean;
+  notes: string | null;
+};
+
+export type ContributionDetail = {
+  id: number;
+  payrollRunId: number;
+  employeeId: number;
+  employeeCode: string;
+  employeeName: string;
+  ruleVersion: string;
+  branchType: string;
+  assessmentBaseEur: number;
+  appliedRate: number;
+  amountEur: number;
+  capAppliedEur: number | null;
+  calculationNote: string | null;
+};
+
+export type SvTaxReconciliation = {
+  reconId: number;
+  payrollRunId: number;
+  employeeId: number;
+  employeeCode: string;
+  employeeName: string;
+  itemCode: string;
+  grossAmountEur: number;
+  taxExemptAmountEur: number;
+  svExemptAmountEur: number;
+  taxExemptButSvSubjectEur: number;
+  svevCapEur: number;
+  explanationVi: string;
+  explanationDe: string;
+  legalBasis: string;
+};
+
+export type EmployeeDeduction = {
+  deductionId: number;
+  employeeId: number;
+  employeeCode: string;
+  employeeName: string;
+  deductionCode: string;
+  deductionCategory: "ADVANCE_REPAYMENT" | "MEAL_CO_PAY" | "GARNISHMENT" | "DAMAGE_RECOVERY" | "UNION_DUES" | "OTHER";
+  description: string;
+  legalBasis: string;
+  amountEur: number;
+  maxPercentOfNet: number | null;
+  validFrom: string;
+  validTo: string | null;
+  targetPeriodId: number | null;
+  approvalStatus: "PENDING_REVIEW" | "APPROVED" | "REJECTED" | "CANCELLED";
+  approvedByUserId: string | null;
+  approvedAtUtc: string | null;
+  rejectionReason: string | null;
+};
+
+export type SvEmployeeSummary = {
+  employeeId: number;
+  employeeCode: string;
+  employeeName: string;
+  insuranceCategory: string;
+  totalEmployeeSvEur: number;
+  totalEmployerSvEur: number;
+};
+
+export type SvRunResult = {
+  payrollRunId: number;
+  periodCode: string;
+  ruleVersion: string;
+  totalEmployeeSvEur: number;
+  totalEmployerSvEur: number;
+  totalTaxExemptButSvSubjectEur: number;
+  employeeSummaries: SvEmployeeSummary[];
+  employeeContributions: ContributionDetail[];
+  employerContributions: ContributionDetail[];
+  reconciliations: SvTaxReconciliation[];
+};
+
+export type SocialInsuranceOverview = {
+  funds: HealthInsuranceFund[];
+  rules: SocialInsuranceRule[];
+  profiles: EmployeeInsuranceProfile[];
+  deductions: EmployeeDeduction[];
+  runResult: SvRunResult | Record<string, never>;
+};
+
+export type PayrollNetResult = {
+  netResultId: number;
+  payrollRunId: number;
+  periodId: number;
+  periodCode: string;
+  employeeId: number;
+  employeeCode: string;
+  employeeName: string;
+  grossPayEur: number;
+  incomeTaxEur: number;
+  employeeSvEur: number;
+  approvedDeductionsEur: number;
+  employerSvEur: number;
+  netPayEur: number;
+  totalEmployerCostEur: number;
+  balanceVarianceEur: number;
+  isBalanced: boolean;
+  anomalyFlag: "OK" | "NEGATIVE_NET" | "HIGH_DEDUCTION" | "ZERO_GROSS" | "UNVERIFIED_SV_OR_TAX";
+  anomalyNotes: string | null;
+  calculatedAtUtc: string;
+};
+
+export type PayslipItem = {
+  payslipItemId: number;
+  section: "EARNING" | "TAX" | "SOCIAL_INSURANCE" | "DEDUCTION" | "EMPLOYER_CONTRIBUTION";
+  itemCode: string;
+  labelVi: string;
+  labelDe: string;
+  quantity: number | null;
+  rateEur: number | null;
+  amountEur: number;
+  taxTreatment: string | null;
+  svTreatment: string | null;
+};
+
+export type PayslipRevision = {
+  revisionId: number;
+  payslipId: number;
+  previousPayslipId: number | null;
+  revisionType: "INITIAL_ISSUE" | "CORRECTION_REISSUE" | "VOID_CANCEL";
+  reason: string;
+  actorUserId: string;
+  createdAtUtc: string;
+};
+
+export type PayslipDoc = {
+  payslipId: number;
+  resultId: number;
+  payrollRunId: number;
+  periodId: number;
+  periodCode: string;
+  employeeId: number;
+  employeeCodeSnapshot: string | null;
+  employeeNameSnapshot: string | null;
+  legalEntityName: string | null;
+  payslipNumber: string;
+  versionNumber: number;
+  issueStatus: "NOT_ISSUED" | "ISSUED" | "SUPERSEDED" | "CANCELLED";
+  taxClassSnapshot: number | null;
+  insuranceCategorySnapshot: string | null;
+  grossPayEur: number;
+  incomeTaxEur: number;
+  employeeSvEur: number;
+  deductionsEur: number;
+  employerSvEur: number;
+  netPayEur: number;
+  isImmutable: boolean;
+  supersededByPayslipId: number | null;
+  issuedByUserId: string | null;
+  issuedAtUtc: string | null;
+  items: PayslipItem[];
+  revisions: PayslipRevision[];
+};
+
+export type PayslipAccessLog = {
+  accessLogId: number;
+  payslipId: number;
+  employeeId: number;
+  employeeName: string;
+  actorUserId: string;
+  actionType: "VIEW" | "DOWNLOAD";
+  ipAddress: string | null;
+  accessedAtUtc: string;
+};
+
+export type PayslipNotificationMeta = {
+  notificationId: number;
+  recipientEmployeeId: number;
+  employeeName: string;
+  notificationType: string;
+  title: string;
+  message: string;
+  status: string;
+  containsSensitiveAmount: boolean;
+  createdAtUtc: string;
+};
+
+export type PayslipsOverview = {
+  netResults: PayrollNetResult[];
+  payslips: PayslipDoc[];
+  accessLogs: PayslipAccessLog[];
+  payslipNotifications: PayslipNotificationMeta[];
+};
+
+export const getSocialInsuranceOverview = (legalEntityId?: string, payrollRunId?: number) => {
+  const p = new URLSearchParams();
+  if (legalEntityId) p.set("legalEntityId", legalEntityId);
+  if (payrollRunId) p.set("payrollRunId", String(payrollRunId));
+  return api<SocialInsuranceOverview>(`/social-insurance/overview?${p.toString()}`);
+};
+
+export const createHealthInsuranceFund = (body: {
+  fundCode: string;
+  fundDisplayName: string;
+  fundType: string;
+  additionalContributionRate: number;
+}) => api<HealthInsuranceFund>("/social-insurance/funds", "POST", body);
+
+export const createSocialInsuranceRule = (body: Record<string, unknown>) =>
+  api<SocialInsuranceRule>("/social-insurance/rules", "POST", body);
+
+export const saveInsuranceProfile = (body: Record<string, unknown>) =>
+  api<EmployeeInsuranceProfile>("/social-insurance/profiles", "POST", body);
+
+export const calculateSocialInsurance = (payrollRunId: number, ruleVersion?: string) =>
+  api<SvRunResult>("/social-insurance/calculate", "POST", { payrollRunId, ruleVersion });
+
+export const createEmployeeDeduction = (body: {
+  employeeId: number;
+  deductionCode: string;
+  deductionCategory: string;
+  description: string;
+  legalBasis: string;
+  amountEur: number;
+  maxPercentOfNet?: number;
+  validFrom: string;
+  validTo?: string;
+  targetPeriodId?: number;
+}) => api<EmployeeDeduction>("/social-insurance/deductions", "POST", body);
+
+export const approveEmployeeDeduction = (deductionId: number) =>
+  api<EmployeeDeduction>(`/social-insurance/deductions/${deductionId}/approve`, "POST");
+
+export const rejectEmployeeDeduction = (deductionId: number, reason: string) =>
+  api<EmployeeDeduction>(`/social-insurance/deductions/${deductionId}/reject`, "POST", { reason });
+
+export const getPayslipsOverview = (legalEntityId?: string, payrollRunId?: number) => {
+  const p = new URLSearchParams();
+  if (legalEntityId) p.set("legalEntityId", legalEntityId);
+  if (payrollRunId) p.set("payrollRunId", String(payrollRunId));
+  return api<PayslipsOverview>(`/payslips/overview?${p.toString()}`);
+};
+
+export const calculateNetPayRun = (payrollRunId: number) =>
+  api<PayrollNetResult[]>("/payslips/calculate-net", "POST", { payrollRunId });
+
+export const issuePayslipsForRun = (payrollRunId: number, notifyEmployees = true) =>
+  api<PayslipDoc[]>("/payslips/issue", "POST", { payrollRunId, notifyEmployees });
+
+export const revisePayslipDoc = (payslipId: number, revisionType: "CORRECTION_REISSUE" | "VOID_CANCEL", reason: string) =>
+  api<PayslipDoc>(`/payslips/${payslipId}/revise`, "POST", { revisionType, reason });
+
+export const getMyIssuedPayslips = () => api<PayslipDoc[]>("/payslips/my");
+
+export const viewPayslipDoc = (payslipId: number) => api<PayslipDoc>(`/payslips/${payslipId}`);
+
+export const getPayslipDocumentUrl = (payslipId: number) => `/api/v1/payslips/${payslipId}/document`;
+
+// Payroll Operations & Statutory Reporting Types
+export type AttendanceDashboardEmployeeRow = {
+  employeeId: number;
+  employeeCode: string;
+  employeeName: string;
+  branchId: string;
+  branchName: string;
+  approvedMinutes: number;
+  pendingUnapprovedMinutes: number;
+  exceptionTimesheetCount: number;
+  nightMinutes: number;
+  sundayMinutes: number;
+  holidayMinutes: number;
+  allowanceTotalEur: number;
+};
+
+export type AttendanceDashboardBranchRow = {
+  branchId: string;
+  branchName: string;
+  approvedMinutes: number;
+  pendingUnapprovedMinutes: number;
+  exceptionTimesheetCount: number;
+  openExceptionsCount: number;
+  allowanceTotalEur: number;
+  readyForPayroll: boolean;
+};
+
+export type AttendanceDashboardData = {
+  scopeRole: "EMPLOYEE" | "BRANCH_MANAGER" | "HR_CHAIN";
+  fromDate: string;
+  toDate: string;
+  totalApprovedMinutes: number;
+  totalPendingUnapprovedMinutes: number;
+  totalExceptionTimesheets: number;
+  totalOpenExceptions: number;
+  totalNightMinutes: number;
+  totalSundayMinutes: number;
+  totalHolidayMinutes: number;
+  totalAllowanceEur: number;
+  readyForPayroll: boolean;
+  branches: AttendanceDashboardBranchRow[];
+  employees: AttendanceDashboardEmployeeRow[];
+};
+
+export type RunLifecycleRow = {
+  payrollRunId: number;
+  periodId: number;
+  periodCode: string;
+  legalEntityId: string;
+  legalEntityName: string;
+  runNumber: number;
+  runType: "REGULAR" | "RETRO";
+  status: "DRAFT" | "GROSS_CALCULATED" | "TAX_CALCULATED" | "VALIDATED" | "APPROVED" | "LOCKED" | "EXPORTED";
+  totalGrossEur: number;
+  totalNetPayEur: number;
+  totalEmployerCostEur: number;
+  openBlockerCount: number;
+  warningCount: number;
+  inputSnapshotJson: string | null;
+  ruleVersionsJson: string | null;
+  validatedByUserId: string | null;
+  validatedAtUtc: string | null;
+  approvedByUserId: string | null;
+  approvedAtUtc: string | null;
+  lockedAtUtc: string | null;
+  exportedByUserId: string | null;
+  exportedAtUtc: string | null;
+};
+
+export type PayrollAdjustment = {
+  payrollAdjustmentId: number;
+  employeeId: number;
+  employeeCode: string;
+  employeeName: string;
+  sourcePeriodId: number;
+  sourcePeriodCode: string;
+  targetPeriodId: number;
+  targetPeriodCode: string;
+  sourceRunId: number | null;
+  adjustmentType: string;
+  reason: string;
+  originalGrossEur: number | null;
+  recalculatedGrossEur: number | null;
+  originalNetEur: number | null;
+  recalculatedNetEur: number | null;
+  adjustmentAmountEur: number;
+  netVarianceEur: number | null;
+  status: "PENDING_REVIEW" | "APPROVED" | "REJECTED" | "APPLIED";
+  requestedByUserId: string | null;
+  approvedByActorId: string | null;
+  approvedAtUtc: string | null;
+  rejectedReason: string | null;
+  createdAtUtc: string;
+};
+
+export type PaymentInstruction = {
+  paymentInstructionId: number;
+  resultId: number;
+  employeeId: number | null;
+  employeeNameSnapshot: string | null;
+  ibanMasked: string | null;
+  bic: string | null;
+  amountEur: number;
+  endToEndId: string | null;
+  remittanceInfo: string | null;
+  status: string;
+};
+
+export type PaymentBatch = {
+  paymentBatchId: number;
+  payrollRunId: number;
+  legalEntityId: string | null;
+  periodCode: string | null;
+  batchReference: string;
+  status: "DRAFT" | "DRAFT_BLOCKED" | "PENDING_FINANCE_APPROVAL" | "FINANCE_APPROVED" | "EXPORTED" | "REJECTED";
+  totalAmountEur: number;
+  instructionCount: number;
+  bankChannel: string | null;
+  preparedByUserId: string | null;
+  approvedByUserId: string | null;
+  approvedAtUtc: string | null;
+  exportedByUserId: string | null;
+  exportedAtUtc: string | null;
+  sepaXmlChecksum: string | null;
+  rejectionReason: string | null;
+  createdAtUtc: string;
+  instructions: PaymentInstruction[];
+};
+
+export type PayrollCloseReport = {
+  reportId: number;
+  payrollRunId: number;
+  legalEntityId: string;
+  periodId: number;
+  periodCode: string;
+  totalGrossEur: number;
+  totalIncomeTaxEur: number;
+  totalEmployeeSvEur: number;
+  totalApprovedDeductionsEur: number;
+  totalNetPayEur: number;
+  totalEmployerSvEur: number;
+  totalEmployerCostEur: number;
+  payableTaxFinanzamtEur: number;
+  payableSvTotalEur: number;
+  journalVarianceEur: number;
+  isBalanced: boolean;
+  reportStatus: string;
+  reconciliationJson: string | null;
+  generatedByUserId: string | null;
+  generatedAtUtc: string;
+};
+
+export type StatutorySubmission = {
+  submissionId: number;
+  payrollRunId: number;
+  submissionKind: "LOHNSTEUER_ANMELDUNG" | "DEUEV" | "BEITRAGSNACHWEIS";
+  externalReference: string | null;
+  status: "DRAFT_NOT_SUBMITTED" | "PREPARED" | "SUBMITTED" | "ACCEPTED" | "REJECTED";
+  channel: string | null;
+  responseSummary: string | null;
+  legalEntityId: string | null;
+  periodCode: string | null;
+  requestPayloadJson: string | null;
+  responsePayloadJson: string | null;
+  rejectionCode: string | null;
+  rejectionReason: string | null;
+  attemptCount: number;
+  lastAttemptByUserId: string | null;
+  lastAttemptAtUtc: string | null;
+  createdAtUtc: string;
+};
+
+export type EmployeeBankAccount = {
+  employeeId: number;
+  employeeCode: string;
+  displayName: string;
+  ibanMasked: string;
+  bic: string | null;
+  hasIban: boolean;
+};
+
+export type PayrollOpsOverview = {
+  runs: RunLifecycleRow[];
+  selectedRunId: number | null;
+  validations: PayrollValidation[];
+  adjustments: PayrollAdjustment[];
+  paymentBatches: PaymentBatch[];
+  closeReports: PayrollCloseReport[];
+  statutorySubmissions: StatutorySubmission[];
+  bankAccounts: EmployeeBankAccount[];
+  canWritePayroll: boolean;
+  canApproveFinance: boolean;
+  canExportPayroll: boolean;
+  canSubmitStatutory: boolean;
+};
+
+// Governance, Privacy & Audit Types
+export type PayrollRuleSet = {
+  ruleSetId: number;
+  ruleSetCode: string;
+  ruleCategory: "GROSS" | "INCOME_TAX" | "SOCIAL_INSURANCE" | "ALLOWANCE";
+  effectiveFrom: string;
+  effectiveTo: string | null;
+  engineVersion: string | null;
+  validationStatus: "DRAFT" | "NOT_VALIDATED" | "APPROVED_ACTIVE" | "SUPERSEDED";
+  sourceReference: string | null;
+  versionNumber: number;
+  approvedByUserId: string | null;
+  approvedAtUtc: string | null;
+  notes: string | null;
+};
+
+export type GovernanceAuditLog = {
+  auditId: number;
+  actorEmail: string;
+  actorRole: string | null;
+  moduleCategory: string;
+  entityName: string;
+  entityIdentifier: string;
+  actionName: string;
+  legalEntityId: string | null;
+  summaryVi: string | null;
+  summaryDe: string | null;
+  oldValueJson: string | null;
+  newValueJson: string | null;
+  occurredAtUtc: string;
+};
+
+export type PrivacyRequest = {
+  requestId: number;
+  employeeId: number;
+  employeeCode: string;
+  employeeName: string;
+  requestType: "ACCESS_EXPORT" | "RECTIFICATION" | "ERASURE";
+  dataCategory: "PAYROLL_TAX" | "HR_MASTER" | "ATTENDANCE" | "BIOMETRIC";
+  subjectReason: string;
+  status: "SUBMITTED" | "UNDER_DPO_REVIEW" | "APPROVED_FULFILLED" | "BLOCKED_STATUTORY_RETENTION" | "REJECTED";
+  statutoryHoldReason: string | null;
+  dpoDecisionNotes: string | null;
+  exportedPackageJson: string | null;
+  reviewedByUserId: string | null;
+  requestedAtUtc: string;
+  reviewedAtUtc: string | null;
+};
+
+export type DataRetentionPolicy = {
+  retentionPolicyId: number;
+  recordCategory: string;
+  retentionMonths: number | null;
+  legalBasisReference: string | null;
+  approvalStatus: string;
+  deletionMethod: string;
+  legalHoldActive: boolean;
+  legalHoldReason: string | null;
+  pseudonymizeAfterMonths: number | null;
+  lastReviewedByUserId: string | null;
+  lastReviewedAtUtc: string | null;
+};
+
+export type RetentionOperationLog = {
+  logId: number;
+  retentionPolicyId: number;
+  recordCategory: string;
+  operationType: string;
+  affectedRecordsCount: number;
+  skippedLegalHoldCount: number;
+  summaryVi: string;
+  summaryDe: string;
+  executedByUserId: string;
+  executedAtUtc: string;
+};
+
+export type LocalizationResource = {
+  resourceId: number;
+  resourceKey: string;
+  category: string;
+  labelDe: string;
+  labelVi: string;
+  dateFormatPattern: string;
+  timeFormatPattern: string;
+  decimalSeparator: string;
+  currencyCode: string;
+  updatedByUserId: string | null;
+  updatedAtUtc: string;
+};
+
+export type IntegrationIncident = {
+  incidentId: number;
+  channel: string;
+  severity: "INFO" | "WARNING" | "CRITICAL";
+  idempotencyKey: string | null;
+  summaryVi: string;
+  summaryDe: string;
+  technicalDetail: string | null;
+  status: "OPEN" | "RETRYING" | "RESOLVED";
+  retryCount: number;
+  resolvedByUserId: string | null;
+  createdAtUtc: string;
+  resolvedAtUtc: string | null;
+};
+
+export type IntegrationOverview = {
+  channels: Array<{
+    channel: string;
+    labelVi: string;
+    labelDe: string;
+    mode: string;
+    healthy: boolean;
+    detailVi: string;
+  }>;
+  importJobs: Array<{
+    jobId: number;
+    fileName: string;
+    jobType: string;
+    totalRows: number;
+    successRows: number;
+    errorRows: number;
+    status: string;
+    createdByUserId: string | null;
+    summaryReport: string | null;
+    createdAtUtc: string;
+  }>;
+  importErrors: Array<{
+    errorId: number;
+    jobId: number;
+    lineNumber: number;
+    fieldName: string | null;
+    errorMessageVi: string;
+    errorMessageDe: string;
+    rawValue: string | null;
+  }>;
+  incidents: IntegrationIncident[];
+  idempotencyKeysProcessed: number;
+  elstamEventsCount: number;
+  statutorySubmissionsCount: number;
+};
+
+export type GovernanceOverview = {
+  ruleSets: PayrollRuleSet[];
+  allowancePolicies: AllowancePolicy[];
+  auditLogs: GovernanceAuditLog[];
+  canViewAudit: boolean;
+  privacyRequests: PrivacyRequest[];
+  canManagePrivacy: boolean;
+  retentionPolicies: DataRetentionPolicy[];
+  retentionLogs: RetentionOperationLog[];
+  canManageRetention: boolean;
+  localizationResources: LocalizationResource[];
+  canManageConfig: boolean;
+  integrations: IntegrationOverview | null;
+  canManageIntegrations: boolean;
+  dataClassificationMatrix: Array<{
+    category: string;
+    sensitivity: string;
+    minimizationVi: string;
+    retentionDefault: string;
+  }>;
+};
+
+export const getAttendanceDashboard = (params?: { fromDate?: string; toDate?: string; legalEntityId?: string; branchId?: string }) => {
+  const q = new URLSearchParams();
+  if (params?.fromDate) q.set("fromDate", params.fromDate);
+  if (params?.toDate) q.set("toDate", params.toDate);
+  if (params?.legalEntityId) q.set("legalEntityId", params.legalEntityId);
+  if (params?.branchId) q.set("branchId", params.branchId);
+  return api<AttendanceDashboardData>(`/payroll-ops/attendance-dashboard?${q.toString()}`);
+};
+
+export const getPayrollOpsOverview = (legalEntityId?: string, payrollRunId?: number) => {
+  const q = new URLSearchParams();
+  if (legalEntityId) q.set("legalEntityId", legalEntityId);
+  if (payrollRunId) q.set("payrollRunId", String(payrollRunId));
+  return api<PayrollOpsOverview>(`/payroll-ops/overview?${q.toString()}`);
+};
+
+export const validatePayrollRunForClose = (runId: number) =>
+  api<{ payrollRunId: number; runStatus: string; canClose: boolean; blockerCount: number; warningCount: number; validations: PayrollValidation[] }>(`/payroll-ops/runs/${runId}/validate`, "POST");
+
+export const approvePayrollRunOp = (runId: number) =>
+  api<RunLifecycleRow>(`/payroll-ops/runs/${runId}/approve`, "POST");
+
+export const lockPayrollRunOp = (runId: number) =>
+  api<PayrollCloseReport>(`/payroll-ops/runs/${runId}/lock`, "POST");
+
+export const exportPayrollRunOp = (runId: number) =>
+  api<PayrollCloseReport>(`/payroll-ops/runs/${runId}/export`, "POST");
+
+export const createRetroAdjustment = (body: {
+  sourceRunId: number;
+  targetPeriodId: number;
+  employeeId: number;
+  adjustmentType: string;
+  recalculatedGrossEur?: number;
+  recalculatedNetEur?: number;
+  adjustmentAmountEur?: number;
+  reason: string;
+}) => api<PayrollAdjustment>("/payroll-ops/adjustments", "POST", body);
+
+export const approveRetroAdjustment = (adjustmentId: number) =>
+  api<PayrollAdjustment>(`/payroll-ops/adjustments/${adjustmentId}/approve`, "POST");
+
+export const rejectRetroAdjustment = (adjustmentId: number, reason: string) =>
+  api<PayrollAdjustment>(`/payroll-ops/adjustments/${adjustmentId}/reject`, "POST", { reason });
+
+export const updateEmployeeBankAccount = (employeeId: number, iban: string, bic?: string) =>
+  api<EmployeeBankAccount>(`/payroll-ops/employees/${employeeId}/bank`, "POST", { iban, bic });
+
+export const preparePaymentBatch = (payrollRunId: number, bankChannel: string) =>
+  api<PaymentBatch>("/payroll-ops/payment-batches", "POST", { payrollRunId, bankChannel });
+
+export const approvePaymentBatch = (batchId: number) =>
+  api<PaymentBatch>(`/payroll-ops/payment-batches/${batchId}/approve`, "POST");
+
+export const rejectPaymentBatch = (batchId: number, reason: string) =>
+  api<PaymentBatch>(`/payroll-ops/payment-batches/${batchId}/reject`, "POST", { reason });
+
+export const getSepaXmlUrl = (batchId: number) => `/api/v1/payroll-ops/payment-batches/${batchId}/sepa-xml`;
+
+export const generateCloseReport = (runId: number) =>
+  api<PayrollCloseReport>(`/payroll-ops/close-reports/${runId}`, "POST");
+
+export const getCloseReportDocUrl = (runId: number) => `/api/v1/payroll-ops/close-reports/${runId}/document`;
+
+export const createAndSubmitStatutory = (body: { payrollRunId: number; submissionKind: string; channel?: string; simulateRejection?: boolean }) =>
+  api<StatutorySubmission>("/payroll-ops/submissions", "POST", body);
+
+export const resubmitStatutory = (submissionId: number, simulateRejection = false) =>
+  api<StatutorySubmission>(`/payroll-ops/submissions/${submissionId}/resubmit`, "POST", { simulateRejection });
+
+export const getGovernanceOverview = (legalEntityId?: string) => {
+  const q = new URLSearchParams();
+  if (legalEntityId) q.set("legalEntityId", legalEntityId);
+  return api<GovernanceOverview>(`/governance/overview?${q.toString()}`);
+};
+
+export const createRuleSet = (body: {
+  ruleSetCode: string;
+  ruleCategory: string;
+  effectiveFrom: string;
+  effectiveTo?: string;
+  engineVersion?: string;
+  sourceReference?: string;
+  notes?: string;
+}) => api<PayrollRuleSet>("/governance/rule-sets", "POST", body);
+
+export const approveRuleSet = (ruleSetId: number) =>
+  api<PayrollRuleSet>(`/governance/rule-sets/${ruleSetId}/approve`, "POST");
+
+export const getAuditLogs = (params?: { category?: string; action?: string; search?: string }) => {
+  const q = new URLSearchParams();
+  if (params?.category) q.set("category", params.category);
+  if (params?.action) q.set("action", params.action);
+  if (params?.search) q.set("search", params.search);
+  return api<GovernanceAuditLog[]>(`/governance/audit-logs?${q.toString()}`);
+};
+
+export const submitPrivacyRequest = (body: { requestType: string; dataCategory: string; subjectReason: string }) =>
+  api<PrivacyRequest>("/governance/privacy-requests", "POST", body);
+
+export const getMyPrivacyRequests = () => api<PrivacyRequest[]>("/governance/privacy-requests/my");
+
+export const reviewPrivacyRequest = (requestId: number, decision: "APPROVE" | "REJECT", dpoDecisionNotes: string) =>
+  api<PrivacyRequest>(`/governance/privacy-requests/${requestId}/review`, "POST", { decision, dpoDecisionNotes });
+
+export const updateRetentionPolicy = (policyId: number, body: { retentionMonths?: number; pseudonymizeAfterMonths?: number; approvalStatus?: string; deletionMethod?: string; legalBasisReference?: string }) =>
+  api<DataRetentionPolicy>(`/governance/retention/${policyId}`, "PUT", body);
+
+export const toggleLegalHold = (policyId: number, active: boolean, reason?: string) =>
+  api<DataRetentionPolicy>(`/governance/retention/${policyId}/legal-hold`, "POST", { active, reason });
+
+export const executeRetentionEvaluation = (policyId: number) =>
+  api<RetentionOperationLog>(`/governance/retention/${policyId}/execute`, "POST");
+
+export const saveLocalizationResource = (body: {
+  resourceKey: string;
+  category: string;
+  labelDe: string;
+  labelVi: string;
+  dateFormatPattern: string;
+  timeFormatPattern: string;
+  decimalSeparator: string;
+  currencyCode: string;
+}) => api<LocalizationResource>("/governance/localization", "POST", body);
+
+export const retryIntegrationIncident = (incidentId: number) =>
+  api<IntegrationIncident>(`/governance/integrations/incidents/${incidentId}/retry`, "POST");
+
+export const resolveIntegrationIncident = (incidentId: number) =>
+  api<IntegrationIncident>(`/governance/integrations/incidents/${incidentId}/resolve`, "POST");
+
+
+
 
 
 
