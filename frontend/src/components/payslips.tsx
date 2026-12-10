@@ -227,9 +227,9 @@ export function PayslipsView({
 
   if (!canManage) {
     return (
-      <div className="space-y-4">
+      <div className="ui-page">
         <PageHeroBar title={t("nav.myPayslips")} subtitle={t("sub.myPayslips")} />
-        <div className="ops-panel">
+        <div className="ui-card space-y-4">
           {loading ? (
             <p className="text-sm text-[var(--muted)]">{vi ? "Đang tải phiếu lương..." : "Lade Entgeltabrechnungen..."}</p>
           ) : myPayslips.length === 0 ? (
@@ -239,8 +239,9 @@ export function PayslipsView({
               description={vi ? "Khi phòng nhân sự và kế toán phát hành phiếu lương chính thức, bạn có thể xem và tải bản chứng từ điện tử tại đây." : "Ausgestellte Entgeltbescheinigungen erscheinen hier."}
             />
           ) : (
-            <div className="ops-table-wrap">
-              <table className="ops-table">
+            <div className="ui-table-card">
+              <div className="ui-table-scroll">
+                <table className="ui-table">
                 <thead>
                   <tr>
                     <th>{vi ? "Kỳ lương" : "Periode"}</th>
@@ -263,11 +264,11 @@ export function PayslipsView({
                       <td>{issueStatusBadge(ps.issueStatus)}</td>
                       <td>
                         <div className="flex flex-wrap gap-1.5">
-                          <button type="button" className="btn-secondary btn-xs" disabled={busy} onClick={() => handleInspectPayslip(ps)}>
+                          <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" disabled={busy} onClick={() => handleInspectPayslip(ps)}>
                             <Eye size={12} />
                             {vi ? "Xem chi tiết" : "Ansehen"}
                           </button>
-                          <a href={getPayslipDocumentUrl(ps.payslipId)} className="btn-primary btn-xs inline-flex items-center gap-1">
+                          <a href={getPayslipDocumentUrl(ps.payslipId)} className="ui-btn ui-btn-primary ui-btn-sm">
                             <Download size={12} />
                             {vi ? "Tải xuống" : "Download"}
                           </a>
@@ -277,6 +278,7 @@ export function PayslipsView({
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
         </div>
@@ -286,29 +288,29 @@ export function PayslipsView({
   }
 
   return (
-    <div className="space-y-4">
+    <div className="ui-page">
       <PageHeroBar
         title={t("nav.payslips")}
         subtitle={t("sub.payslips")}
         actions={
           canWrite && (
             <div className="flex flex-wrap gap-2">
-              <button type="button" className="btn-secondary" disabled={busy || !selectedRunId} onClick={handleCalculateNet}>
+              <button type="button" className="ui-btn ui-btn-secondary" disabled={busy || !selectedRunId} onClick={handleCalculateNet}>
                 <Calculator size={15} />
                 {vi ? "Tính Gross-to-Net" : "Netto berechnen"}
               </button>
               {!confirmIssue ? (
-                <button type="button" className="btn-primary" disabled={busy || !selectedRunId} onClick={() => setConfirmIssue(true)}>
+                <button type="button" className="ui-btn ui-btn-primary" disabled={busy || !selectedRunId} onClick={() => setConfirmIssue(true)}>
                   <Send size={15} />
                   {vi ? "Phát hành phiếu lương" : "Entgeltbescheinigung ausstellen"}
                 </button>
               ) : (
                 <div className="flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs">
                   <span>{vi ? "Phát hành bản bất biến & gửi thông báo?" : "Wirklich ausstellen?"}</span>
-                  <button type="button" className="btn-primary btn-xs" disabled={busy} onClick={handleIssuePayslips}>
+                  <button type="button" className="ui-btn ui-btn-primary ui-btn-sm" disabled={busy} onClick={handleIssuePayslips}>
                     {vi ? "Xác nhận phát hành" : "Bestätigen"}
                   </button>
-                  <button type="button" className="btn-secondary btn-xs" onClick={() => setConfirmIssue(false)}>
+                  <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" onClick={() => setConfirmIssue(false)}>
                     {vi ? "Hủy" : "Abbrechen"}
                   </button>
                 </div>
@@ -352,7 +354,7 @@ export function PayslipsView({
         />
       </KpiStrip>
 
-      <div className="ops-panel">
+      <div className="ui-card space-y-4">
         <FilterToolbar
           left={
             <>
@@ -403,8 +405,9 @@ export function PayslipsView({
           <p className="text-sm text-[var(--muted)]">{vi ? "Đang tải dữ liệu lương ròng..." : "Lade Daten..."}</p>
         ) : activeTab === "net" ? (
           overview && overview.netResults.length > 0 ? (
-            <div className="ops-table-wrap">
-              <table className="ops-table">
+            <div className="ui-table-card">
+              <div className="ui-table-scroll">
+                <table className="ui-table">
                 <thead>
                   <tr>
                     <th>{vi ? "Nhân viên" : "Mitarbeitende"}</th>
@@ -438,14 +441,16 @@ export function PayslipsView({
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           ) : (
             <EmptyPanel icon={Calculator} title={vi ? "Chưa có kết quả tổng hợp lương ròng" : "Keine Netto-Ergebnisse"} description={vi ? "Nhấn \"Tính Gross-to-Net\" để tính toán từ lương gộp, thuế PAP, BHXH và các khoản khấu trừ đã duyệt." : "Starten Sie die Nettoberechnung."} />
           )
         ) : activeTab === "payslips" ? (
           overview && overview.payslips.length > 0 ? (
-            <div className="ops-table-wrap">
-              <table className="ops-table">
+            <div className="ui-table-card">
+              <div className="ui-table-scroll">
+                <table className="ui-table">
                 <thead>
                   <tr>
                     <th>{vi ? "Nhân viên" : "Mitarbeitende"}</th>
@@ -479,18 +484,18 @@ export function PayslipsView({
                       </td>
                       <td>
                         <div className="flex flex-wrap gap-1.5">
-                          <button type="button" className="btn-secondary btn-xs" disabled={busy} onClick={() => handleInspectPayslip(ps)}>
+                          <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" disabled={busy} onClick={() => handleInspectPayslip(ps)}>
                             <Eye size={12} />
                             {vi ? "Xem" : "Ansehen"}
                           </button>
-                          <a href={getPayslipDocumentUrl(ps.payslipId)} className="btn-secondary btn-xs inline-flex items-center gap-1">
+                          <a href={getPayslipDocumentUrl(ps.payslipId)} className="ui-btn ui-btn-secondary ui-btn-sm">
                             <Download size={12} />
                             {vi ? "Tải" : "Download"}
                           </a>
                           {canWrite && ps.issueStatus === "ISSUED" && (
                             <button
                               type="button"
-                              className="btn-secondary btn-xs"
+                              className="ui-btn ui-btn-secondary ui-btn-sm"
                               onClick={() => {
                                 setFormError(null);
                                 setReviseTarget(ps);
@@ -508,14 +513,16 @@ export function PayslipsView({
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           ) : (
             <EmptyPanel icon={FileText} title={vi ? "Chưa phát hành phiếu lương nào trong đợt này" : "Keine Entgeltbescheinigungen ausgestellt"} />
           )
         ) : activeTab === "notifications" ? (
           overview && overview.payslipNotifications.length > 0 ? (
-            <div className="ops-table-wrap">
-              <table className="ops-table">
+            <div className="ui-table-card">
+              <div className="ui-table-scroll">
+                <table className="ui-table">
                 <thead>
                   <tr>
                     <th>{vi ? "Người nhận" : "Empfänger"}</th>
@@ -544,13 +551,15 @@ export function PayslipsView({
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           ) : (
             <EmptyPanel icon={Bell} title={vi ? "Chưa có thông báo phiếu lương nào được gửi" : "Keine Benachrichtigungen"} />
           )
         ) : overview && overview.accessLogs.length > 0 ? (
-          <div className="ops-table-wrap">
-            <table className="ops-table">
+          <div className="ui-table-card">
+            <div className="ui-table-scroll">
+              <table className="ui-table">
               <thead>
                 <tr>
                   <th>{vi ? "Nhân viên sở hữu" : "Mitarbeitende"}</th>
@@ -574,6 +583,7 @@ export function PayslipsView({
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
         ) : (
           <EmptyPanel icon={History} title={vi ? "Chưa có lượt truy cập phiếu lương nào" : "Noch keine Zugriffslogs"} />
@@ -607,8 +617,8 @@ export function PayslipsView({
               </fieldset>
             </div>
             <div className="modal-footer">
-              <button type="button" className="btn-secondary" onClick={() => setReviseTarget(null)}>{vi ? "Đóng" : "Abbrechen"}</button>
-              <button type="submit" className="btn-primary" disabled={busy}>{vi ? "Thực hiện điều chỉnh" : "Ausführen"}</button>
+              <button type="button" className="ui-btn ui-btn-secondary" onClick={() => setReviseTarget(null)}>{vi ? "Đóng" : "Abbrechen"}</button>
+              <button type="submit" className="ui-btn ui-btn-primary" disabled={busy}>{vi ? "Thực hiện điều chỉnh" : "Ausführen"}</button>
             </div>
           </form>
         )}
@@ -649,8 +659,9 @@ function PayslipInspectModal({
                 </div>
               </div>
 
-              <div className="ops-table-wrap">
-                <table className="ops-table">
+              <div className="ui-table-card">
+                <div className="ui-table-scroll">
+                  <table className="ui-table">
                   <thead>
                     <tr>
                       <th>{vi ? "Nhóm mục" : "Bereich"}</th>
@@ -673,6 +684,7 @@ function PayslipInspectModal({
                     ))}
                   </tbody>
                 </table>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 sm:grid-cols-4">
@@ -684,11 +696,11 @@ function PayslipInspectModal({
             </div>
           </div>
           <div className="modal-footer">
-            <a href={getPayslipDocumentUrl(doc.payslipId)} className="btn-secondary inline-flex items-center gap-1.5">
+            <a href={getPayslipDocumentUrl(doc.payslipId)} className="ui-btn ui-btn-secondary">
               <Download size={14} />
               {vi ? "Tải chứng từ HTML" : "Herunterladen"}
             </a>
-            <button type="button" className="btn-primary" onClick={onClose}>{vi ? "Đóng" : "Schließen"}</button>
+            <button type="button" className="ui-btn ui-btn-primary" onClick={onClose}>{vi ? "Đóng" : "Schließen"}</button>
           </div>
         </>
       )}

@@ -209,23 +209,24 @@ export function GovernanceView({
 
   if (!hasAdminAccess) {
     return (
-      <div className="space-y-4">
+      <div className="ui-page">
         <PageHeroBar
           title={t("nav.myPrivacy")}
           subtitle={t("sub.myPrivacy")}
           actions={
             selfEmployeeId != null && (
-              <button type="button" className="btn-primary" onClick={() => { setFormError(null); setShowPrivacyModal(true); }}>
+              <button type="button" className="ui-btn ui-btn-primary" onClick={() => { setFormError(null); setShowPrivacyModal(true); }}>
                 <Plus size={14} />
                 {vi ? "Gửi yêu cầu quyền dữ liệu" : "DSGVO-Anfrage stellen"}
               </button>
             )
           }
         />
-        <div className="ops-panel space-y-4">
+        <div className="ui-card space-y-4">
           {overview && overview.privacyRequests.length > 0 ? (
-            <div className="ops-table-wrap">
-              <table className="ops-table">
+            <div className="ui-table-card">
+              <div className="ui-table-scroll">
+                <table className="ui-table">
                 <thead>
                   <tr>
                     <th>{vi ? "Loại yêu cầu & Nhóm dữ liệu" : "Anfrage & Kategorie"}</th>
@@ -249,6 +250,7 @@ export function GovernanceView({
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           ) : (
             <EmptyPanel icon={Shield} title={vi ? "Chưa có yêu cầu quyền dữ liệu cá nhân nào" : "Keine Anfragen"} />
@@ -284,8 +286,8 @@ export function GovernanceView({
               </fieldset>
             </div>
             <div className="modal-footer">
-              <button type="button" className="btn-secondary" onClick={() => setShowPrivacyModal(false)}>{vi ? "Đóng" : "Abbrechen"}</button>
-              <button type="submit" className="btn-primary" disabled={busy}>{vi ? "Gửi yêu cầu" : "Absenden"}</button>
+              <button type="button" className="ui-btn ui-btn-secondary" onClick={() => setShowPrivacyModal(false)}>{vi ? "Đóng" : "Abbrechen"}</button>
+              <button type="submit" className="ui-btn ui-btn-primary" disabled={busy}>{vi ? "Gửi yêu cầu" : "Absenden"}</button>
             </div>
           </form>
         </Modal>
@@ -309,7 +311,7 @@ export function GovernanceView({
   }
 
   return (
-    <div className="space-y-4">
+    <div className="ui-page">
       <PageHeroBar title={t("nav.governance")} subtitle={t("sub.governance")} />
 
       <KpiStrip columns={4}>
@@ -347,7 +349,7 @@ export function GovernanceView({
         />
       </KpiStrip>
 
-      <div className="ops-panel space-y-3">
+      <div className="ui-card space-y-3">
         <FilterToolbar
           left={
             entities.length > 0 && (
@@ -366,14 +368,15 @@ export function GovernanceView({
           <div className="space-y-4">
             {overview?.canManageConfig && (
               <div className="flex justify-end">
-                <button type="button" className="btn-primary" onClick={() => { setFormError(null); setShowRuleModal(true); }}>
+                <button type="button" className="ui-btn ui-btn-primary" onClick={() => { setFormError(null); setShowRuleModal(true); }}>
                   <Plus size={14} />
                   {vi ? "Tạo phiên bản bộ quy tắc" : "Neue Regelversion"}
                 </button>
               </div>
             )}
-            <div className="ops-table-wrap">
-              <table className="ops-table">
+            <div className="ui-table-card">
+              <div className="ui-table-scroll">
+                <table className="ui-table">
                 <thead>
                   <tr>
                     <th>{vi ? "Mã bộ quy tắc & Nhóm" : "Code & Kategorie"}</th>
@@ -398,7 +401,7 @@ export function GovernanceView({
                       </td>
                       <td>
                         {overview?.canManageConfig && rs.validationStatus !== "APPROVED_ACTIVE" ? (
-                          <button type="button" className="btn-primary btn-xs" disabled={busy} onClick={async () => { await approveRuleSet(rs.ruleSetId); await refreshAll(); }}>
+                          <button type="button" className="ui-btn ui-btn-primary ui-btn-sm" disabled={busy} onClick={async () => { await approveRuleSet(rs.ruleSetId); await refreshAll(); }}>
                             {vi ? "Phê duyệt áp dụng" : "Freigeben"}
                           </button>
                         ) : "—"}
@@ -407,6 +410,7 @@ export function GovernanceView({
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           </div>
         ) : activeTab === "audit" ? (
@@ -421,12 +425,13 @@ export function GovernanceView({
                 <option value="INTEGRATION">{vi ? "Tích hợp" : "Schnittstellen"}</option>
               </select>
               <input type="text" placeholder={vi ? "Tìm theo người dùng, hành động..." : "Suchen..."} value={auditQuery} onChange={(e) => setAuditQuery(e.target.value)} />
-              <button type="button" className="btn-secondary" disabled={busy} onClick={refreshAudit}>
+              <button type="button" className="ui-btn ui-btn-secondary" disabled={busy} onClick={refreshAudit}>
                 {vi ? "Lọc nhật ký" : "Filtern"}
               </button>
             </div>
-            <div className="ops-table-wrap">
-              <table className="ops-table">
+            <div className="ui-table-card">
+              <div className="ui-table-scroll">
+                <table className="ui-table">
                 <thead>
                   <tr>
                     <th>{vi ? "Thời điểm (Berlin 24h)" : "Zeitstempel"}</th>
@@ -446,12 +451,14 @@ export function GovernanceView({
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           </div>
         ) : activeTab === "privacy" ? (
           <div className="space-y-4">
-            <div className="ops-table-wrap">
-              <table className="ops-table">
+            <div className="ui-table-card">
+              <div className="ui-table-scroll">
+                <table className="ui-table">
                 <thead>
                   <tr>
                     <th>{vi ? "Phân loại dữ liệu nhạy cảm" : "Datenkategorie"}</th>
@@ -471,11 +478,13 @@ export function GovernanceView({
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
 
             {overview && overview.privacyRequests.length > 0 ? (
-              <div className="ops-table-wrap">
-                <table className="ops-table">
+              <div className="ui-table-card">
+                <div className="ui-table-scroll">
+                  <table className="ui-table">
                   <thead>
                     <tr>
                       <th>{vi ? "Nhân viên" : "Betroffene Person"}</th>
@@ -500,7 +509,7 @@ export function GovernanceView({
                         <td className="text-xs">{pr.statutoryHoldReason ?? pr.dpoDecisionNotes ?? "—"}</td>
                         <td>
                           {overview.canManagePrivacy && pr.status === "SUBMITTED" ? (
-                            <button type="button" className="btn-primary btn-xs" onClick={() => { setFormError(null); setReviewTarget(pr); setReviewDecision("APPROVE"); setReviewNotes(""); }}>
+                            <button type="button" className="ui-btn ui-btn-primary ui-btn-sm" onClick={() => { setFormError(null); setReviewTarget(pr); setReviewDecision("APPROVE"); setReviewNotes(""); }}>
                               {vi ? "DPO xử lý" : "Prüfen"}
                             </button>
                           ) : "—"}
@@ -509,6 +518,7 @@ export function GovernanceView({
                     ))}
                   </tbody>
                 </table>
+                </div>
               </div>
             ) : (
               <EmptyPanel icon={Shield} title={vi ? "Chưa có yêu cầu quyền dữ liệu nào" : "Keine Anfragen"} />
@@ -516,8 +526,9 @@ export function GovernanceView({
           </div>
         ) : activeTab === "retention" ? (
           <div className="space-y-4">
-            <div className="ops-table-wrap">
-              <table className="ops-table">
+            <div className="ui-table-card">
+              <div className="ui-table-scroll">
+                <table className="ui-table">
                 <thead>
                   <tr>
                     <th>{vi ? "Nhóm hồ sơ" : "Datengruppe"}</th>
@@ -542,13 +553,13 @@ export function GovernanceView({
                       <td>
                         {overview?.canManageRetention && (
                           <div className="flex flex-wrap gap-1.5">
-                            <button type="button" className="btn-secondary btn-xs" onClick={() => { setRetEditTarget(p); setRetMonths(String(p.retentionMonths ?? 24)); setRetMethod(p.deletionMethod); }}>
+                            <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" onClick={() => { setRetEditTarget(p); setRetMonths(String(p.retentionMonths ?? 24)); setRetMethod(p.deletionMethod); }}>
                               {vi ? "Sửa hạn" : "Frist"}
                             </button>
-                            <button type="button" className="btn-secondary btn-xs" onClick={() => { if (p.legalHoldActive) { void toggleLegalHold(p.retentionPolicyId, false).then(refreshAll); } else { setHoldTarget(p); setHoldReason(""); } }}>
+                            <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" onClick={() => { if (p.legalHoldActive) { void toggleLegalHold(p.retentionPolicyId, false).then(refreshAll); } else { setHoldTarget(p); setHoldReason(""); } }}>
                               {p.legalHoldActive ? (vi ? "Tắt Hold" : "Hold aufheben") : (vi ? "Bật Legal Hold" : "Legal Hold")}
                             </button>
-                            <button type="button" className="btn-primary btn-xs" disabled={busy} onClick={async () => { await executeRetentionEvaluation(p.retentionPolicyId); await refreshAll(); }}>
+                            <button type="button" className="ui-btn ui-btn-primary ui-btn-sm" disabled={busy} onClick={async () => { await executeRetentionEvaluation(p.retentionPolicyId); await refreshAll(); }}>
                               {vi ? "Chạy kiểm tra lưu giữ" : "Ausführen"}
                             </button>
                           </div>
@@ -558,11 +569,13 @@ export function GovernanceView({
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
 
             {overview && overview.retentionLogs.length > 0 && (
-              <div className="ops-table-wrap">
-                <table className="ops-table">
+              <div className="ui-table-card">
+                <div className="ui-table-scroll">
+                  <table className="ui-table">
                   <thead>
                     <tr>
                       <th>{vi ? "Thời điểm" : "Zeitpunkt"}</th>
@@ -580,6 +593,7 @@ export function GovernanceView({
                     ))}
                   </tbody>
                 </table>
+                </div>
               </div>
             )}
           </div>
@@ -589,8 +603,9 @@ export function GovernanceView({
               <strong>{vi ? "Tiêu chuẩn bản địa hóa Đức đang áp dụng:" : "Aktiver deutscher Gebietsschema-Standard:"}</strong>{" "}
               {`DD.MM.YYYY · 24h (HH:mm) · 1.234,56 EUR · Europe/Berlin`}
             </div>
-            <div className="ops-table-wrap">
-              <table className="ops-table">
+            <div className="ui-table-card">
+              <div className="ui-table-scroll">
+                <table className="ui-table">
                 <thead>
                   <tr>
                     <th>{vi ? "Mã khóa" : "Schlüssel"}</th>
@@ -609,7 +624,7 @@ export function GovernanceView({
                       <td className="text-xs">{`${lr.dateFormatPattern} · ${lr.timeFormatPattern} · '${lr.decimalSeparator}' ${lr.currencyCode}`}</td>
                       <td>
                         {overview?.canManageConfig && (
-                          <button type="button" className="btn-secondary btn-xs" onClick={() => { setLocTarget(lr); setLocDe(lr.labelDe); setLocVi(lr.labelVi); setLocDateFmt(lr.dateFormatPattern); setLocTimeFmt(lr.timeFormatPattern); }}>
+                          <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" onClick={() => { setLocTarget(lr); setLocDe(lr.labelDe); setLocVi(lr.labelVi); setLocDateFmt(lr.dateFormatPattern); setLocTimeFmt(lr.timeFormatPattern); }}>
                             {vi ? "Chỉnh sửa" : "Bearbeiten"}
                           </button>
                         )}
@@ -618,6 +633,7 @@ export function GovernanceView({
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           </div>
         ) : overview?.integrations ? (
@@ -634,8 +650,9 @@ export function GovernanceView({
               ))}
             </div>
 
-            <div className="ops-table-wrap">
-              <table className="ops-table">
+            <div className="ui-table-card">
+              <div className="ui-table-scroll">
+                <table className="ui-table">
                 <thead>
                   <tr>
                     <th>{vi ? "Kênh & Mức độ" : "Kanal & Schweregrad"}</th>
@@ -665,11 +682,11 @@ export function GovernanceView({
                       <td>
                         {overview.canManageIntegrations && inc.status !== "RESOLVED" ? (
                           <div className="flex flex-wrap gap-1">
-                            <button type="button" className="btn-primary btn-xs" disabled={busy} onClick={async () => { await retryIntegrationIncident(inc.incidentId); await refreshAll(); }}>
+                            <button type="button" className="ui-btn ui-btn-primary ui-btn-sm" disabled={busy} onClick={async () => { await retryIntegrationIncident(inc.incidentId); await refreshAll(); }}>
                               <RefreshCw size={12} />
                               {vi ? "Thử lại" : "Retry"}
                             </button>
-                            <button type="button" className="btn-secondary btn-xs" disabled={busy} onClick={async () => { await resolveIntegrationIncident(inc.incidentId); await refreshAll(); }}>
+                            <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" disabled={busy} onClick={async () => { await resolveIntegrationIncident(inc.incidentId); await refreshAll(); }}>
                               {vi ? "Đóng sự cố" : "Schließen"}
                             </button>
                           </div>
@@ -679,11 +696,13 @@ export function GovernanceView({
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
 
             {overview.integrations.importJobs.length > 0 && (
-              <div className="ops-table-wrap">
-                <table className="ops-table">
+              <div className="ui-table-card">
+                <div className="ui-table-scroll">
+                  <table className="ui-table">
                   <thead>
                     <tr>
                       <th>{vi ? "Tệp nhập CSV" : "Importdatei"}</th>
@@ -703,6 +722,7 @@ export function GovernanceView({
                     ))}
                   </tbody>
                 </table>
+                </div>
               </div>
             )}
           </div>
@@ -733,8 +753,8 @@ export function GovernanceView({
             </fieldset>
           </div>
           <div className="modal-footer">
-            <button type="button" className="btn-secondary" onClick={() => setShowRuleModal(false)}>{vi ? "Đóng" : "Abbrechen"}</button>
-            <button type="submit" className="btn-primary" disabled={busy}>{vi ? "Tạo phiên bản" : "Erstellen"}</button>
+            <button type="button" className="ui-btn ui-btn-secondary" onClick={() => setShowRuleModal(false)}>{vi ? "Đóng" : "Abbrechen"}</button>
+            <button type="submit" className="ui-btn ui-btn-primary" disabled={busy}>{vi ? "Tạo phiên bản" : "Erstellen"}</button>
           </div>
         </form>
       </Modal>
@@ -756,8 +776,8 @@ export function GovernanceView({
             </fieldset>
           </div>
           <div className="modal-footer">
-            <button type="button" className="btn-secondary" onClick={() => setReviewTarget(null)}>{vi ? "Đóng" : "Abbrechen"}</button>
-            <button type="submit" className="btn-primary" disabled={busy}>{vi ? "Lưu quyết định" : "Speichern"}</button>
+            <button type="button" className="ui-btn ui-btn-secondary" onClick={() => setReviewTarget(null)}>{vi ? "Đóng" : "Abbrechen"}</button>
+            <button type="submit" className="ui-btn ui-btn-primary" disabled={busy}>{vi ? "Lưu quyết định" : "Speichern"}</button>
           </div>
         </form>
       </Modal>
@@ -786,8 +806,8 @@ export function GovernanceView({
             </fieldset>
           </div>
           <div className="modal-footer">
-            <button type="button" className="btn-secondary" onClick={() => setRetEditTarget(null)}>{vi ? "Đóng" : "Abbrechen"}</button>
-            <button type="submit" className="btn-primary" disabled={busy}>{vi ? "Cập nhật" : "Speichern"}</button>
+            <button type="button" className="ui-btn ui-btn-secondary" onClick={() => setRetEditTarget(null)}>{vi ? "Đóng" : "Abbrechen"}</button>
+            <button type="submit" className="ui-btn ui-btn-primary" disabled={busy}>{vi ? "Cập nhật" : "Speichern"}</button>
           </div>
         </form>
       </Modal>
@@ -815,8 +835,8 @@ export function GovernanceView({
             </fieldset>
           </div>
           <div className="modal-footer">
-            <button type="button" className="btn-secondary" onClick={() => setHoldTarget(null)}>{vi ? "Đóng" : "Abbrechen"}</button>
-            <button type="submit" className="btn-primary" disabled={busy}>{vi ? "Bật Legal Hold" : "Aktivieren"}</button>
+            <button type="button" className="ui-btn ui-btn-secondary" onClick={() => setHoldTarget(null)}>{vi ? "Đóng" : "Abbrechen"}</button>
+            <button type="submit" className="ui-btn ui-btn-primary" disabled={busy}>{vi ? "Bật Legal Hold" : "Aktivieren"}</button>
           </div>
         </form>
       </Modal>
@@ -858,8 +878,8 @@ export function GovernanceView({
             </fieldset>
           </div>
           <div className="modal-footer">
-            <button type="button" className="btn-secondary" onClick={() => setLocTarget(null)}>{vi ? "Đóng" : "Abbrechen"}</button>
-            <button type="submit" className="btn-primary" disabled={busy}>{vi ? "Lưu chuẩn bản địa hóa" : "Speichern"}</button>
+            <button type="button" className="ui-btn ui-btn-secondary" onClick={() => setLocTarget(null)}>{vi ? "Đóng" : "Abbrechen"}</button>
+            <button type="submit" className="ui-btn ui-btn-primary" disabled={busy}>{vi ? "Lưu chuẩn bản địa hóa" : "Speichern"}</button>
           </div>
         </form>
       </Modal>

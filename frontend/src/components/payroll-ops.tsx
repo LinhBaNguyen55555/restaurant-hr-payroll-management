@@ -331,7 +331,7 @@ export function PayrollOpsView({
   };
 
   return (
-    <div className="space-y-4">
+    <div className="ui-page">
       <PageHeroBar
         title={t("nav.payrollOps")}
         subtitle={t("sub.payrollOps")}
@@ -339,13 +339,13 @@ export function PayrollOpsView({
           currentRun && (
             <div className="flex flex-wrap gap-2">
               {overview?.canWritePayroll && !["LOCKED", "EXPORTED"].includes(currentRun.status) && (
-                <button type="button" className="btn-secondary" disabled={busy} onClick={handleValidate}>
+                <button type="button" className="ui-btn ui-btn-secondary" disabled={busy} onClick={handleValidate}>
                   <ShieldCheck size={15} />
                   {vi ? "Kiểm tra điều kiện khóa kỳ" : "Prüfen"}
                 </button>
               )}
               {overview?.canWritePayroll && currentRun.status === "VALIDATED" && (
-                <button type="button" className="btn-primary" disabled={busy} onClick={handleApproveRun}>
+                <button type="button" className="ui-btn ui-btn-primary" disabled={busy} onClick={handleApproveRun}>
                   <CheckCircle2 size={15} />
                   {vi ? "Phê duyệt đợt lương" : "Freigeben"}
                 </button>
@@ -354,22 +354,22 @@ export function PayrollOpsView({
                 confirmLockRunId === currentRun.payrollRunId ? (
                   <div className="flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs">
                     <span>{vi ? "Khóa vĩnh viễn kỳ lương?" : "Endgültig sperren?"}</span>
-                    <button type="button" className="btn-primary btn-xs" disabled={busy} onClick={() => handleLockRun(currentRun.payrollRunId)}>
+                    <button type="button" className="ui-btn ui-btn-primary ui-btn-sm" disabled={busy} onClick={() => handleLockRun(currentRun.payrollRunId)}>
                       {vi ? "Xác nhận khóa" : "Bestätigen"}
                     </button>
-                    <button type="button" className="btn-secondary btn-xs" onClick={() => setConfirmLockRunId(null)}>
+                    <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" onClick={() => setConfirmLockRunId(null)}>
                       {vi ? "Hủy" : "Nein"}
                     </button>
                   </div>
                 ) : (
-                  <button type="button" className="btn-primary" disabled={busy} onClick={() => setConfirmLockRunId(currentRun.payrollRunId)}>
+                  <button type="button" className="ui-btn ui-btn-primary" disabled={busy} onClick={() => setConfirmLockRunId(currentRun.payrollRunId)}>
                     <Lock size={15} />
                     {vi ? "Khóa chốt kỳ & Lập đối soát" : "Abschließen & Sperren"}
                   </button>
                 )
               )}
               {overview?.canExportPayroll && currentRun.status === "LOCKED" && (
-                <button type="button" className="btn-secondary" disabled={busy} onClick={handleExportRun}>
+                <button type="button" className="ui-btn ui-btn-secondary" disabled={busy} onClick={handleExportRun}>
                   <FileSpreadsheet size={15} />
                   {vi ? "Đánh dấu đã xuất chứng từ" : "Als exportiert markieren"}
                 </button>
@@ -413,7 +413,7 @@ export function PayrollOpsView({
         />
       </KpiStrip>
 
-      <div className="ops-panel space-y-3">
+      <div className="ui-card space-y-3">
         <FilterToolbar
           left={
             <>
@@ -463,8 +463,9 @@ export function PayrollOpsView({
           <p className="text-sm text-[var(--muted)]">{vi ? "Đang tải nghiệp vụ chốt kỳ..." : "Lade Daten..."}</p>
         ) : activeTab === "lifecycle" ? (
           <div className="space-y-4">
-            <div className="ops-table-wrap">
-              <table className="ops-table">
+            <div className="ui-table-card">
+              <div className="ui-table-scroll">
+                <table className="ui-table">
                 <thead>
                   <tr>
                     <th>{vi ? "Kỳ / Đợt chạy" : "Periode / Lauf"}</th>
@@ -497,11 +498,13 @@ export function PayrollOpsView({
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
 
             {overview && overview.validations.length > 0 ? (
-              <div className="ops-table-wrap">
-                <table className="ops-table">
+              <div className="ui-table-card">
+                <div className="ui-table-scroll">
+                  <table className="ui-table">
                   <thead>
                     <tr>
                       <th>{vi ? "Mức độ" : "Schweregrad"}</th>
@@ -525,6 +528,7 @@ export function PayrollOpsView({
                     ))}
                   </tbody>
                 </table>
+                </div>
               </div>
             ) : (
               <EmptyPanel icon={ShieldCheck} title={vi ? "Chưa ghi nhận lỗi kiểm tra điều kiện khóa kỳ" : "Keine Prüfungsfehler"} />
@@ -534,15 +538,16 @@ export function PayrollOpsView({
           <div className="space-y-3">
             {overview?.canWritePayroll && currentRun && (
               <div className="flex justify-end">
-                <button type="button" className="btn-primary" onClick={() => { setFormError(null); setShowAdjModal(true); }}>
+                <button type="button" className="ui-btn ui-btn-primary" onClick={() => { setFormError(null); setShowAdjModal(true); }}>
                   <Plus size={14} />
                   {vi ? "Tạo điều chỉnh hồi tố kỳ cũ" : "Nachberechnung anlegen"}
                 </button>
               </div>
             )}
             {overview && overview.adjustments.length > 0 ? (
-              <div className="ops-table-wrap">
-                <table className="ops-table">
+              <div className="ui-table-card">
+                <div className="ui-table-scroll">
+                  <table className="ui-table">
                   <thead>
                     <tr>
                       <th>{vi ? "Nhân viên" : "Mitarbeitende"}</th>
@@ -571,10 +576,10 @@ export function PayrollOpsView({
                         <td>
                           {(overview.canWritePayroll || overview.canApproveFinance) && a.status === "PENDING_REVIEW" ? (
                             <div className="flex flex-wrap gap-1">
-                              <button type="button" className="btn-primary btn-xs" disabled={busy} onClick={async () => { await approveRetroAdjustment(a.payrollAdjustmentId); await refreshAll(selectedRunId); }}>
+                              <button type="button" className="ui-btn ui-btn-primary ui-btn-sm" disabled={busy} onClick={async () => { await approveRetroAdjustment(a.payrollAdjustmentId); await refreshAll(selectedRunId); }}>
                                 {vi ? "Duyệt" : "Freigeben"}
                               </button>
-                              <button type="button" className="btn-secondary btn-xs" onClick={() => { setFormError(null); setRejectAdjId(a.payrollAdjustmentId); setRejectReason(""); }}>
+                              <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" onClick={() => { setFormError(null); setRejectAdjId(a.payrollAdjustmentId); setRejectReason(""); }}>
                                 {vi ? "Từ chối" : "Ablehnen"}
                               </button>
                             </div>
@@ -584,6 +589,7 @@ export function PayrollOpsView({
                     ))}
                   </tbody>
                 </table>
+                </div>
               </div>
             ) : (
               <EmptyPanel icon={History} title={vi ? "Chưa có yêu cầu điều chỉnh kỳ cũ" : "Keine Nachberechnungen"} />
@@ -598,7 +604,7 @@ export function PayrollOpsView({
                   : "SEPA-Vorbereitung erfordert unabhängige Finanzfreigabe (SoD)."}
               </div>
               {overview?.canWritePayroll && currentRun && (
-                <button type="button" className="btn-primary" onClick={() => { setFormError(null); setShowSepaModal(true); }}>
+                <button type="button" className="ui-btn ui-btn-primary" onClick={() => { setFormError(null); setShowSepaModal(true); }}>
                   <Plus size={14} />
                   {vi ? "Chuẩn bị lô thanh toán SEPA" : "SEPA-Lauf vorbereiten"}
                 </button>
@@ -606,8 +612,9 @@ export function PayrollOpsView({
             </div>
 
             {overview && overview.paymentBatches.length > 0 && (
-              <div className="ops-table-wrap">
-                <table className="ops-table">
+              <div className="ui-table-card">
+                <div className="ui-table-scroll">
+                  <table className="ui-table">
                   <thead>
                     <tr>
                       <th>{vi ? "Mã lô & Kênh ngân hàng" : "Referenz & Kanal"}</th>
@@ -638,26 +645,26 @@ export function PayrollOpsView({
                             {overview.canApproveFinance && b.status === "PENDING_FINANCE_APPROVAL" && (
                               confirmApproveBatchId === b.paymentBatchId ? (
                                 <>
-                                  <button type="button" className="btn-primary btn-xs" disabled={busy} onClick={async () => { try { await approvePaymentBatch(b.paymentBatchId); setConfirmApproveBatchId(null); await refreshAll(selectedRunId); } catch (e) { setNotice((e as Error).message); } }}>
+                                  <button type="button" className="ui-btn ui-btn-primary ui-btn-sm" disabled={busy} onClick={async () => { try { await approvePaymentBatch(b.paymentBatchId); setConfirmApproveBatchId(null); await refreshAll(selectedRunId); } catch (e) { setNotice((e as Error).message); } }}>
                                     {vi ? "Xác nhận chi trả" : "Freigeben"}
                                   </button>
-                                  <button type="button" className="btn-secondary btn-xs" onClick={() => setConfirmApproveBatchId(null)}>
+                                  <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" onClick={() => setConfirmApproveBatchId(null)}>
                                     {vi ? "Hủy" : "Nein"}
                                   </button>
                                 </>
                               ) : (
                                 <>
-                                  <button type="button" className="btn-primary btn-xs" onClick={() => setConfirmApproveBatchId(b.paymentBatchId)}>
+                                  <button type="button" className="ui-btn ui-btn-primary ui-btn-sm" onClick={() => setConfirmApproveBatchId(b.paymentBatchId)}>
                                     {vi ? "Duyệt chi" : "Freigeben"}
                                   </button>
-                                  <button type="button" className="btn-secondary btn-xs" onClick={() => { setFormError(null); setRejectBatchTarget(b); setRejectReason(""); }}>
+                                  <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" onClick={() => { setFormError(null); setRejectBatchTarget(b); setRejectReason(""); }}>
                                     {vi ? "Từ chối" : "Ablehnen"}
                                   </button>
                                 </>
                               )
                             )}
                             {(b.status === "FINANCE_APPROVED" || b.status === "EXPORTED") && (overview.canExportPayroll || overview.canApproveFinance) && (
-                              <a href={getSepaXmlUrl(b.paymentBatchId)} className="btn-primary btn-xs inline-flex items-center gap-1">
+                              <a href={getSepaXmlUrl(b.paymentBatchId)} className="ui-btn ui-btn-primary ui-btn-sm">
                                 <Download size={12} />
                                 {vi ? "Xuất SEPA XML" : "SEPA-XML"}
                               </a>
@@ -668,11 +675,13 @@ export function PayrollOpsView({
                     ))}
                   </tbody>
                 </table>
+                </div>
               </div>
             )}
 
-            <div className="ops-table-wrap">
-              <table className="ops-table">
+            <div className="ui-table-card">
+              <div className="ui-table-scroll">
+                <table className="ui-table">
                 <thead>
                   <tr>
                     <th>{vi ? "Nhân viên" : "Mitarbeitende"}</th>
@@ -689,7 +698,7 @@ export function PayrollOpsView({
                       <td className="text-xs">{ba.bic ?? "—"}</td>
                       <td>
                         {overview?.canWritePayroll && (
-                          <button type="button" className="btn-secondary btn-xs" onClick={() => { setFormError(null); setBankModalEmpId(ba.employeeId); }}>
+                          <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" onClick={() => { setFormError(null); setBankModalEmpId(ba.employeeId); }}>
                             {vi ? "Cập nhật IBAN" : "IBAN bearbeiten"}
                           </button>
                         )}
@@ -698,21 +707,23 @@ export function PayrollOpsView({
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           </div>
         ) : activeTab === "closing" ? (
           <div className="space-y-3">
             {currentRun && (
               <div className="flex justify-end">
-                <button type="button" className="btn-secondary" disabled={busy} onClick={async () => { await generateCloseReport(currentRun.payrollRunId); await refreshAll(currentRun.payrollRunId); }}>
+                <button type="button" className="ui-btn ui-btn-secondary" disabled={busy} onClick={async () => { await generateCloseReport(currentRun.payrollRunId); await refreshAll(currentRun.payrollRunId); }}>
                   <RefreshCw size={14} />
                   {vi ? "Cập nhật đối soát kế toán" : "Abstimmung aktualisieren"}
                 </button>
               </div>
             )}
             {overview && overview.closeReports.length > 0 ? (
-              <div className="ops-table-wrap">
-                <table className="ops-table">
+              <div className="ui-table-card">
+                <div className="ui-table-scroll">
+                  <table className="ui-table">
                   <thead>
                     <tr>
                       <th>{vi ? "Kỳ lương & Trạng thái" : "Periode & Status"}</th>
@@ -745,7 +756,7 @@ export function PayrollOpsView({
                           </div>
                         </td>
                         <td>
-                          <a href={getCloseReportDocUrl(r.payrollRunId)} target="_blank" rel="noreferrer" className="btn-secondary btn-xs inline-flex items-center gap-1">
+                          <a href={getCloseReportDocUrl(r.payrollRunId)} target="_blank" rel="noreferrer" className="ui-btn ui-btn-secondary ui-btn-sm">
                             <Building2 size={12} />
                             {vi ? "Xem chứng từ" : "Bericht öffnen"}
                           </a>
@@ -754,6 +765,7 @@ export function PayrollOpsView({
                     ))}
                   </tbody>
                 </table>
+                </div>
               </div>
             ) : (
               <EmptyPanel icon={FileSpreadsheet} title={vi ? "Chưa có chứng từ đối soát kế toán" : "Keine Abschlussberichte"} />
@@ -763,15 +775,16 @@ export function PayrollOpsView({
           <div className="space-y-3">
             {overview?.canSubmitStatutory && currentRun && (
               <div className="flex justify-end">
-                <button type="button" className="btn-primary" onClick={() => { setFormError(null); setShowSubModal(true); }}>
+                <button type="button" className="ui-btn ui-btn-primary" onClick={() => { setFormError(null); setShowSubModal(true); }}>
                   <Send size={14} />
                   {vi ? "Chuẩn bị & Gửi khai báo pháp định" : "Gesetzliche Meldung senden"}
                 </button>
               </div>
             )}
             {overview && overview.statutorySubmissions.length > 0 ? (
-              <div className="ops-table-wrap">
-                <table className="ops-table">
+              <div className="ui-table-card">
+                <div className="ui-table-scroll">
+                  <table className="ui-table">
                   <thead>
                     <tr>
                       <th>{vi ? "Loại tờ khai & Kỳ" : "Meldung & Periode"}</th>
@@ -793,7 +806,7 @@ export function PayrollOpsView({
                         <td className="text-xs">{s.rejectionReason ?? s.responseSummary ?? "—"}</td>
                         <td>
                           {overview.canSubmitStatutory && (s.status === "REJECTED" || s.status === "DRAFT_NOT_SUBMITTED") && (
-                            <button type="button" className="btn-secondary btn-xs" disabled={busy} onClick={async () => { await resubmitStatutory(s.submissionId, false); await refreshAll(selectedRunId); }}>
+                            <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" disabled={busy} onClick={async () => { await resubmitStatutory(s.submissionId, false); await refreshAll(selectedRunId); }}>
                               <RefreshCw size={12} />
                               {vi ? "Gửi lại có kiểm soát" : "Erneut senden"}
                             </button>
@@ -803,6 +816,7 @@ export function PayrollOpsView({
                     ))}
                   </tbody>
                 </table>
+                </div>
               </div>
             ) : (
               <EmptyPanel icon={Send} title={vi ? "Chưa có hồ sơ khai báo pháp định" : "Keine Meldungen"} />
@@ -855,8 +869,8 @@ export function PayrollOpsView({
             </fieldset>
           </div>
           <div className="modal-footer">
-            <button type="button" className="btn-secondary" onClick={() => setShowAdjModal(false)}>{vi ? "Đóng" : "Abbrechen"}</button>
-            <button type="submit" className="btn-primary" disabled={busy}>{vi ? "Lưu điều chỉnh" : "Speichern"}</button>
+            <button type="button" className="ui-btn ui-btn-secondary" onClick={() => setShowAdjModal(false)}>{vi ? "Đóng" : "Abbrechen"}</button>
+            <button type="submit" className="ui-btn ui-btn-primary" disabled={busy}>{vi ? "Lưu điều chỉnh" : "Speichern"}</button>
           </div>
         </form>
       </Modal>
@@ -878,8 +892,8 @@ export function PayrollOpsView({
             </fieldset>
           </div>
           <div className="modal-footer">
-            <button type="button" className="btn-secondary" onClick={() => setShowSepaModal(false)}>{vi ? "Đóng" : "Abbrechen"}</button>
-            <button type="submit" className="btn-primary" disabled={busy}>{vi ? "Tạo lô chi trả" : "Erstellen"}</button>
+            <button type="button" className="ui-btn ui-btn-secondary" onClick={() => setShowSepaModal(false)}>{vi ? "Đóng" : "Abbrechen"}</button>
+            <button type="submit" className="ui-btn ui-btn-primary" disabled={busy}>{vi ? "Tạo lô chi trả" : "Erstellen"}</button>
           </div>
         </form>
       </Modal>
@@ -901,8 +915,8 @@ export function PayrollOpsView({
             </fieldset>
           </div>
           <div className="modal-footer">
-            <button type="button" className="btn-secondary" onClick={() => setBankModalEmpId(null)}>{vi ? "Đóng" : "Abbrechen"}</button>
-            <button type="submit" className="btn-primary" disabled={busy}>{vi ? "Lưu IBAN" : "Speichern"}</button>
+            <button type="button" className="ui-btn ui-btn-secondary" onClick={() => setBankModalEmpId(null)}>{vi ? "Đóng" : "Abbrechen"}</button>
+            <button type="submit" className="ui-btn ui-btn-primary" disabled={busy}>{vi ? "Lưu IBAN" : "Speichern"}</button>
           </div>
         </form>
       </Modal>
@@ -936,8 +950,8 @@ export function PayrollOpsView({
             </fieldset>
           </div>
           <div className="modal-footer">
-            <button type="button" className="btn-secondary" onClick={() => { setRejectBatchTarget(null); setRejectAdjId(null); }}>{vi ? "Đóng" : "Abbrechen"}</button>
-            <button type="submit" className="btn-primary" disabled={busy}>{vi ? "Xác nhận từ chối" : "Ablehnen"}</button>
+            <button type="button" className="ui-btn ui-btn-secondary" onClick={() => { setRejectBatchTarget(null); setRejectAdjId(null); }}>{vi ? "Đóng" : "Abbrechen"}</button>
+            <button type="submit" className="ui-btn ui-btn-primary" disabled={busy}>{vi ? "Xác nhận từ chối" : "Ablehnen"}</button>
           </div>
         </form>
       </Modal>
@@ -971,8 +985,8 @@ export function PayrollOpsView({
             </fieldset>
           </div>
           <div className="modal-footer">
-            <button type="button" className="btn-secondary" onClick={() => setShowSubModal(false)}>{vi ? "Đóng" : "Abbrechen"}</button>
-            <button type="submit" className="btn-primary" disabled={busy}>{vi ? "Thực hiện gửi" : "Übermitteln"}</button>
+            <button type="button" className="ui-btn ui-btn-secondary" onClick={() => setShowSubModal(false)}>{vi ? "Đóng" : "Abbrechen"}</button>
+            <button type="submit" className="ui-btn ui-btn-primary" disabled={busy}>{vi ? "Thực hiện gửi" : "Übermitteln"}</button>
           </div>
         </form>
       </Modal>

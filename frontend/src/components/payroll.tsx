@@ -444,7 +444,7 @@ export function PayrollView({
   };
 
   return (
-    <div className="space-y-4">
+    <div className="ui-page">
       <PageHeroBar
         title={t("nav.payroll")}
         subtitle={t("sub.payroll")}
@@ -453,7 +453,7 @@ export function PayrollView({
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                className="btn-secondary"
+                className="ui-btn ui-btn-secondary"
                 onClick={() => {
                   setFormError(null);
                   setShowPeriodModal(true);
@@ -464,7 +464,7 @@ export function PayrollView({
               </button>
               <button
                 type="button"
-                className="btn-primary"
+                className="ui-btn ui-btn-primary"
                 onClick={() => {
                   setFormError(null);
                   if (overview?.periods[0]) setRunPeriodId(overview.periods[0].periodId);
@@ -518,7 +518,7 @@ export function PayrollView({
         />
       </KpiStrip>
 
-      <div className="ops-panel">
+      <div className="ui-card space-y-4">
         <FilterToolbar
           left={
             <>
@@ -553,22 +553,22 @@ export function PayrollView({
               <div className="flex flex-wrap items-center gap-2">
                 {canWrite && runDetail.run.status !== "LOCKED" && (
                   <>
-                    <button type="button" className="btn-secondary" disabled={busy} onClick={handleRecomputeRun}>
+                    <button type="button" className="ui-btn ui-btn-secondary" disabled={busy} onClick={handleRecomputeRun}>
                       <RefreshCw size={14} />
                       {vi ? "Tính lại lương gộp" : "Neu berechnen"}
                     </button>
                     {!confirmLockRun ? (
-                      <button type="button" className="btn-primary" disabled={busy} onClick={() => setConfirmLockRun(true)}>
+                      <button type="button" className="ui-btn ui-btn-primary" disabled={busy} onClick={() => setConfirmLockRun(true)}>
                         <Lock size={14} />
                         {vi ? "Chốt khóa kỳ lương" : "Lauf sperren"}
                       </button>
                     ) : (
                       <div className="flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs">
                         <span>{vi ? "Chốt khóa kỳ này?" : "Wirklich sperren?"}</span>
-                        <button type="button" className="btn-primary btn-xs" disabled={busy} onClick={handleLockRun}>
+                        <button type="button" className="ui-btn ui-btn-primary ui-btn-sm" disabled={busy} onClick={handleLockRun}>
                           {vi ? "Xác nhận chốt" : "Bestätigen"}
                         </button>
-                        <button type="button" className="btn-secondary btn-xs" disabled={busy} onClick={() => setConfirmLockRun(false)}>
+                        <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" disabled={busy} onClick={() => setConfirmLockRun(false)}>
                           {vi ? "Hủy" : "Abbrechen"}
                         </button>
                       </div>
@@ -599,8 +599,9 @@ export function PayrollView({
           <p className="text-sm text-[var(--muted)]">{vi ? "Đang tải dữ liệu bảng lương..." : "Lade Entgeltdaten..."}</p>
         ) : activeTab === "results" ? (
           runDetail && runDetail.employeeResults.length > 0 ? (
-            <div className="ops-table-wrap">
-              <table className="ops-table">
+            <div className="ui-table-card">
+              <div className="ui-table-scroll">
+                <table className="ui-table">
                 <thead>
                   <tr>
                     <th>{vi ? "Nhân viên" : "Mitarbeitende"}</th>
@@ -631,7 +632,7 @@ export function PayrollView({
                       <td><strong>{eurFmt(r.grossPayEur, vi)}</strong></td>
                       <td>{r.incomeTaxEur > 0 ? eurFmt(r.incomeTaxEur, vi) : "—"}</td>
                       <td>
-                        <button type="button" className="btn-secondary btn-xs" onClick={() => setInspectResult(r)}>
+                        <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" onClick={() => setInspectResult(r)}>
                           {vi ? `Xem ${r.items.length} dòng` : `${r.items.length} Positionen`}
                         </button>
                       </td>
@@ -639,6 +640,7 @@ export function PayrollView({
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           ) : (
             <EmptyPanel
@@ -653,7 +655,7 @@ export function PayrollView({
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  className="btn-secondary"
+                  className="ui-btn ui-btn-secondary"
                   onClick={() => {
                     setFormError(null);
                     setShowEarningTypeModal(true);
@@ -664,7 +666,7 @@ export function PayrollView({
                 </button>
                 <button
                   type="button"
-                  className="btn-primary"
+                  className="ui-btn ui-btn-primary"
                   onClick={() => {
                     setFormError(null);
                     setShowEmployeeEarningModal(true);
@@ -676,8 +678,9 @@ export function PayrollView({
               </div>
             )}
 
-            <div className="ops-table-wrap">
-              <table className="ops-table">
+            <div className="ui-table-card">
+              <div className="ui-table-scroll">
+                <table className="ui-table">
                 <thead>
                   <tr>
                     <th>{vi ? "Nhân viên" : "Mitarbeitende"}</th>
@@ -714,15 +717,15 @@ export function PayrollView({
                           canWrite ? (
                             confirmCancelEarningId === ee.employeeEarningId ? (
                               <div className="flex gap-1">
-                                <button type="button" className="btn-primary btn-xs" disabled={busy} onClick={() => handleCancelEmployeeEarning(ee.employeeEarningId)}>
+                                <button type="button" className="ui-btn ui-btn-primary ui-btn-sm" disabled={busy} onClick={() => handleCancelEmployeeEarning(ee.employeeEarningId)}>
                                   {vi ? "Xác nhận hủy" : "Ja"}
                                 </button>
-                                <button type="button" className="btn-secondary btn-xs" onClick={() => setConfirmCancelEarningId(null)}>
+                                <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" onClick={() => setConfirmCancelEarningId(null)}>
                                   {vi ? "Thôi" : "Nein"}
                                 </button>
                               </div>
                             ) : (
-                              <button type="button" className="btn-secondary btn-xs" onClick={() => setConfirmCancelEarningId(ee.employeeEarningId)}>
+                              <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" onClick={() => setConfirmCancelEarningId(ee.employeeEarningId)}>
                                 {vi ? "Ngừng chi trả" : "Beenden"}
                               </button>
                             )
@@ -735,12 +738,14 @@ export function PayrollView({
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
 
             <div className="pt-2">
               <h3 className="mb-2 text-sm font-semibold">{vi ? "Danh mục loại thu nhập đang cấu hình" : "Konfigurierte Vergütungsarten"}</h3>
-              <div className="ops-table-wrap">
-                <table className="ops-table">
+              <div className="ui-table-card">
+                <div className="ui-table-scroll">
+                  <table className="ui-table">
                   <thead>
                     <tr>
                       <th>{vi ? "Mã" : "Code"}</th>
@@ -766,13 +771,15 @@ export function PayrollView({
                     ))}
                   </tbody>
                 </table>
+                </div>
               </div>
             </div>
           </div>
         ) : activeTab === "absences" ? (
           runDetail && runDetail.absencePayCalculations.length > 0 ? (
-            <div className="ops-table-wrap">
-              <table className="ops-table">
+            <div className="ui-table-card">
+              <div className="ui-table-scroll">
+                <table className="ui-table">
                 <thead>
                   <tr>
                     <th>{vi ? "Nhân viên" : "Mitarbeitende"}</th>
@@ -809,6 +816,7 @@ export function PayrollView({
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           ) : (
             <EmptyPanel
@@ -819,8 +827,9 @@ export function PayrollView({
           )
         ) : activeTab === "minwage" ? (
           runDetail && runDetail.minimumWageChecks.length > 0 ? (
-            <div className="ops-table-wrap">
-              <table className="ops-table">
+            <div className="ui-table-card">
+              <div className="ui-table-scroll">
+                <table className="ui-table">
                 <thead>
                   <tr>
                     <th>{vi ? "Nhân viên" : "Mitarbeitende"}</th>
@@ -867,7 +876,7 @@ export function PayrollView({
                         {canWrite && m.severity !== "OK" && (
                           <button
                             type="button"
-                            className="btn-secondary btn-xs"
+                            className="ui-btn ui-btn-secondary ui-btn-sm"
                             onClick={() => {
                               setFormError(null);
                               setReviewTarget(m);
@@ -883,6 +892,7 @@ export function PayrollView({
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           ) : (
             <EmptyPanel icon={Scale} title={vi ? "Chưa có dữ liệu rà soát lương tối thiểu" : "Keine Prüfdaten vorhanden"} />
@@ -893,7 +903,7 @@ export function PayrollView({
               <div className="flex justify-end">
                 <button
                   type="button"
-                  className="btn-secondary"
+                  className="ui-btn ui-btn-secondary"
                   onClick={() => {
                     setFormError(null);
                     setShowCostCenterModal(true);
@@ -907,8 +917,9 @@ export function PayrollView({
 
             {runDetail && (
               <>
-                <div className="ops-table-wrap">
-                  <table className="ops-table">
+                <div className="ui-table-card">
+                  <div className="ui-table-scroll">
+                    <table className="ui-table">
                     <thead>
                       <tr>
                         <th>{vi ? "Trung tâm chi phí" : "Kostenstelle"}</th>
@@ -941,6 +952,7 @@ export function PayrollView({
                       ))}
                     </tbody>
                   </table>
+                  </div>
                 </div>
 
                 <div className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-3 text-xs">
@@ -955,8 +967,9 @@ export function PayrollView({
             {(overview?.costCenters?.length ?? 0) > 0 && (
               <div>
                 <h3 className="mb-2 text-sm font-semibold">{vi ? "Danh mục trung tâm chi phí" : "Kostenstellen-Verzeichnis"}</h3>
-                <div className="ops-table-wrap">
-                  <table className="ops-table">
+                <div className="ui-table-card">
+                  <div className="ui-table-scroll">
+                    <table className="ui-table">
                     <thead>
                       <tr>
                         <th>{vi ? "Mã" : "Code"}</th>
@@ -980,6 +993,7 @@ export function PayrollView({
                       ))}
                     </tbody>
                   </table>
+                  </div>
                 </div>
               </div>
             )}
@@ -1014,8 +1028,8 @@ export function PayrollView({
               </fieldset>
             </div>
             <div className="modal-footer">
-              <button type="button" className="btn-secondary" onClick={() => setShowPeriodModal(false)}>{vi ? "Đóng" : "Schließen"}</button>
-              <button type="submit" className="btn-primary" disabled={busy}>{vi ? "Tạo kỳ lương" : "Anlegen"}</button>
+              <button type="button" className="ui-btn ui-btn-secondary" onClick={() => setShowPeriodModal(false)}>{vi ? "Đóng" : "Schließen"}</button>
+              <button type="submit" className="ui-btn ui-btn-primary" disabled={busy}>{vi ? "Tạo kỳ lương" : "Anlegen"}</button>
             </div>
           </form>
         </Modal>
@@ -1050,8 +1064,8 @@ export function PayrollView({
               </fieldset>
             </div>
             <div className="modal-footer">
-              <button type="button" className="btn-secondary" onClick={() => setShowRunModal(false)}>{vi ? "Đóng" : "Schließen"}</button>
-              <button type="submit" className="btn-primary" disabled={busy}>{vi ? "Tính bảng lương gộp" : "Berechnen"}</button>
+              <button type="button" className="ui-btn ui-btn-secondary" onClick={() => setShowRunModal(false)}>{vi ? "Đóng" : "Schließen"}</button>
+              <button type="submit" className="ui-btn ui-btn-primary" disabled={busy}>{vi ? "Tính bảng lương gộp" : "Berechnen"}</button>
             </div>
           </form>
         </Modal>
@@ -1061,8 +1075,9 @@ export function PayrollView({
         {inspectResult && (
           <>
           <div className="modal-body">
-            <div className="ops-table-wrap">
-              <table className="ops-table">
+            <div className="ui-table-card">
+              <div className="ui-table-scroll">
+                <table className="ui-table">
                 <thead>
                   <tr>
                     <th>{vi ? "Khoản mục" : "Position"}</th>
@@ -1089,10 +1104,11 @@ export function PayrollView({
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           </div>
           <div className="modal-footer">
-            <button type="button" className="btn-primary" onClick={() => setInspectResult(null)}>{vi ? "Đóng" : "Schließen"}</button>
+            <button type="button" className="ui-btn ui-btn-primary" onClick={() => setInspectResult(null)}>{vi ? "Đóng" : "Schließen"}</button>
           </div>
           </>
         )}
@@ -1155,8 +1171,8 @@ export function PayrollView({
               </fieldset>
             </div>
             <div className="modal-footer">
-              <button type="button" className="btn-secondary" onClick={() => setShowEarningTypeModal(false)}>{vi ? "Đóng" : "Abbrechen"}</button>
-              <button type="submit" className="btn-primary" disabled={busy}>{vi ? "Lưu loại thu nhập" : "Speichern"}</button>
+              <button type="button" className="ui-btn ui-btn-secondary" onClick={() => setShowEarningTypeModal(false)}>{vi ? "Đóng" : "Abbrechen"}</button>
+              <button type="submit" className="ui-btn ui-btn-primary" disabled={busy}>{vi ? "Lưu loại thu nhập" : "Speichern"}</button>
             </div>
           </form>
         </Modal>
@@ -1224,8 +1240,8 @@ export function PayrollView({
               </fieldset>
             </div>
             <div className="modal-footer">
-              <button type="button" className="btn-secondary" onClick={() => setShowEmployeeEarningModal(false)}>{vi ? "Đóng" : "Abbrechen"}</button>
-              <button type="submit" className="btn-primary" disabled={busy}>{vi ? "Lưu khoản thu nhập" : "Zuweisen"}</button>
+              <button type="button" className="ui-btn ui-btn-secondary" onClick={() => setShowEmployeeEarningModal(false)}>{vi ? "Đóng" : "Abbrechen"}</button>
+              <button type="submit" className="ui-btn ui-btn-primary" disabled={busy}>{vi ? "Lưu khoản thu nhập" : "Zuweisen"}</button>
             </div>
           </form>
         </Modal>
@@ -1255,8 +1271,8 @@ export function PayrollView({
               </fieldset>
             </div>
             <div className="modal-footer">
-              <button type="button" className="btn-secondary" onClick={() => setReviewTarget(null)}>{vi ? "Đóng" : "Abbrechen"}</button>
-              <button type="submit" className="btn-primary" disabled={busy}>{vi ? "Lưu rà soát" : "Speichern"}</button>
+              <button type="button" className="ui-btn ui-btn-secondary" onClick={() => setReviewTarget(null)}>{vi ? "Đóng" : "Abbrechen"}</button>
+              <button type="submit" className="ui-btn ui-btn-primary" disabled={busy}>{vi ? "Lưu rà soát" : "Speichern"}</button>
             </div>
           </form>
         )}
@@ -1292,8 +1308,8 @@ export function PayrollView({
               </fieldset>
             </div>
             <div className="modal-footer">
-              <button type="button" className="btn-secondary" onClick={() => setShowCostCenterModal(false)}>{vi ? "Đóng" : "Abbrechen"}</button>
-              <button type="submit" className="btn-primary" disabled={busy}>{vi ? "Tạo mới" : "Anlegen"}</button>
+              <button type="button" className="ui-btn ui-btn-secondary" onClick={() => setShowCostCenterModal(false)}>{vi ? "Đóng" : "Abbrechen"}</button>
+              <button type="submit" className="ui-btn ui-btn-primary" disabled={busy}>{vi ? "Tạo mới" : "Anlegen"}</button>
             </div>
           </form>
         </Modal>

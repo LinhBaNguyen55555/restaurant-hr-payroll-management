@@ -401,17 +401,17 @@ export function SocialInsuranceView({
   };
 
   return (
-    <div className="space-y-4">
+    <div className="ui-page">
       <PageHeroBar
         title={t("nav.socialInsurance")}
         subtitle={t("sub.socialInsurance")}
         actions={
           canWrite && (
             <div className="flex flex-wrap gap-2">
-              <button type="button" className="btn-secondary" onClick={() => openEditProfile(employees[0]?.employeeId ?? 0)}>
+              <button type="button" className="ui-btn ui-btn-secondary" onClick={() => openEditProfile(employees[0]?.employeeId ?? 0)}>
                 {vi ? "Phân loại bảo hiểm" : "SV-Status zuweisen"}
               </button>
-              <button type="button" className="btn-primary" disabled={busy || !selectedRunId} onClick={handleCalculateSv}>
+              <button type="button" className="ui-btn ui-btn-primary" disabled={busy || !selectedRunId} onClick={handleCalculateSv}>
                 <Calculator size={15} />
                 {vi ? "Tính bảo hiểm xã hội" : "SV-Beiträge berechnen"}
               </button>
@@ -455,7 +455,7 @@ export function SocialInsuranceView({
         />
       </KpiStrip>
 
-      <div className="ops-panel">
+      <div className="ui-card space-y-4">
         <FilterToolbar
           left={
             <>
@@ -517,8 +517,9 @@ export function SocialInsuranceView({
         {loading && !overview ? (
           <p className="text-sm text-[var(--muted)]">{vi ? "Đang tải dữ liệu bảo hiểm..." : "Lade SV-Daten..."}</p>
         ) : activeTab === "profiles" ? (
-          <div className="ops-table-wrap">
-            <table className="ops-table">
+          <div className="ui-table-card">
+            <div className="ui-table-scroll">
+              <table className="ui-table">
               <thead>
                 <tr>
                   <th>{vi ? "Nhân viên" : "Mitarbeitende"}</th>
@@ -565,7 +566,7 @@ export function SocialInsuranceView({
                     </td>
                     <td>
                       {canWrite && (
-                        <button type="button" className="btn-secondary btn-xs" onClick={() => openEditProfile(p.employeeId, p)}>
+                        <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" onClick={() => openEditProfile(p.employeeId, p)}>
                           {vi ? "Cập nhật" : "Bearbeiten"}
                         </button>
                       )}
@@ -581,14 +582,14 @@ export function SocialInsuranceView({
                           <strong>{emp.displayName}</strong>
                           <div className="text-xs text-[var(--muted)]">{emp.employeeCode}</div>
                         </td>
-                        <td><StatusBadge tone="danger">{vi ? "Chưa phân loại SV" : "Fehlt"}</StatusBadge></td>
+                        <td><StatusBadge tone="danger">{vi ? "Chưa có hồ sơ BHXH" : "Fehlt"}</StatusBadge></td>
                         <td>—</td>
                         <td>—</td>
                         <td>—</td>
                         <td>—</td>
                         <td><StatusBadge tone="danger">{vi ? "Cần bổ sung" : "Offen"}</StatusBadge></td>
                         <td>
-                          <button type="button" className="btn-primary btn-xs" onClick={() => openEditProfile(emp.employeeId)}>
+                          <button type="button" className="ui-btn ui-btn-primary ui-btn-sm" onClick={() => openEditProfile(emp.employeeId)}>
                             {vi ? "Phân loại" : "Anlegen"}
                           </button>
                         </td>
@@ -596,12 +597,14 @@ export function SocialInsuranceView({
                     ))}
               </tbody>
             </table>
+            </div>
           </div>
         ) : activeTab === "contributions" ? (
           runResult && runResult.employeeSummaries.length > 0 ? (
             <div className="space-y-4">
-              <div className="ops-table-wrap">
-                <table className="ops-table">
+              <div className="ui-table-card">
+                <div className="ui-table-scroll">
+                  <table className="ui-table">
                   <thead>
                     <tr>
                       <th>{vi ? "Nhân viên" : "Mitarbeitende"}</th>
@@ -624,13 +627,15 @@ export function SocialInsuranceView({
                     ))}
                   </tbody>
                 </table>
+                </div>
               </div>
 
               <div className="grid gap-4 lg:grid-cols-2">
                 <div>
                   <h3 className="mb-2 text-sm font-semibold">{vi ? "Chi tiết trích đóng của Nhân viên" : "AN-Beiträge nach Zweig"}</h3>
-                  <div className="ops-table-wrap">
-                    <table className="ops-table">
+                  <div className="ui-table-card">
+                    <div className="ui-table-scroll">
+                      <table className="ui-table">
                       <thead>
                         <tr>
                           <th>{vi ? "Nhân viên" : "Person"}</th>
@@ -652,13 +657,15 @@ export function SocialInsuranceView({
                         ))}
                       </tbody>
                     </table>
+                    </div>
                   </div>
                 </div>
 
                 <div>
                   <h3 className="mb-2 text-sm font-semibold">{vi ? "Chi tiết đóng góp của Doanh nghiệp (+ U1/U2/U3)" : "AG-Beiträge & Umlagen"}</h3>
-                  <div className="ops-table-wrap">
-                    <table className="ops-table">
+                  <div className="ui-table-card">
+                    <div className="ui-table-scroll">
+                      <table className="ui-table">
                       <thead>
                         <tr>
                           <th>{vi ? "Nhân viên" : "Person"}</th>
@@ -680,6 +687,7 @@ export function SocialInsuranceView({
                         ))}
                       </tbody>
                     </table>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -700,8 +708,9 @@ export function SocialInsuranceView({
                 : "SFN-Zuschläge sind nach § 3b EStG bis 50 EUR/Std steuerfrei, nach § 1 SvEV jedoch nur bis 25 EUR/Std SV-frei."}
             </div>
             {runResult && runResult.reconciliations.length > 0 ? (
-              <div className="ops-table-wrap">
-                <table className="ops-table">
+              <div className="ui-table-card">
+                <div className="ui-table-scroll">
+                  <table className="ui-table">
                   <thead>
                     <tr>
                       <th>{vi ? "Nhân viên" : "Person"}</th>
@@ -735,6 +744,7 @@ export function SocialInsuranceView({
                     ))}
                   </tbody>
                 </table>
+                </div>
               </div>
             ) : (
               <EmptyPanel icon={Scale} title={vi ? "Chưa phát sinh chênh lệch miễn thuế / miễn bảo hiểm trong kỳ" : "Keine Steuer-/SV-Abweichungen"} />
@@ -744,19 +754,20 @@ export function SocialInsuranceView({
           <div className="space-y-4">
             {canWrite && (
               <div className="flex flex-wrap gap-2">
-                <button type="button" className="btn-secondary" onClick={() => { setFormError(null); setShowFundModal(true); }}>
+                <button type="button" className="ui-btn ui-btn-secondary" onClick={() => { setFormError(null); setShowFundModal(true); }}>
                   <Plus size={14} />
                   {vi ? "Thêm quỹ bảo hiểm y tế" : "Krankenkasse hinzufügen"}
                 </button>
-                <button type="button" className="btn-primary" onClick={() => { setFormError(null); setShowRuleModal(true); }}>
+                <button type="button" className="ui-btn ui-btn-primary" onClick={() => { setFormError(null); setShowRuleModal(true); }}>
                   <Plus size={14} />
                   {vi ? "Tạo phiên bản tỷ lệ & trần theo năm" : "Neue SV-Regelversion"}
                 </button>
               </div>
             )}
 
-            <div className="ops-table-wrap">
-              <table className="ops-table">
+            <div className="ui-table-card">
+              <div className="ui-table-scroll">
+                <table className="ui-table">
                 <thead>
                   <tr>
                     <th>{vi ? "Phiên bản quy tắc" : "Regelversion"}</th>
@@ -785,12 +796,14 @@ export function SocialInsuranceView({
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
 
             <div>
               <h3 className="mb-2 text-sm font-semibold">{vi ? "Danh mục quỹ bảo hiểm y tế (Krankenkassen)" : "Konfigurierte Krankenkassen"}</h3>
-              <div className="ops-table-wrap">
-                <table className="ops-table">
+              <div className="ui-table-card">
+                <div className="ui-table-scroll">
+                  <table className="ui-table">
                   <thead>
                     <tr>
                       <th>{vi ? "Mã quỹ" : "Code"}</th>
@@ -810,6 +823,7 @@ export function SocialInsuranceView({
                     ))}
                   </tbody>
                 </table>
+                </div>
               </div>
             </div>
           </div>
@@ -817,15 +831,16 @@ export function SocialInsuranceView({
           <div className="space-y-4">
             {canWrite && (
               <div className="flex justify-end">
-                <button type="button" className="btn-primary" onClick={() => { setFormError(null); setShowDeductionModal(true); }}>
+                <button type="button" className="ui-btn ui-btn-primary" onClick={() => { setFormError(null); setShowDeductionModal(true); }}>
                   <Plus size={14} />
                   {vi ? "Thêm khoản khấu trừ có căn cứ" : "Begründeten Abzug anlegen"}
                 </button>
               </div>
             )}
 
-            <div className="ops-table-wrap">
-              <table className="ops-table">
+            <div className="ui-table-card">
+              <div className="ui-table-scroll">
+                <table className="ui-table">
                 <thead>
                   <tr>
                     <th>{vi ? "Nhân viên" : "Mitarbeitende"}</th>
@@ -868,22 +883,22 @@ export function SocialInsuranceView({
                         {canWrite && d.approvalStatus === "PENDING_REVIEW" ? (
                           confirmApproveId === d.deductionId ? (
                             <div className="flex flex-wrap gap-1">
-                              <button type="button" className="btn-primary btn-xs" disabled={busy} onClick={() => handleApproveDeduction(d.deductionId)}>
+                              <button type="button" className="ui-btn ui-btn-primary ui-btn-sm" disabled={busy} onClick={() => handleApproveDeduction(d.deductionId)}>
                                 {vi ? "Xác nhận duyệt" : "Bestätigen"}
                               </button>
-                              <button type="button" className="btn-secondary btn-xs" onClick={() => setConfirmApproveId(null)}>
+                              <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" onClick={() => setConfirmApproveId(null)}>
                                 {vi ? "Hủy" : "Nein"}
                               </button>
                             </div>
                           ) : (
                             <div className="flex flex-wrap gap-1">
-                              <button type="button" className="btn-secondary btn-xs" onClick={() => setConfirmApproveId(d.deductionId)}>
+                              <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" onClick={() => setConfirmApproveId(d.deductionId)}>
                                 <CheckCircle2 size={12} />
                                 {vi ? "Duyệt" : "Freigeben"}
                               </button>
                               <button
                                 type="button"
-                                className="btn-secondary btn-xs"
+                                className="ui-btn ui-btn-secondary ui-btn-sm"
                                 onClick={() => {
                                   setFormError(null);
                                   setRejectTarget(d);
@@ -901,6 +916,7 @@ export function SocialInsuranceView({
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           </div>
         )}
@@ -1002,8 +1018,8 @@ export function SocialInsuranceView({
             </fieldset>
           </div>
           <div className="modal-footer">
-            <button type="button" className="btn-secondary" onClick={() => setShowProfileModal(false)}>{vi ? "Đóng" : "Abbrechen"}</button>
-            <button type="submit" className="btn-primary" disabled={busy}>{vi ? "Lưu phân loại" : "Speichern"}</button>
+            <button type="button" className="ui-btn ui-btn-secondary" onClick={() => setShowProfileModal(false)}>{vi ? "Đóng" : "Abbrechen"}</button>
+            <button type="submit" className="ui-btn ui-btn-primary" disabled={busy}>{vi ? "Lưu phân loại" : "Speichern"}</button>
           </div>
         </form>
       </Modal>
@@ -1039,8 +1055,8 @@ export function SocialInsuranceView({
             </fieldset>
           </div>
           <div className="modal-footer">
-            <button type="button" className="btn-secondary" onClick={() => setShowFundModal(false)}>{vi ? "Đóng" : "Abbrechen"}</button>
-            <button type="submit" className="btn-primary" disabled={busy}>{vi ? "Lưu quỹ" : "Speichern"}</button>
+            <button type="button" className="ui-btn ui-btn-secondary" onClick={() => setShowFundModal(false)}>{vi ? "Đóng" : "Abbrechen"}</button>
+            <button type="submit" className="ui-btn ui-btn-primary" disabled={busy}>{vi ? "Lưu quỹ" : "Speichern"}</button>
           </div>
         </form>
       </Modal>
@@ -1096,8 +1112,8 @@ export function SocialInsuranceView({
             </fieldset>
           </div>
           <div className="modal-footer">
-            <button type="button" className="btn-secondary" onClick={() => setShowRuleModal(false)}>{vi ? "Đóng" : "Abbrechen"}</button>
-            <button type="submit" className="btn-primary" disabled={busy}>{vi ? "Lưu quy tắc" : "Speichern"}</button>
+            <button type="button" className="ui-btn ui-btn-secondary" onClick={() => setShowRuleModal(false)}>{vi ? "Đóng" : "Abbrechen"}</button>
+            <button type="submit" className="ui-btn ui-btn-primary" disabled={busy}>{vi ? "Lưu quy tắc" : "Speichern"}</button>
           </div>
         </form>
       </Modal>
@@ -1148,8 +1164,8 @@ export function SocialInsuranceView({
             </fieldset>
           </div>
           <div className="modal-footer">
-            <button type="button" className="btn-secondary" onClick={() => setShowDeductionModal(false)}>{vi ? "Đóng" : "Abbrechen"}</button>
-            <button type="submit" className="btn-primary" disabled={busy}>{vi ? "Gửi chờ duyệt" : "Erfassen"}</button>
+            <button type="button" className="ui-btn ui-btn-secondary" onClick={() => setShowDeductionModal(false)}>{vi ? "Đóng" : "Abbrechen"}</button>
+            <button type="submit" className="ui-btn ui-btn-primary" disabled={busy}>{vi ? "Gửi chờ duyệt" : "Erfassen"}</button>
           </div>
         </form>
       </Modal>
@@ -1169,8 +1185,8 @@ export function SocialInsuranceView({
               </fieldset>
             </div>
             <div className="modal-footer">
-              <button type="button" className="btn-secondary" onClick={() => setRejectTarget(null)}>{vi ? "Đóng" : "Abbrechen"}</button>
-              <button type="submit" className="btn-primary" disabled={busy}>{vi ? "Xác nhận từ chối" : "Ablehnen"}</button>
+              <button type="button" className="ui-btn ui-btn-secondary" onClick={() => setRejectTarget(null)}>{vi ? "Đóng" : "Abbrechen"}</button>
+              <button type="submit" className="ui-btn ui-btn-primary" disabled={busy}>{vi ? "Xác nhận từ chối" : "Ablehnen"}</button>
             </div>
           </form>
         )}

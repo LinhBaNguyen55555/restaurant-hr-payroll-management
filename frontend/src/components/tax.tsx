@@ -367,27 +367,27 @@ export function TaxView({
   }, [inspectSnapshot]);
 
   return (
-    <div className="space-y-4">
+    <div className="ui-page">
       <PageHeroBar
         title={t("nav.tax")}
         subtitle={t("sub.tax")}
         actions={
           canWriteTax && (
             <div className="flex flex-wrap gap-2">
-              <button type="button" className="btn-secondary" disabled={busy} onClick={handleAttemptLiveElstam}>
+              <button type="button" className="ui-btn ui-btn-secondary" disabled={busy} onClick={handleAttemptLiveElstam}>
                 <Radio size={14} />
                 {vi ? "Thử đồng bộ ELStAM trực tuyến" : "ELStAM Live-Sync prüfen"}
               </button>
               <button
                 type="button"
-                className="btn-secondary"
+                className="ui-btn ui-btn-secondary"
                 onClick={() => openEditProfile(employees[0]?.employeeId ?? 0)}
               >
                 {vi ? "Cập nhật hồ sơ thuế" : "Steuerprofil erfassen"}
               </button>
               <button
                 type="button"
-                className="btn-primary"
+                className="ui-btn ui-btn-primary"
                 disabled={busy || !selectedPayrollRunId}
                 onClick={handleCalculateTax}
               >
@@ -435,7 +435,7 @@ export function TaxView({
         />
       </KpiStrip>
 
-      <div className="ops-panel">
+      <div className="ui-card space-y-4">
         <FilterToolbar
           left={
             <>
@@ -512,8 +512,9 @@ export function TaxView({
           <p className="text-sm text-[var(--muted)]">{vi ? "Đang tải dữ liệu thuế..." : "Lade Steuerdaten..."}</p>
         ) : activeTab === "profiles" ? (
           <div className="space-y-4">
-            <div className="ops-table-wrap">
-              <table className="ops-table">
+            <div className="ui-table-card">
+              <div className="ui-table-scroll">
+                <table className="ui-table">
                 <thead>
                   <tr>
                     <th>{vi ? "Nhân viên" : "Mitarbeitende"}</th>
@@ -565,10 +566,10 @@ export function TaxView({
                       <td>
                         {canWriteTax && (
                           <div className="flex flex-wrap gap-1.5">
-                            <button type="button" className="btn-secondary btn-xs" onClick={() => openEditProfile(p.employeeId, p)}>
+                            <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" onClick={() => openEditProfile(p.employeeId, p)}>
                               {vi ? "Sửa" : "Bearbeiten"}
                             </button>
-                            <button type="button" className="btn-secondary btn-xs" disabled={busy} onClick={() => handleSimulateElstam(p.employeeId)}>
+                            <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" disabled={busy} onClick={() => handleSimulateElstam(p.employeeId)}>
                               {vi ? "Mô phỏng ELStAM" : "Simulieren"}
                             </button>
                           </div>
@@ -593,10 +594,10 @@ export function TaxView({
                           <td><StatusBadge tone="danger">{vi ? "Sẽ chặn khi chốt kỳ" : "Blocker"}</StatusBadge></td>
                           <td>
                             <div className="flex flex-wrap gap-1.5">
-                              <button type="button" className="btn-secondary btn-xs" onClick={() => openEditProfile(emp.employeeId)}>
+                              <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" onClick={() => openEditProfile(emp.employeeId)}>
                                 {vi ? "Nhập tay" : "Anlegen"}
                               </button>
-                              <button type="button" className="btn-primary btn-xs" disabled={busy} onClick={() => handleSimulateElstam(emp.employeeId)}>
+                              <button type="button" className="ui-btn ui-btn-primary ui-btn-sm" disabled={busy} onClick={() => handleSimulateElstam(emp.employeeId)}>
                                 {vi ? "Mô phỏng ELStAM" : "Simulieren"}
                               </button>
                             </div>
@@ -605,12 +606,14 @@ export function TaxView({
                       ))}
                 </tbody>
               </table>
+              </div>
             </div>
 
             <div>
               <h3 className="mb-2 text-sm font-semibold">{vi ? "Nhật ký đồng bộ & sự kiện ELStAM" : "ELStAM Ereignisprotokoll"}</h3>
-              <div className="ops-table-wrap">
-                <table className="ops-table">
+              <div className="ui-table-card">
+                <div className="ui-table-scroll">
+                  <table className="ui-table">
                   <thead>
                     <tr>
                       <th>{vi ? "Nhân viên" : "Mitarbeitende"}</th>
@@ -640,13 +643,15 @@ export function TaxView({
                     ))}
                   </tbody>
                 </table>
+                </div>
               </div>
             </div>
           </div>
         ) : activeTab === "calculation" ? (
           taxRunDetail && taxRunDetail.items.length > 0 ? (
-            <div className="ops-table-wrap">
-              <table className="ops-table">
+            <div className="ui-table-card">
+              <div className="ui-table-scroll">
+                <table className="ui-table">
                 <thead>
                   <tr>
                     <th>{vi ? "Nhân viên" : "Mitarbeitende"}</th>
@@ -683,6 +688,7 @@ export function TaxView({
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           ) : (
             <EmptyPanel
@@ -693,8 +699,9 @@ export function TaxView({
           )
         ) : activeTab === "validations" ? (
           activeValidations.length > 0 ? (
-            <div className="ops-table-wrap">
-              <table className="ops-table">
+            <div className="ui-table-card">
+              <div className="ui-table-scroll">
+                <table className="ui-table">
                 <thead>
                   <tr>
                     <th>{vi ? "Nhân viên" : "Betroffene Person"}</th>
@@ -732,7 +739,7 @@ export function TaxView({
                           v.overridable ? (
                             <button
                               type="button"
-                              className="btn-secondary btn-xs"
+                              className="ui-btn ui-btn-secondary ui-btn-sm"
                               onClick={() => {
                                 setFormError(null);
                                 setOverrideTarget(v);
@@ -750,6 +757,7 @@ export function TaxView({
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           ) : (
             <EmptyPanel
@@ -763,8 +771,9 @@ export function TaxView({
             <div>
               <h3 className="mb-2 text-sm font-semibold">{vi ? "Truy vết kết quả tính thuế từng nhân viên" : "Berechnungs-Snapshots & Trace"}</h3>
               {taxRunDetail && taxRunDetail.snapshots.length > 0 ? (
-                <div className="ops-table-wrap">
-                  <table className="ops-table">
+                <div className="ui-table-card">
+                  <div className="ui-table-scroll">
+                    <table className="ui-table">
                     <thead>
                       <tr>
                         <th>{vi ? "Nhân viên" : "Mitarbeitende"}</th>
@@ -791,7 +800,7 @@ export function TaxView({
                           <td>{`${eurFmt(s.solzEur, vi)} / ${eurFmt(s.kistEur, vi)}`}</td>
                           <td><strong>{eurFmt(s.totalTaxEur, vi)}</strong></td>
                           <td>
-                            <button type="button" className="btn-secondary btn-xs" onClick={() => setInspectSnapshot(s)}>
+                            <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" onClick={() => setInspectSnapshot(s)}>
                               <Eye size={13} />
                               {vi ? "Xem truy vết" : "Trace"}
                             </button>
@@ -800,6 +809,7 @@ export function TaxView({
                       ))}
                     </tbody>
                   </table>
+                  </div>
                 </div>
               ) : (
                 <EmptyPanel icon={History} title={vi ? "Chưa có snapshot tính thuế trong đợt chạy này" : "Keine Snapshots vorhanden"} />
@@ -811,8 +821,9 @@ export function TaxView({
                 <ClipboardCheck size={16} />
                 {vi ? "Bộ kiểm chuẩn PAP của chuyên viên thuế (Golden Cases)" : "PAP Golden Cases"}
               </h3>
-              <div className="ops-table-wrap">
-                <table className="ops-table">
+              <div className="ui-table-card">
+                <div className="ui-table-scroll">
+                  <table className="ui-table">
                   <thead>
                     <tr>
                       <th>{vi ? "Tình huống chuẩn" : "Testfall"}</th>
@@ -842,6 +853,7 @@ export function TaxView({
                     ))}
                   </tbody>
                 </table>
+                </div>
               </div>
             </div>
           </div>
@@ -948,8 +960,8 @@ export function TaxView({
               </fieldset>
             </div>
             <div className="modal-footer">
-              <button type="button" className="btn-secondary" onClick={() => setShowProfileModal(false)}>{vi ? "Đóng" : "Abbrechen"}</button>
-              <button type="submit" className="btn-primary" disabled={busy}>{vi ? "Lưu phiên bản mới" : "Speichern"}</button>
+              <button type="button" className="ui-btn ui-btn-secondary" onClick={() => setShowProfileModal(false)}>{vi ? "Đóng" : "Abbrechen"}</button>
+              <button type="submit" className="ui-btn ui-btn-primary" disabled={busy}>{vi ? "Lưu phiên bản mới" : "Speichern"}</button>
             </div>
           </form>
         </Modal>
@@ -978,8 +990,8 @@ export function TaxView({
               </fieldset>
             </div>
             <div className="modal-footer">
-              <button type="button" className="btn-secondary" onClick={() => setOverrideTarget(null)}>{vi ? "Đóng" : "Abbrechen"}</button>
-              <button type="submit" className="btn-primary" disabled={busy}>{vi ? "Ghi nhận Override" : "Override speichern"}</button>
+              <button type="button" className="ui-btn ui-btn-secondary" onClick={() => setOverrideTarget(null)}>{vi ? "Đóng" : "Abbrechen"}</button>
+              <button type="submit" className="ui-btn ui-btn-primary" disabled={busy}>{vi ? "Ghi nhận Override" : "Override speichern"}</button>
             </div>
           </form>
         )}
@@ -1001,8 +1013,9 @@ export function TaxView({
               </div>
 
               {parsedTrace?.tr.steps && (
-                <div className="ops-table-wrap">
-                  <table className="ops-table">
+                <div className="ui-table-card">
+                  <div className="ui-table-scroll">
+                    <table className="ui-table">
                     <thead>
                       <tr>
                         <th>{vi ? "Bước PAP" : "Schritt"}</th>
@@ -1020,6 +1033,7 @@ export function TaxView({
                       ))}
                     </tbody>
                   </table>
+                  </div>
                 </div>
               )}
 
@@ -1030,7 +1044,7 @@ export function TaxView({
             </div>
           </div>
           <div className="modal-footer">
-            <button type="button" className="btn-primary" onClick={() => setInspectSnapshot(null)}>{vi ? "Đóng" : "Schließen"}</button>
+            <button type="button" className="ui-btn ui-btn-primary" onClick={() => setInspectSnapshot(null)}>{vi ? "Đóng" : "Schließen"}</button>
           </div>
           </>
         )}

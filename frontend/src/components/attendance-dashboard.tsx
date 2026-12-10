@@ -86,7 +86,7 @@ export function AttendanceDashboardView({
         : (vi ? "Phạm vi toàn chuỗi được cấp" : "Gesamtkette (HR / Abrechnung)");
 
   return (
-    <div className="space-y-4">
+    <div className="ui-page">
       <PageHeroBar
         title={t("nav.attendanceDashboard")}
         subtitle={t("sub.attendanceDashboard")}
@@ -134,7 +134,7 @@ export function AttendanceDashboardView({
         />
       </KpiStrip>
 
-      <div className="ops-panel space-y-4">
+      <div className="ui-card space-y-4">
         <FilterToolbar
           left={
             <>
@@ -179,7 +179,7 @@ export function AttendanceDashboardView({
                     ))}
                 </select>
               )}
-              <button type="button" className="btn-secondary" disabled={loading} onClick={refresh}>
+              <button type="button" className="ui-btn ui-btn-secondary" disabled={loading} onClick={refresh}>
                 <Filter size={14} />
                 {vi ? "Cập nhật" : "Aktualisieren"}
               </button>
@@ -194,8 +194,9 @@ export function AttendanceDashboardView({
               {vi ? "Phân bổ giờ công theo chi nhánh" : "Standort-Zusammenfassung"}
             </h3>
             {data.branches.length > 0 ? (
-              <div className="ops-table-wrap">
-                <table className="ops-table">
+              <div className="ui-table-card">
+                <div className="ui-table-scroll">
+                  <table className="ui-table">
                   <thead>
                     <tr>
                       <th>{vi ? "Chi nhánh" : "Niederlassung"}</th>
@@ -223,6 +224,7 @@ export function AttendanceDashboardView({
                     ))}
                   </tbody>
                 </table>
+                </div>
               </div>
             ) : (
               <EmptyPanel icon={Clock} title={vi ? "Chưa có dữ liệu công chi nhánh trong kỳ này" : "Keine Standortdaten"} />
@@ -238,8 +240,9 @@ export function AttendanceDashboardView({
               : (vi ? "Chi tiết giờ công & phụ cấp từng nhân sự" : "Mitarbeiterdetails")}
           </h3>
           {data && data.employees.length > 0 ? (
-            <div className="ops-table-wrap">
-              <table className="ops-table">
+            <div className="ui-table-card">
+              <div className="ui-table-scroll">
+                <table className="ui-table">
                 <thead>
                   <tr>
                     <th>{vi ? "Nhân viên" : "Mitarbeitende"}</th>
@@ -276,6 +279,7 @@ export function AttendanceDashboardView({
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           ) : (
             <EmptyPanel icon={Clock} title={vi ? "Không có bản ghi công trong khoảng thời gian đã chọn" : "Keine Zeitnachweise"} />
