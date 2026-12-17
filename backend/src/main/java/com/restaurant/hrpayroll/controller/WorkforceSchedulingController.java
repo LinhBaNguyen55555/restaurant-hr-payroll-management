@@ -15,7 +15,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 @RequestMapping("/api/v1")
-@Transactional
+@Transactional(noRollbackFor = ResponseStatusException.class)
 public class WorkforceSchedulingController {
 
   @PersistenceContext
@@ -71,6 +71,26 @@ public class WorkforceSchedulingController {
     return employeeService.createEmployee(input);
   }
 
+  @PutMapping("/workforce/employees/{id}")
+  public EmployeeEntity updateEmployee(
+    @PathVariable Long id,
+    @RequestBody EmployeeService.EmployeeUpdateInput input
+  ) {
+    access.require("workforce.write");
+    access.requireManagedEmployee(id);
+    EmployeeEntity updated = employeeService.updateEmployee(id, input);
+    auth.audit(auth.current(), "EMPLOYEE_UPDATED", String.valueOf(id), null, updated.displayName);
+    return updated;
+  }
+
+  @DeleteMapping("/workforce/employees/{id}")
+  public void deleteEmployee(@PathVariable Long id) {
+    access.require("workforce.write");
+    access.requireManagedEmployee(id);
+    employeeService.deleteEmployee(id);
+    auth.audit(auth.current(), "EMPLOYEE_DELETED", String.valueOf(id), null, "");
+  }
+
   @PostMapping("/workforce/employees/{id}/contracts")
   public void addContractRevision(
     @PathVariable Long id,
@@ -81,6 +101,19 @@ public class WorkforceSchedulingController {
     employeeService.addContractRevision(id, contract);
   }
 
+  @PutMapping("/workforce/contracts/{id}")
+  public void updateContract(
+    @PathVariable Long id,
+    @RequestBody EmploymentContractEntity contract
+  ) {
+    access.require("workforce.write");
+    var existing = em.find(EmploymentContractEntity.class, id);
+    if (existing == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy hợp đồng.");
+    access.requireManagedEmployee(existing.employeeId);
+    employeeService.updateContract(id, contract);
+    auth.audit(auth.current(), "CONTRACT_UPDATED", String.valueOf(id), null, existing.contractNumber);
+  }
+
   @PostMapping("/workforce/contracts/{id}/wages")
   public void addWageRateRevision(
     @PathVariable Long id,
@@ -88,19 +121,47 @@ public class WorkforceSchedulingController {
   ) {
     access.require("workforce.write");
     var contract = em.find(EmploymentContractEntity.class, id);
-    if (contract == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+    if (contract == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy hợp đồng.");
     access.requireManagedEmployee(contract.employeeId);
     employeeService.addWageRateRevision(id, wageRate);
   }
 
   @DeleteMapping("/workforce/contracts/{id}")
-  @Transactional(noRollbackFor = ResponseStatusException.class)
   public void deleteContract(@PathVariable Long id) {
     access.require("workforce.write");
     var contract = em.find(EmploymentContractEntity.class, id);
     if (contract == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy hợp đồng.");
     access.requireManagedEmployee(contract.employeeId);
     employeeService.deleteContract(id);
+  }
+
+  @PutMapping("/workforce/wages/{wageRateId}")
+  public void updateWageRate(
+    @PathVariable Long wageRateId,
+    @RequestBody WageRateEntity wageRate
+  ) {
+    requireManagedWageContract(wageRateId);
+    employeeService.updateWageRate(wageRateId, wageRate);
+  }
+
+  @DeleteMapping("/workforce/wages/{wageRateId}")
+  public void deleteWageRate(@PathVariable Long wageRateId) {
+    requireManagedWageContract(wageRateId);
+    employeeService.deleteWageRate(wageRateId);
+  }
+
+  private EmploymentContractEntity requireManagedWageContract(Long wageRateId) {
+    access.require("workforce.write");
+    var wage = em.find(WageRateEntity.class, wageRateId);
+    if (wage == null) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy mức lương.");
+    }
+    var contract = em.find(EmploymentContractEntity.class, wage.contractId);
+    if (contract == null) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy hợp đồng gắn với mức lương này.");
+    }
+    access.requireManagedEmployee(contract.employeeId);
+    return contract;
   }
 
   @PostMapping("/workforce/employees/{id}/restrictions")
@@ -111,6 +172,34 @@ public class WorkforceSchedulingController {
     access.require("workforce.write");
     access.requireManagedEmployee(id);
     employeeService.addWorkRestriction(id, restriction);
+    auth.audit(auth.current(), "WORK_RESTRICTION_CREATED", String.valueOf(id), null, restriction.restrictionType);
+  }
+
+  @PutMapping("/workforce/restrictions/{restrictionId}")
+  public void updateWorkRestriction(
+    @PathVariable Long restrictionId,
+    @RequestBody WorkRestrictionEntity restriction
+  ) {
+    access.require("workforce.write");
+    var existing = em.find(WorkRestrictionEntity.class, restrictionId);
+    if (existing == null) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy điều kiện bảo vệ cần sửa.");
+    }
+    access.requireManagedEmployee(existing.employeeId);
+    employeeService.updateWorkRestriction(restrictionId, restriction, access.canViewSensitiveRestrictions());
+    auth.audit(auth.current(), "WORK_RESTRICTION_UPDATED", String.valueOf(restrictionId), null, restriction.restrictionType);
+  }
+
+  @DeleteMapping("/workforce/restrictions/{restrictionId}")
+  public void deleteWorkRestriction(@PathVariable Long restrictionId) {
+    access.require("workforce.write");
+    var existing = em.find(WorkRestrictionEntity.class, restrictionId);
+    if (existing == null) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy điều kiện bảo vệ cần xóa.");
+    }
+    access.requireManagedEmployee(existing.employeeId);
+    employeeService.deleteWorkRestriction(restrictionId);
+    auth.audit(auth.current(), "WORK_RESTRICTION_DELETED", String.valueOf(restrictionId), null, existing.restrictionType);
   }
 
   public record ImportPayload(String csv, boolean dryRun) {}
@@ -159,6 +248,28 @@ public class WorkforceSchedulingController {
     return schedulingService.createTemplate(template);
   }
 
+  @PutMapping("/scheduling/templates/{templateId}")
+  public ShiftTemplateEntity updateTemplate(
+    @PathVariable Long templateId,
+    @RequestBody ShiftTemplateEntity template
+  ) {
+    var existing = em.find(ShiftTemplateEntity.class, templateId);
+    if (existing == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy mẫu ca cần cập nhật.");
+    access.requireScheduleBranch(existing.branchId);
+    var saved = schedulingService.updateTemplate(templateId, template);
+    auth.audit(auth.current(), "SHIFT_TEMPLATE_UPDATED", String.valueOf(templateId), existing.branchId, saved.templateCode);
+    return saved;
+  }
+
+  @DeleteMapping("/scheduling/templates/{templateId}")
+  public void deleteTemplate(@PathVariable Long templateId) {
+    var existing = em.find(ShiftTemplateEntity.class, templateId);
+    if (existing == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy mẫu ca cần xóa.");
+    access.requireScheduleBranch(existing.branchId);
+    schedulingService.deleteTemplate(templateId);
+    auth.audit(auth.current(), "SHIFT_TEMPLATE_DELETED", String.valueOf(templateId), existing.branchId, existing.templateCode);
+  }
+
   @GetMapping("/scheduling/shifts")
   public List<SchedulingService.ShiftDto> listShifts(
     @RequestParam(required = false) String branchId,
@@ -199,7 +310,7 @@ public class WorkforceSchedulingController {
 
   @PostMapping("/scheduling/shifts")
   public ShiftScheduleEntity createShift(@RequestBody CreateShiftInput in) {
-    if (in == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+    if (in == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Vui lòng nhập đầy đủ thông tin ca làm việc.");
     access.requireScheduleBranch(in.branchId());
     Instant s = parseInstant(in.start());
     Instant e = parseInstant(in.end());
@@ -229,7 +340,7 @@ public class WorkforceSchedulingController {
 
   @PostMapping("/scheduling/shifts/recurring")
   public List<ShiftScheduleEntity> createRecurringShifts(@RequestBody RecurringShiftInput in) {
-    if (in == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+    if (in == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Vui lòng nhập đầy đủ thông tin xếp ca lặp lại.");
     access.requireScheduleBranch(in.branchId());
     LocalDate startD = LocalDate.parse(in.startDate().trim());
     LocalDate endD = LocalDate.parse(in.endDate().trim());
@@ -258,7 +369,7 @@ public class WorkforceSchedulingController {
   public ShiftScheduleEntity updateShift(@PathVariable Long id, @RequestBody UpdateShiftInput in) {
     var existing = shift(id);
     access.requireScheduleBranch(existing.branchId);
-    if (in == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+    if (in == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Vui lòng nhập đầy đủ thông tin chỉnh sửa ca làm việc.");
     Instant s = in.start() != null && !in.start().isBlank() ? parseInstant(in.start()) : null;
     Instant e = in.end() != null && !in.end().isBlank() ? parseInstant(in.end()) : null;
     var updated = schedulingService.updateShift(id, s, e, in.breakMinutes(), in.workLocationId(), in.changeReason(), access.actorId());
@@ -302,13 +413,18 @@ public class WorkforceSchedulingController {
     return schedulingService.listOpenShifts(branches, s, e);
   }
 
-  public record ClaimOpenShiftInput(String note) {}
+  public record ClaimOpenShiftInput(String note, Long offeredShiftId) {}
 
   @PostMapping("/scheduling/open-shifts/{id}/claim")
   public ShiftClaimRequestEntity claimOpenShift(@PathVariable Long id, @RequestBody(required = false) ClaimOpenShiftInput in) {
     access.require("schedule.read");
     Long selfEmp = access.requireSelf(null);
-    return schedulingService.claimOpenShift(id, selfEmp, in != null ? in.note() : null);
+    return schedulingService.claimOpenShift(
+      id,
+      selfEmp,
+      in != null ? in.note() : null,
+      in != null ? in.offeredShiftId() : null
+    );
   }
 
   @GetMapping("/scheduling/claim-requests")
@@ -330,7 +446,7 @@ public class WorkforceSchedulingController {
   @PostMapping("/scheduling/claim-requests/{id}/approve")
   public ShiftClaimRequestEntity approveClaim(@PathVariable Long id, @RequestBody(required = false) DecisionInput decision) {
     var claim = em.find(ShiftClaimRequestEntity.class, id);
-    if (claim == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+    if (claim == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy yêu cầu nhận ca.");
     access.requireScheduleBranch(claim.branchId);
     var res = schedulingService.approveClaimRequest(id, access.actorId(), access.selfEmployee(), decision != null ? decision.reason() : null);
     auth.audit(auth.current(), "OPEN_SHIFT_CLAIM_APPROVED", id.toString(), claim.branchId, "");
@@ -340,7 +456,7 @@ public class WorkforceSchedulingController {
   @PostMapping("/scheduling/claim-requests/{id}/reject")
   public ShiftClaimRequestEntity rejectClaim(@PathVariable Long id, @RequestBody(required = false) DecisionInput decision) {
     var claim = em.find(ShiftClaimRequestEntity.class, id);
-    if (claim == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+    if (claim == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy yêu cầu nhận ca.");
     access.requireScheduleBranch(claim.branchId);
     var res = schedulingService.rejectClaimRequest(id, access.actorId(), access.selfEmployee(), decision != null ? decision.reason() : null);
     auth.audit(auth.current(), "OPEN_SHIFT_CLAIM_REJECTED", id.toString(), claim.branchId, "");
@@ -351,7 +467,7 @@ public class WorkforceSchedulingController {
 
   @PostMapping("/scheduling/check")
   public LaborLawChecker.CheckSummary checkSchedule(@RequestBody CheckPayload in) {
-    if (in == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+    if (in == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Vui lòng nhập thông tin kiểm tra lịch ca.");
     access.requireScheduleBranch(in.branchId());
     Instant s = parseInstant(in.start());
     Instant e = parseInstant(in.end());
@@ -363,7 +479,7 @@ public class WorkforceSchedulingController {
 
   @PostMapping("/scheduling/publish")
   public SchedulingService.PublishResult publishSchedule(@RequestBody PublishPayload in) {
-    if (in == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+    if (in == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Vui lòng nhập thông tin công bố lịch làm việc.");
     access.requireScheduleBranch(in.branchId());
     Instant s = parseInstant(in.start());
     Instant e = parseInstant(in.end());
@@ -481,13 +597,13 @@ public class WorkforceSchedulingController {
 
   private ShiftScheduleEntity shift(Long id) {
     var shift = id == null ? null : em.find(ShiftScheduleEntity.class, id);
-    if (shift == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+    if (shift == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy ca làm việc.");
     return shift;
   }
 
   private ShiftScheduleEntity swapShift(Long id) {
     var request = em.find(ShiftSwapRequestEntity.class, id);
-    if (request == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+    if (request == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy yêu cầu đổi ca.");
     return shift(request.sourceShiftId);
   }
 }

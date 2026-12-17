@@ -175,6 +175,12 @@ export function translateErrorMessage(message: string): string {
       ["Bảng công chưa đủ điều kiện duyệt", "Nachweis ist nicht genehmigungsfähig (offene Ausnahmen oder unvollständig)."],
       ["Bảng công đang có yêu cầu điều chỉnh chờ duyệt", "Offener Änderungsantrag muss zuerst bearbeitet werden."],
       ["Vi phạm luật lao động Đức", "Verstoß gegen deutsches Arbeitsrecht (ArbZG/JArbSchG/MuSchG)."],
+      ["Vi phạm quy định giờ làm", "Verstoß gegen gesetzliche Arbeitszeit- und Pausenvorschriften."],
+      ["Không thể công bố lịch do có vi phạm bắt buộc về giờ làm", "Veröffentlichung wegen verbindlicher Arbeitszeitverstöße (Blocker) blockiert."],
+      ["Không thể xếp lịch cho ngày đã qua theo giờ Đức", "Schichtplanung für vergangene Tage (Europe/Berlin) nicht zulässig."],
+      ["Không thể tạo lịch ca lặp cho ngày đã qua theo giờ Đức", "Serienschichten für vergangene Tage (Europe/Berlin) nicht zulässig."],
+      ["Không thể chuyển/sửa ca cho ngày đã qua theo giờ Đức", "Schichtänderung auf vergangene Tage (Europe/Berlin) nicht zulässig."],
+      ["Không có ngày nào trong khoảng đã chọn khớp với thứ trong tuần", "Kein Tag im gewählten Zeitraum entspricht den ausgewählten Wochentagen."],
       ["Giờ kết thúc ca phải sau giờ bắt đầu", "Schichtende muss nach Schichtbeginn liegen."],
       ["Nhân viên có lịch nghỉ trùng ca", "Überschneidung mit genehmigtem Urlaub oder Krankmeldung."],
       ["Nhân viên có ngày nghỉ bù ArbZG trùng ca", "Überschneidung mit gesetzlichem Ersatzruhetag (ArbZG §11)."],
@@ -218,6 +224,55 @@ export function translateErrorMessage(message: string): string {
       ["Vui lòng nhập đầy đủ cả vĩ độ (latitude) và kinh độ (longitude)", "Bitte sowohl Breitengrad (Latitude) als auch Längengrad (Longitude) angeben."],
       ["Bán kính Geofence phải nằm trong khoảng 20–5000 mét", "Geofence-Radius muss zwischen 20 und 5000 Metern liegen."],
       ["Chế độ Geofence phải là WARN_ONLY hoặc STRICT", "Geofence-Modus muss WARN_ONLY oder STRICT sein."],
+      ["Vui lòng đồng ý bật tùy chọn Face ID / Vân tay", "Bitte zuerst der optionalen Gerätebiometrie (Face ID / Fingerabdruck) zustimmen."],
+      ["Bạn chưa bật tùy chọn Face ID / Vân tay", "Gerätebiometrie-Option (Face ID / Fingerabdruck) ist noch nicht aktiviert."],
+      ["Bạn chưa đăng ký Face ID / Vân tay", "Noch kein Passkey (Face ID / Fingerabdruck) auf diesem Gerät registriert."],
+      ["Khóa Face ID / Vân tay đã lưu thuộc tên miền khác", "Gespeicherter Passkey gehört zu einer anderen Domain. Bitte auf dieser URL neu registrieren."],
+      ["Tùy chọn Face ID / Vân tay chưa được kích hoạt", "Gerätebiometrie-Option ist für dieses Konto nicht aktiviert."],
+      ["Dữ liệu đăng ký khóa thiết bị chưa đầy đủ", "Passkey-Registrierungsdaten sind unvollständig."],
+      ["Dữ liệu xác thực Face ID / Vân tay chưa đầy đủ", "Passkey-Verifizierungsdaten sind unvollständig."],
+      ["Phiên xác thực Face ID / Vân tay đã hết hạn", "Passkey-Sitzung abgelaufen. Bitte erneut versuchen."],
+      ["Thử thách xác thực Face ID / Vân tay đã được sử dụng", "Passkey-Challenge wurde bereits verwendet. Bitte neu starten."],
+      ["Phiên xác thực Face ID / Vân tay không hợp lệ", "Ungültige Passkey-Sitzung."],
+      ["Thiết bị chưa hoàn tất xác thực Face ID / Vân tay", "Benutzerverifizierung (Face ID / Fingerabdruck) auf dem Gerät fehlt."],
+      ["Chữ ký Face ID / Vân tay không hợp lệ", "Ungültige Passkey-Signatur."],
+      ["Trình duyệt không hỗ trợ khóa sinh trắc học thiết bị qua địa chỉ IP", "WebAuthn wird über IP-Adressen nicht unterstützt. Bitte localhost oder HTTPS verwenden."],
+      ["Khóa thiết bị này đã được gắn với một nhân viên khác", "Dieser Passkey ist bereits einem anderen Mitarbeitenden zugeordnet."],
+      ["Không tìm thấy khóa thiết bị cần xóa", "Der zu löschende Passkey wurde nicht gefunden."],
+      ["Đã có mức lương hiệu lực từ ngày", "Für dieses Datum oder später besteht bereits eine Entgeltstufe. Bitte neueres Datum wählen oder vorhandene Stufe bearbeiten/löschen."],
+      ["Khoảng hiệu lực", "Der Gültigkeitszeitraum überschneidet sich mit einer bestehenden Entgeltstufe."],
+      ["Không tìm thấy mức lương", "Entgeltstufe nicht gefunden."],
+      ["Không thể xóa mức lương này vì đã phát sinh dữ liệu", "Diese Entgeltstufe kann nicht gelöscht werden, da bereits Zuschlagsberechnungen vorliegen."],
+      ["Không thể xóa hợp đồng này vì đã có dữ liệu", "Dieser Vertrag kann nicht gelöscht werden, da bereits Zuschlagsberechnungen vorliegen."],
+      ["Ngày áp dụng mức lương", "Das Gültigkeitsdatum der Entgeltstufe liegt außerhalb des Vertragszeitraums."],
+      ["Ngày kết thúc không được nhỏ hơn ngày áp dụng", "Enddatum darf nicht vor dem Startdatum liegen."],
+      ["Không thể xóa hoặc thay đổi vì dữ liệu này đang được tham chiếu", "Datensatz kann nicht gelöscht oder geändert werden, da noch verknüpfte Einträge bestehen."],
+      ["Không thể đổi hình thức trả lương vì hợp đồng đã có bậc lương", "Die Entgeltart kann nicht geändert werden, solange Entgeltstufen vorhanden sind."],
+      ["Khoảng ngày hợp đồng phải bao phủ ngày bắt đầu của các mức lương", "Der Vertragszeitraum muss bestehende Entgeltstufen abdecken."],
+      ["Khoảng hiệu lực hợp đồng bị chồng chéo", "Der Vertragszeitraum überschneidet sich mit einem anderen Vertrag."],
+      ["Không thể xóa hồ sơ nhân viên này vì đã phát sinh dữ liệu", "Mitarbeitendenprofil kann nicht gelöscht werden, da bereits Bewegungsdaten vorliegen."],
+      ["Không thể sửa hoặc xóa hồ sơ nghỉ ốm thuộc kỳ lương đã duyệt/khóa", "Krankmeldung in einem freigegebenen oder gesperrten Entgeltzeitraum kann nicht geändert oder gelöscht werden."],
+      ["Không tìm thấy mẫu ca cần", "Schichtvorlage nicht gefunden."],
+      ["Không tìm thấy hồ sơ nghỉ ốm cần", "Krankmeldung nicht gefunden."],
+      ["Không thể xóa loại thu nhập này vì đã được gán", "Vergütungsart wird bereits verwendet und kann nicht gelöscht werden."],
+      ["Không thể xóa trung tâm chi phí này vì đã có dữ liệu", "Kostenstelle wird bereits in Entgeltabrechnungen verwendet und kann nicht gelöscht werden."],
+      ["Không thể xóa quỹ bảo hiểm y tế này vì đang có hồ sơ", "Krankenkasse wird in SV-Profilen verwendet und kann nicht gelöscht werden."],
+      ["Không tìm thấy loại thu nhập", "Vergütungsart nicht gefunden."],
+      ["Không tìm thấy trung tâm chi phí", "Kostenstelle nicht gefunden."],
+      ["Không tìm thấy quỹ bảo hiểm y tế", "Krankenkasse nicht gefunden."],
+      ["Ca đề nghị đổi không thể trùng với ca trống", "Die angebotene Schicht darf nicht mit der offenen Schicht identisch sein."],
+      ["Không tìm thấy ca làm việc bạn muốn đổi", "Die angebotene Schicht wurde nicht gefunden."],
+      ["Bạn chỉ có thể đề nghị đổi ca làm việc của chính mình", "Es können nur eigene Schichten zum Tausch angeboten werden."],
+      ["Chỉ có thể đề nghị đổi các ca đã được công bố", "Nur veröffentlichte Schichten können zum Tausch angeboten werden."],
+      ["Không thể đổi ca đã bắt đầu hoặc đã qua", "Eine bereits begonnene oder vergangene Schicht kann nicht getauscht werden."],
+      ["Ca này đang nằm trong một yêu cầu đổi hoặc nhận ca khác", "Für diese Schicht liegt bereits ein anderer offener Antrag vor."],
+      ["Ca nhân viên đề nghị đổi không còn hợp lệ", "Die angebotene Schicht ist nicht mehr gültig oder wurde geändert."],
+      ["Không tìm thấy điều kiện bảo vệ", "Schutzbedingung nicht gefunden."],
+      ["Vui lòng nhập ngày nghỉ việc khi chuyển trạng thái sang Nghỉ việc", "Bitte Austrittsdatum angeben, wenn der Status auf Ausgetreten gesetzt wird."],
+      ["Ngày tuyển dụng mới", "Das neue Eintrittsdatum liegt nach einem bestehenden Vertragsbeginn."],
+      ["Trạng thái hợp đồng không hợp lệ", "Ungültiger Vertragsstatus."],
+      ["Trạng thái làm việc không hợp lệ", "Ungültiger Beschäftigungsstatus."],
+      ["Email đã thuộc một hồ sơ nhân viên khác", "Die E-Mail-Adresse gehört bereits zu einem anderen Mitarbeitendenprofil."],
     ];
     for (const [prefix, deText] of viToDe) {
       if (m.includes(prefix)) return deText;
@@ -265,6 +320,7 @@ export function translateErrorMessage(message: string): string {
     ["Dieser Datensatz wurde geändert", "Dữ liệu này đã được thay đổi trước đó. Vui lòng đóng hộp thoại và tải lại trang."],
     ["Datensatz nicht gefunden", "Không tìm thấy dữ liệu."],
     ["Für diese Aktion fehlt die Berechtigung", "Tài khoản không đủ quyền thực hiện thao tác này."],
+    ["Bitte zuerst einen Authenticator einrichten", "Vui lòng thiết lập ứng dụng xác thực (MFA) trước."],
     ["Einrichtung abgelaufen", "Phiên thiết lập đã hết hạn. Vui lòng thực hiện lại."],
     ["Der Code ist ungültig oder bereits verwendet", "Mã xác thực không đúng hoặc đã được sử dụng. Vui lòng thử mã kế tiếp."],
     ["Das Konto ist deaktiviert", "Tài khoản đã ngừng hoạt động. Vui lòng liên hệ quản trị viên."],
@@ -281,7 +337,10 @@ export function translateErrorMessage(message: string): string {
     ["Periodenende darf nicht vor Periodenbeginn liegen", "Ngày kết thúc kỳ lương không được trước ngày bắt đầu."],
     ["Abgeschlossene Periode erlaubt nur Nachberechnungsläufe", "Kỳ lương đã chốt chỉ cho phép chạy truy lĩnh / tính lại lịch sử."],
     ["Ungültiger Lauf-Typ", "Loại đợt chạy lương không hợp lệ."],
+    ["Entgeltlauf ist erforderlich", "Vui lòng chọn đợt chạy bảng lương."],
     ["Entgeltlauf nicht gefunden", "Không tìm thấy đợt chạy lương."],
+    ["Ungültige steuerliche Behandlung", "Chế độ xử lý thuế thu nhập không hợp lệ."],
+    ["Ungültige SV-Behandlung", "Chế độ xử lý bảo hiểm xã hội không hợp lệ."],
     ["Entgeltlauf ist bereits gesperrt", "Đợt chạy lương này đã được chốt khóa."],
     ["Brutto-Entgeltlauf wurde noch nicht berechnet", "Chưa chạy tính tổng thu nhập gộp cho kỳ này."],
     ["Steuerberechnung nach PAP liegt für diesen Entgeltlauf noch nicht vor", "Chưa chạy tính thuế PAP cho đợt lương này."],
@@ -328,6 +387,8 @@ export function translateErrorMessage(message: string): string {
     ["Nur aktuell gültige Entgeltnachweise", "Chỉ có thể hủy hoặc phát hành bản thay thế đối với phiếu lương đang phát hành."],
     ["Ungültiger Korrekturtyp", "Loại điều chỉnh phiếu lương không hợp lệ."],
     ["Zugehöriges Abrechnungsergebnis nicht gefunden", "Không tìm thấy dữ liệu kết quả tính lương gốc."],
+    ["Mindestlohn für Einstellungsdatum nicht konfiguriert", "Chưa cấu hình mức lương tối thiểu cho ngày tuyển dụng đã chọn."],
+    ["Minijob-Grenze für Einstellungsdatum nicht konfiguriert", "Chưa cấu hình trần thu nhập Minijob cho ngày tuyển dụng đã chọn."],
   ];
   for (const [deSnippet, viText] of deToVi) {
     if (m.includes(deSnippet)) return viText;
@@ -631,6 +692,11 @@ export type ShiftClaimRequest = {
   plannedStartUtc: string | null;
   plannedEndUtc: string | null;
   plannedBreakMinutes: number | null;
+  offeredShiftId: number | null;
+  offeredWorkLocationName: string | null;
+  offeredStartUtc: string | null;
+  offeredEndUtc: string | null;
+  offeredBreakMinutes: number | null;
   employeeId: number;
   employeeCode: string;
   employeeName: string;
@@ -1070,6 +1136,22 @@ export const recordSicknessAbsence = (body: {
   certificateDate?: string;
 }) => api<SicknessAbsence>("/leaves/sickness", "POST", body);
 
+export const updateSicknessAbsence = (
+  absenceId: number,
+  body: {
+    employeeId?: number;
+    startDate: string;
+    endDate: string;
+    documentRef?: string;
+    hasMedicalCertificate: boolean;
+    isChildSickLeave: boolean;
+    certificateDate?: string;
+  },
+) => api<SicknessAbsence>(`/leaves/sickness/${absenceId}`, "PUT", body);
+
+export const deleteSicknessAbsence = (absenceId: number) =>
+  api<void>(`/leaves/sickness/${absenceId}`, "DELETE");
+
 export const getCompensatoryRest = (employeeId?: number) => {
   const p = new URLSearchParams();
   if (employeeId) p.set("employeeId", String(employeeId));
@@ -1106,6 +1188,23 @@ export const getBranchAllowanceSummary = (
   return api<BranchAllowanceSummary>(`/allowances/branch-summary?${p.toString()}`);
 };
 
+export const updateEmployee = (
+  employeeId: number,
+  body: {
+    firstName: string;
+    lastName: string;
+    dateOfBirth?: string | null;
+    email?: string | null;
+    hireDate: string;
+    terminationDate?: string | null;
+    employmentStatus: string;
+    positionId?: number | null;
+  },
+) => api<void>(`/workforce/employees/${employeeId}`, "PUT", body);
+
+export const deleteEmployee = (employeeId: number) =>
+  api<void>(`/workforce/employees/${employeeId}`, "DELETE");
+
 export const addContractRevision = (
   employeeId: number,
   body: {
@@ -1118,6 +1217,19 @@ export const addContractRevision = (
     collectiveAgreementReference?: string;
   },
 ) => api<void>(`/workforce/employees/${employeeId}/contracts`, "POST", body);
+
+export const updateContract = (
+  contractId: number,
+  body: {
+    contractType: string;
+    payType: string;
+    startDate: string;
+    endDate?: string | null;
+    standardWeeklyMinutes: number;
+    collectiveAgreementReference?: string | null;
+    status?: string;
+  },
+) => api<void>(`/workforce/contracts/${contractId}`, "PUT", body);
 
 export const deleteContract = (contractId: number) =>
   api<void>(`/workforce/contracts/${contractId}`, "DELETE");
@@ -1134,6 +1246,21 @@ export const addWageRevision = (
   },
 ) => api<void>(`/workforce/contracts/${contractId}/wages`, "POST", body);
 
+export const updateWageRate = (
+  wageRateId: number,
+  body: {
+    validFrom: string;
+    validTo?: string | null;
+    grossHourlyEur?: number | null;
+    grossMonthlyEur?: number | null;
+    sfnApprovedHourlyBaseEur?: number | null;
+    currencyCode?: string;
+  },
+) => api<void>(`/workforce/wages/${wageRateId}`, "PUT", body);
+
+export const deleteWageRate = (wageRateId: number) =>
+  api<void>(`/workforce/wages/${wageRateId}`, "DELETE");
+
 export const addWorkRestriction = (
   employeeId: number,
   body: {
@@ -1149,6 +1276,24 @@ export const addWorkRestriction = (
   },
 ) => api<void>(`/workforce/employees/${employeeId}/restrictions`, "POST", body);
 
+export const updateWorkRestriction = (
+  restrictionId: number,
+  body: {
+    restrictionType: string;
+    validFrom: string;
+    validTo?: string | null;
+    maxDailyMinutes?: number | null;
+    maxWeeklyMinutes?: number | null;
+    allowNightShift: boolean;
+    allowSunday: boolean;
+    schedulingRuleSummary: string;
+    confidentialNotes?: string | null;
+  },
+) => api<void>(`/workforce/restrictions/${restrictionId}`, "PUT", body);
+
+export const deleteWorkRestriction = (restrictionId: number) =>
+  api<void>(`/workforce/restrictions/${restrictionId}`, "DELETE");
+
 export const getMyNotifications = () => api<NotificationItem[]>("/workforce/notifications");
 export const getMyChangeRequests = () => api<AttendanceChangeRequest[]>("/reconciliation/my-change-requests");
 export const resolveAttendanceException = (exceptionId: number, notes?: string) =>
@@ -1163,6 +1308,22 @@ export const createShiftTemplate = (body: {
   defaultBreakMinutes: number;
   requiredHeadcount?: number;
 }) => api<ShiftTemplate>("/scheduling/templates", "POST", body);
+
+export const updateShiftTemplate = (
+  templateId: number,
+  body: {
+    templateCode: string;
+    templateName: string;
+    localStartTime: string;
+    localEndTime: string;
+    endsNextDay: boolean;
+    defaultBreakMinutes: number;
+    requiredHeadcount?: number;
+  },
+) => api<ShiftTemplate>(`/scheduling/templates/${templateId}`, "PUT", body);
+
+export const deleteShiftTemplate = (templateId: number) =>
+  api<void>(`/scheduling/templates/${templateId}`, "DELETE");
 export const approveLeaveBalance = (body: {
   employeeId: number;
   year: number;
@@ -1202,8 +1363,11 @@ export const listOpenShifts = (start: string, end: string, branchId?: string) =>
   return api<Shift[]>(`/scheduling/open-shifts?${p.toString()}`);
 };
 
-export const claimOpenShift = (shiftId: number, note?: string) =>
-  api<ShiftClaimRequest>(`/scheduling/open-shifts/${shiftId}/claim`, "POST", { note });
+export const claimOpenShift = (shiftId: number, note?: string, offeredShiftId?: number | null) =>
+  api<ShiftClaimRequest>(`/scheduling/open-shifts/${shiftId}/claim`, "POST", {
+    note,
+    offeredShiftId: offeredShiftId || null,
+  });
 
 export const listClaimRequests = (branchId?: string) =>
   api<ShiftClaimRequest[]>(`/scheduling/claim-requests${branchId ? `?branchId=${encodeURIComponent(branchId)}` : ""}`);
@@ -1458,6 +1622,88 @@ export const rejectBiometricProfile = (employeeId: number, notes?: string) =>
 
 export const revokeBiometricProfile = (employeeId: number, notes?: string) =>
   api<FaceProfile>(`/attendance/biometrics/profiles/${employeeId}/revoke`, "POST", { notes });
+
+// Optional Device Passkey (Face ID / Touch ID / Fingerprint via WebAuthn opt-in)
+export type PasskeyCredentialSummary = {
+  id: number;
+  credentialId: string;
+  rpId: string;
+  deviceLabel: string | null;
+  createdAtUtc: string;
+  lastUsedAtUtc: string | null;
+};
+
+export type PasskeyStatus = {
+  employeeId: number;
+  optInConsentGranted: boolean;
+  consentVersion: string | null;
+  consentGrantedAtUtc: string | null;
+  consentRevokedAtUtc: string | null;
+  credentialCount: number;
+  currentDomainCredentialCount: number;
+  currentRpId: string | null;
+  rpIdCompatible: boolean;
+  activeCredentials: PasskeyCredentialSummary[];
+};
+
+export type PasskeyCreationOptions = {
+  challengeId: string;
+  challenge: string;
+  rpId: string;
+  rpName: string;
+  origin: string;
+  user: { id: string; name: string; displayName: string };
+  excludeCredentials: Array<{ id: string; type: "public-key"; transports?: string[] }>;
+  timeoutMs: number;
+};
+
+export type PasskeyRegisterVerifyPayload = {
+  challengeId: string;
+  credentialId: string;
+  clientDataJson: string;
+  attestationObject: string;
+  publicKeySpkiBase64?: string;
+  publicKeyAlgorithm?: number;
+  deviceLabel?: string;
+  transports?: string[];
+};
+
+export type PasskeyAssertionOptions = {
+  challengeId: string;
+  challenge: string;
+  rpId: string;
+  origin: string;
+  allowCredentials: Array<{ id: string; type: "public-key"; transports?: string[] }>;
+  userVerification: "required" | string;
+  timeoutMs: number;
+};
+
+export type PasskeyAssertionPayload = {
+  challengeId: string;
+  credentialId: string;
+  clientDataJson: string;
+  authenticatorData: string;
+  signature: string;
+};
+
+export const getMyPasskeyStatus = () => api<PasskeyStatus>("/attendance/biometrics/passkey/status");
+
+export const updatePasskeyConsent = (granted: boolean, consentVersion = "WEBAUTHN_DEVICE_OPTIN_2026_V1") =>
+  api<PasskeyStatus>("/attendance/biometrics/passkey/consent", "POST", { granted, consentVersion });
+
+export const getPasskeyRegistrationOptions = () =>
+  api<PasskeyCreationOptions>("/attendance/biometrics/passkey/register/options", "POST");
+
+export const verifyPasskeyRegistration = (body: PasskeyRegisterVerifyPayload) =>
+  api<PasskeyStatus>("/attendance/biometrics/passkey/register/verify", "POST", body);
+
+export const getPasskeyAssertionOptions = () =>
+  api<PasskeyAssertionOptions>("/attendance/biometrics/passkey/assert/options", "POST");
+
+export const deleteMyPasskey = (passkeyId: number) =>
+  api<PasskeyStatus>(`/attendance/biometrics/passkey/${passkeyId}`, "DELETE");
+
+export const eraseMyPasskeys = () => api<PasskeyStatus>("/attendance/biometrics/passkey", "DELETE");
 
 // Gross Payroll & German Payroll Tax API
 export type PayrollPeriod = {
@@ -1885,6 +2131,24 @@ export const createEarningType = (body: {
   countsForMinWage: boolean;
 }) => api<EarningType>("/payroll/earning-types", "POST", body);
 
+export const updateEarningType = (
+  earningTypeId: number,
+  body: {
+    legalEntityId?: string;
+    code: string;
+    nameVi: string;
+    nameDe?: string;
+    frequency: "RECURRING" | "ONE_TIME";
+    defaultAmountEur: number;
+    incomeTaxTreatment: string;
+    socialInsuranceTreatment: string;
+    countsForMinWage: boolean;
+  },
+) => api<EarningType>(`/payroll/earning-types/${earningTypeId}`, "PUT", body);
+
+export const deleteEarningType = (earningTypeId: number) =>
+  api<void>(`/payroll/earning-types/${earningTypeId}`, "DELETE");
+
 export const createEmployeeEarning = (body: {
   employeeId: number;
   earningTypeId: number;
@@ -1910,6 +2174,22 @@ export const createCostCenter = (body: {
   nameDe?: string;
   departmentCode?: string;
 }) => api<CostCenter>("/payroll/cost-centers", "POST", body);
+
+export const updateCostCenter = (
+  costCenterId: number,
+  body: {
+    legalEntityId?: string;
+    branchId?: string;
+    code: string;
+    nameVi: string;
+    nameDe?: string;
+    departmentCode?: string;
+    active?: boolean;
+  },
+) => api<CostCenter>(`/payroll/cost-centers/${costCenterId}`, "PUT", body);
+
+export const deleteCostCenter = (costCenterId: number) =>
+  api<void>(`/payroll/cost-centers/${costCenterId}`, "DELETE");
 
 export const getMyPayslips = () => api<MyPayslipRow[]>("/payroll/my");
 
@@ -2227,6 +2507,19 @@ export const createHealthInsuranceFund = (body: {
   fundType: string;
   additionalContributionRate: number;
 }) => api<HealthInsuranceFund>("/social-insurance/funds", "POST", body);
+
+export const updateHealthInsuranceFund = (
+  fundId: number,
+  body: {
+    fundCode: string;
+    fundDisplayName: string;
+    fundType: string;
+    additionalContributionRate: number;
+  },
+) => api<HealthInsuranceFund>(`/social-insurance/funds/${fundId}`, "PUT", body);
+
+export const deleteHealthInsuranceFund = (fundId: number) =>
+  api<void>(`/social-insurance/funds/${fundId}`, "DELETE");
 
 export const createSocialInsuranceRule = (body: Record<string, unknown>) =>
   api<SocialInsuranceRule>("/social-insurance/rules", "POST", body);

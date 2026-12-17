@@ -13,7 +13,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 @RequestMapping({"/api/v1/compliance", "/api/compliance"})
-@Transactional
+@Transactional(noRollbackFor = ResponseStatusException.class)
 public class ComplianceController {
 
   private final ComplianceService complianceService;
@@ -126,7 +126,7 @@ public class ComplianceController {
     @RequestBody SignOffInput in
   ) {
     access.require("compliance.signoff");
-    if (in == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+    if (in == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Vui lòng gửi đầy đủ thông tin phê duyệt tuân thủ.");
     var updated = complianceService.signOffIncident(
       id, access.actorId(), auth.current().roles, access.selfEmployee(), in.approve(), in.notes(), in.outcome()
     );

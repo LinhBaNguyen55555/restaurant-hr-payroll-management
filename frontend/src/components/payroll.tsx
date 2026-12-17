@@ -9,9 +9,11 @@ import {
   Euro,
   FileSpreadsheet,
   Lock,
+  Pencil,
   Plus,
   RefreshCw,
   Scale,
+  Trash2,
   Users,
   Wallet,
 } from "lucide-react";
@@ -22,12 +24,18 @@ import {
   createEarningType,
   createEmployeeEarning,
   createPayrollPeriod,
+  deleteCostCenter,
+  deleteEarningType,
   getPayrollOverview,
   getPayrollRunDetail,
   lockPayrollRun,
   recomputePayrollRun,
   reviewMinimumWageCheck,
+  updateCostCenter,
+  updateEarningType,
   type Branch,
+  type CostCenter,
+  type EarningType,
   type LegalEntity,
   type MinimumWageCheck,
   type PayrollEmployeeResult,
@@ -68,7 +76,7 @@ export function PayrollView({
   branches: Branch[];
   canWrite: boolean;
 }) {
-  const { t, lang } = useI18n();
+  const { lang } = useI18n();
   const vi = lang === "vi";
   const setNotice = useNotice();
 
@@ -90,6 +98,10 @@ export function PayrollView({
   const [reviewTarget, setReviewTarget] = useState<MinimumWageCheck | null>(null);
   const [confirmLockRun, setConfirmLockRun] = useState(false);
   const [confirmCancelEarningId, setConfirmCancelEarningId] = useState<number | null>(null);
+  const [editingEarningTypeId, setEditingEarningTypeId] = useState<number | null>(null);
+  const [confirmDeleteEarningTypeId, setConfirmDeleteEarningTypeId] = useState<number | null>(null);
+  const [editingCostCenterId, setEditingCostCenterId] = useState<number | null>(null);
+  const [confirmDeleteCostCenterId, setConfirmDeleteCostCenterId] = useState<number | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
   // Form states
@@ -274,32 +286,83 @@ export function PayrollView({
     }
   }
 
-  async function handleCreateEarningType(e: React.FormEvent<HTMLFormElement>) {
+  function openCreateEarningType() {
+    setEditingEarningTypeId(null);
+    setEtCode("");
+    setEtNameVi("");
+    setEtNameDe("");
+    setEtFreq("RECURRING");
+    setEtDefaultAmt("50");
+    setEtTaxTreat("TAXABLE");
+    setEtSvTreat("SV_SUBJECT");
+    setEtMinWage(true);
+    setFormError(null);
+    setShowEarningTypeModal(true);
+  }
+
+  function openEditEarningType(et: EarningType) {
+    setEditingEarningTypeId(et.earningTypeId);
+    setEtCode(et.code);
+    setEtNameVi(et.nameVi);
+    setEtNameDe(et.nameDe || "");
+    setEtFreq(et.frequency);
+    setEtDefaultAmt(String(et.defaultAmountEur));
+    setEtTaxTreat(et.incomeTaxTreatment);
+    setEtSvTreat(et.socialInsuranceTreatment);
+    setEtMinWage(Boolean(et.countsForMinWage));
+    setFormError(null);
+    setConfirmDeleteEarningTypeId(null);
+    setShowEarningTypeModal(true);
+  }
+
+  async function handleSaveEarningType(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const err = findFormValidationError(e.currentTarget, vi);
     if (err) return setFormError(err);
     setBusy(true);
     setFormError(null);
+    const body = {
+      legalEntityId: effectiveEntityId,
+      code: etCode.trim().toUpperCase(),
+      nameVi: etNameVi.trim(),
+      nameDe: (etNameDe || etNameVi).trim(),
+      frequency: etFreq,
+      defaultAmountEur: Number(etDefaultAmt || 0),
+      incomeTaxTreatment: etTaxTreat,
+      socialInsuranceTreatment: etSvTreat,
+      countsForMinWage: etMinWage,
+    };
     try {
-      await createEarningType({
-        legalEntityId: effectiveEntityId,
-        code: etCode.trim().toUpperCase(),
-        nameVi: etNameVi.trim(),
-        nameDe: (etNameDe || etNameVi).trim(),
-        frequency: etFreq,
-        defaultAmountEur: Number(etDefaultAmt || 0),
-        incomeTaxTreatment: etTaxTreat,
-        socialInsuranceTreatment: etSvTreat,
-        countsForMinWage: etMinWage,
-      });
+      if (editingEarningTypeId != null) {
+        await updateEarningType(editingEarningTypeId, body);
+        setNotice(vi ? "Đã cập nhật loại thu nhập." : "Vergütungsart aktualisiert.");
+      } else {
+        await createEarningType(body);
+        setNotice(vi ? "Đã thêm danh mục khoản thu nhập." : "Vergütungsart erstellt.");
+      }
       setShowEarningTypeModal(false);
+      setEditingEarningTypeId(null);
       setEtCode("");
       setEtNameVi("");
       setEtNameDe("");
-      setNotice(vi ? "Đã thêm danh mục khoản thu nhập." : "Vergütungsart erstellt.");
       await refreshOverview(selectedRunId);
     } catch (err2) {
       setFormError((err2 as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteEarningType(id: number) {
+    setBusy(true);
+    try {
+      await deleteEarningType(id);
+      setConfirmDeleteEarningTypeId(null);
+      setNotice(vi ? "Đã xóa loại thu nhập." : "Vergütungsart gelöscht.");
+      await refreshOverview(selectedRunId);
+    } catch (e) {
+      setConfirmDeleteEarningTypeId(null);
+      setNotice((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -347,29 +410,74 @@ export function PayrollView({
     }
   }
 
-  async function handleCreateCostCenter(e: React.FormEvent<HTMLFormElement>) {
+  function openCreateCostCenter() {
+    setEditingCostCenterId(null);
+    setCcCode("");
+    setCcNameVi("");
+    setCcNameDe("");
+    setCcBranchId("");
+    setCcDept("KITCHEN");
+    setFormError(null);
+    setShowCostCenterModal(true);
+  }
+
+  function openEditCostCenter(cc: CostCenter) {
+    setEditingCostCenterId(cc.costCenterId);
+    setCcCode(cc.code);
+    setCcNameVi(cc.nameVi);
+    setCcNameDe(cc.nameDe || "");
+    setCcBranchId(cc.branchId || "");
+    setCcDept(cc.departmentCode || "");
+    setFormError(null);
+    setConfirmDeleteCostCenterId(null);
+    setShowCostCenterModal(true);
+  }
+
+  async function handleSaveCostCenter(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const err = findFormValidationError(e.currentTarget, vi);
     if (err) return setFormError(err);
     setBusy(true);
     setFormError(null);
+    const body = {
+      legalEntityId: effectiveEntityId,
+      branchId: ccBranchId || undefined,
+      code: ccCode.trim().toUpperCase(),
+      nameVi: ccNameVi.trim(),
+      nameDe: (ccNameDe || ccNameVi).trim(),
+      departmentCode: ccDept || undefined,
+    };
     try {
-      await createCostCenter({
-        legalEntityId: effectiveEntityId,
-        branchId: ccBranchId || undefined,
-        code: ccCode.trim().toUpperCase(),
-        nameVi: ccNameVi.trim(),
-        nameDe: (ccNameDe || ccNameVi).trim(),
-        departmentCode: ccDept || undefined,
-      });
+      if (editingCostCenterId != null) {
+        await updateCostCenter(editingCostCenterId, body);
+        setNotice(vi ? "Đã cập nhật trung tâm chi phí." : "Kostenstelle aktualisiert.");
+      } else {
+        await createCostCenter(body);
+        setNotice(vi ? "Đã tạo trung tâm chi phí mới." : "Kostenstelle angelegt.");
+      }
       setShowCostCenterModal(false);
+      setEditingCostCenterId(null);
       setCcCode("");
       setCcNameVi("");
       setCcNameDe("");
-      setNotice(vi ? "Đã tạo trung tâm chi phí mới." : "Kostenstelle angelegt.");
       await refreshOverview(selectedRunId);
     } catch (err2) {
       setFormError((err2 as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteCostCenter(id: number) {
+    setBusy(true);
+    try {
+      await deleteCostCenter(id);
+      setConfirmDeleteCostCenterId(null);
+      setNotice(vi ? "Đã xóa trung tâm chi phí." : "Kostenstelle gelöscht.");
+      await refreshOverview(selectedRunId);
+    } catch (e) {
+      setConfirmDeleteCostCenterId(null);
+      setNotice((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -445,11 +553,9 @@ export function PayrollView({
 
   return (
     <div className="ui-page">
-      <PageHeroBar
-        title={t("nav.payroll")}
-        subtitle={t("sub.payroll")}
-        actions={
-          canWrite && (
+      {canWrite && (
+        <PageHeroBar
+          actions={
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
@@ -475,9 +581,9 @@ export function PayrollView({
                 {vi ? "Chạy bảng lương gộp" : "Bruttolauf starten"}
               </button>
             </div>
-          )
-        }
-      />
+          }
+        />
+      )}
 
       <KpiStrip columns={4}>
         <KpiCard
@@ -656,10 +762,7 @@ export function PayrollView({
                 <button
                   type="button"
                   className="ui-btn ui-btn-secondary"
-                  onClick={() => {
-                    setFormError(null);
-                    setShowEarningTypeModal(true);
-                  }}
+                  onClick={openCreateEarningType}
                 >
                   <Plus size={14} />
                   {vi ? "Thêm loại thu nhập" : "Vergütungsart anlegen"}
@@ -705,7 +808,7 @@ export function PayrollView({
                       </td>
                       <td>{ee.frequency === "ONE_TIME" ? (vi ? "Một lần" : "Einmalig") : (vi ? "Định kỳ hàng tháng" : "Wiederkehrend")}</td>
                       <td>
-                        <div className="flex flex-wrap gap-1">
+                        <div className="flex flex-wrap gap-1 justify-center">
                           <StatusBadge tone={ee.incomeTaxTreatment === "TAX_EXEMPT" ? "success" : "info"}>{taxTreatLabel(ee.incomeTaxTreatment)}</StatusBadge>
                           <StatusBadge tone={ee.socialInsuranceTreatment === "SV_EXEMPT" ? "success" : "neutral"}>{svTreatLabel(ee.socialInsuranceTreatment)}</StatusBadge>
                         </div>
@@ -716,7 +819,7 @@ export function PayrollView({
                         {ee.status === "ACTIVE" ? (
                           canWrite ? (
                             confirmCancelEarningId === ee.employeeEarningId ? (
-                              <div className="flex gap-1">
+                              <div className="flex flex-wrap gap-1 justify-center">
                                 <button type="button" className="ui-btn ui-btn-primary ui-btn-sm" disabled={busy} onClick={() => handleCancelEmployeeEarning(ee.employeeEarningId)}>
                                   {vi ? "Xác nhận hủy" : "Ja"}
                                 </button>
@@ -755,6 +858,7 @@ export function PayrollView({
                       <th>{vi ? "Bảo hiểm" : "SV"}</th>
                       <th>{vi ? "Tính vào lương tối thiểu" : "MiLoG-relevant"}</th>
                       <th>{vi ? "Mặc định" : "Standard"}</th>
+                      {canWrite && <th>{vi ? "Thao tác" : "Aktionen"}</th>}
                     </tr>
                   </thead>
                   <tbody>
@@ -767,6 +871,52 @@ export function PayrollView({
                         <td>{svTreatLabel(et.socialInsuranceTreatment)}</td>
                         <td>{et.countsForMinWage ? (vi ? "Có" : "Ja") : (vi ? "Không" : "Nein")}</td>
                         <td>{eurFmt(et.defaultAmountEur, vi)}</td>
+                        {canWrite && (
+                          <td>
+                            {confirmDeleteEarningTypeId === et.earningTypeId ? (
+                              <div className="flex flex-wrap gap-1 justify-center">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void handleDeleteEarningType(et.earningTypeId)}
+                                  className="ui-btn ui-btn-sm"
+                                  style={{ background: "#b4473a", color: "#fff", border: "1px solid #9c362a" }}
+                                >
+                                  <Trash2 size={13} />
+                                  {vi ? "Xác nhận xóa" : "Löschen"}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => setConfirmDeleteEarningTypeId(null)}
+                                  className="ui-btn ui-btn-secondary ui-btn-sm"
+                                >
+                                  {vi ? "Hủy" : "Nein"}
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="flex flex-wrap gap-1.5 justify-center">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditEarningType(et)}
+                                  className="ui-btn ui-btn-secondary ui-btn-sm"
+                                >
+                                  <Pencil size={13} />
+                                  {vi ? "Chỉnh sửa" : "Bearbeiten"}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteEarningTypeId(et.earningTypeId)}
+                                  className="ui-btn ui-btn-secondary ui-btn-sm"
+                                  style={{ color: "#b4473a", borderColor: "rgba(180, 71, 58, 0.28)" }}
+                                >
+                                  <Trash2 size={13} />
+                                  {vi ? "Xóa" : "Löschen"}
+                                </button>
+                              </div>
+                            )}
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>
@@ -904,10 +1054,7 @@ export function PayrollView({
                 <button
                   type="button"
                   className="ui-btn ui-btn-secondary"
-                  onClick={() => {
-                    setFormError(null);
-                    setShowCostCenterModal(true);
-                  }}
+                  onClick={openCreateCostCenter}
                 >
                   <Plus size={14} />
                   {vi ? "Thêm trung tâm chi phí" : "Kostenstelle anlegen"}
@@ -976,6 +1123,7 @@ export function PayrollView({
                         <th>{vi ? "Tên trung tâm chi phí" : "Bezeichnung"}</th>
                         <th>{vi ? "Bộ phận" : "Abteilung"}</th>
                         <th>{vi ? "Trạng thái" : "Status"}</th>
+                        {canWrite && <th>{vi ? "Thao tác" : "Aktionen"}</th>}
                       </tr>
                     </thead>
                     <tbody>
@@ -989,6 +1137,52 @@ export function PayrollView({
                               {cc.active ? (vi ? "Hoạt động" : "Aktiv") : (vi ? "Ngừng" : "Inaktiv")}
                             </StatusBadge>
                           </td>
+                          {canWrite && (
+                            <td>
+                              {confirmDeleteCostCenterId === cc.costCenterId ? (
+                                <div className="flex flex-wrap gap-1 justify-center">
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => void handleDeleteCostCenter(cc.costCenterId)}
+                                    className="ui-btn ui-btn-sm"
+                                    style={{ background: "#b4473a", color: "#fff", border: "1px solid #9c362a" }}
+                                  >
+                                    <Trash2 size={13} />
+                                    {vi ? "Xác nhận xóa" : "Löschen"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => setConfirmDeleteCostCenterId(null)}
+                                    className="ui-btn ui-btn-secondary ui-btn-sm"
+                                  >
+                                    {vi ? "Hủy" : "Nein"}
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="flex flex-wrap gap-1.5 justify-center">
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditCostCenter(cc)}
+                                    className="ui-btn ui-btn-secondary ui-btn-sm"
+                                  >
+                                    <Pencil size={13} />
+                                    {vi ? "Chỉnh sửa" : "Bearbeiten"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteCostCenterId(cc.costCenterId)}
+                                    className="ui-btn ui-btn-secondary ui-btn-sm"
+                                    style={{ color: "#b4473a", borderColor: "rgba(180, 71, 58, 0.28)" }}
+                                  >
+                                    <Trash2 size={13} />
+                                    {vi ? "Xóa" : "Löschen"}
+                                  </button>
+                                </div>
+                              )}
+                            </td>
+                          )}
                         </tr>
                       ))}
                     </tbody>
@@ -1115,8 +1309,19 @@ export function PayrollView({
       </Modal>
 
       {/* Modal: Earning Type */}
-      <Modal open={showEarningTypeModal} title={vi ? "Thêm loại thu nhập mới" : "Neue Vergütungsart"} onClose={() => setShowEarningTypeModal(false)}>
-          <form onSubmit={handleCreateEarningType} noValidate>
+      <Modal
+        open={showEarningTypeModal}
+        title={
+          editingEarningTypeId != null
+            ? (vi ? "Chỉnh sửa loại thu nhập" : "Vergütungsart bearbeiten")
+            : (vi ? "Thêm loại thu nhập mới" : "Neue Vergütungsart")
+        }
+        onClose={() => {
+          setShowEarningTypeModal(false);
+          setEditingEarningTypeId(null);
+        }}
+      >
+          <form onSubmit={handleSaveEarningType} noValidate>
             <div className="modal-body">
               <ModalAlert message={formError} />
               <fieldset className="editor-body" disabled={busy}>
@@ -1279,8 +1484,19 @@ export function PayrollView({
       </Modal>
 
       {/* Modal: Cost Center */}
-      <Modal open={showCostCenterModal} title={vi ? "Thêm trung tâm chi phí" : "Neue Kostenstelle"} onClose={() => setShowCostCenterModal(false)}>
-          <form onSubmit={handleCreateCostCenter} noValidate>
+      <Modal
+        open={showCostCenterModal}
+        title={
+          editingCostCenterId != null
+            ? (vi ? "Chỉnh sửa trung tâm chi phí" : "Kostenstelle bearbeiten")
+            : (vi ? "Thêm trung tâm chi phí" : "Neue Kostenstelle")
+        }
+        onClose={() => {
+          setShowCostCenterModal(false);
+          setEditingCostCenterId(null);
+        }}
+      >
+          <form onSubmit={handleSaveCostCenter} noValidate>
             <div className="modal-body">
               <ModalAlert message={formError} />
               <fieldset className="editor-body" disabled={busy}>

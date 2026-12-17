@@ -20,7 +20,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
-@Transactional
+@Transactional(noRollbackFor = ResponseStatusException.class)
 public class AuthService {
 
   public static final String SESSION_COOKIE = "ATELIER_SESSION";

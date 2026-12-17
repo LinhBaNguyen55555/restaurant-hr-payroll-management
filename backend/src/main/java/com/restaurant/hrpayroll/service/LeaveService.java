@@ -14,7 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
-@Transactional
+@Transactional(noRollbackFor = ResponseStatusException.class)
 public class LeaveService {
 
   @PersistenceContext
@@ -471,6 +471,89 @@ public class LeaveService {
     String notes,
     String recorderUserId
   ) {
+    SicknessAbsenceEntity s = new SicknessAbsenceEntity();
+    s.employeeId = employeeId;
+    applySicknessFields(s, null, start, end, hasCert, childSick, certDate, documentRef, notes);
+    s.recordedByUserId = recorderUserId;
+    s.createdAtUtc = Instant.now();
+
+    em.persist(s);
+    markAbsence(employeeId, start, end, "FULL_DAY", "SICK_LEAVE");
+    return s;
+  }
+
+  /** Updates an existing sickness record when not inside an approved/locked payroll period. */
+  public SicknessAbsenceEntity updateSickness(
+    Long absenceId,
+    LocalDate start,
+    LocalDate end,
+    boolean hasCert,
+    boolean childSick,
+    LocalDate certDate,
+    String documentRef,
+    String notes
+  ) {
+    SicknessAbsenceEntity existing = em.find(SicknessAbsenceEntity.class, absenceId, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+    if (existing == null) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy hồ sơ nghỉ ốm cần cập nhật.");
+    }
+    ensureSicknessUnlocked(existing.employeeId, existing.startDate, existing.endDate);
+    ensureSicknessUnlocked(existing.employeeId, start, end);
+    LocalDate oldStart = existing.startDate;
+    LocalDate oldEnd = existing.endDate;
+    restoreAbsenceShifts(existing.employeeId, oldStart, oldEnd, "FULL_DAY", "SICK_LEAVE");
+    applySicknessFields(existing, absenceId, start, end, hasCert, childSick, certDate, documentRef, notes);
+    em.flush();
+    markAbsence(existing.employeeId, start, end, "FULL_DAY", "SICK_LEAVE");
+    return existing;
+  }
+
+  /** Deletes an erroneous sickness record and restores affected shifts back to DRAFT. */
+  public void deleteSickness(Long absenceId) {
+    SicknessAbsenceEntity existing = em.find(SicknessAbsenceEntity.class, absenceId, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+    if (existing == null) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy hồ sơ nghỉ ốm cần xóa.");
+    }
+    ensureSicknessUnlocked(existing.employeeId, existing.startDate, existing.endDate);
+    restoreAbsenceShifts(existing.employeeId, existing.startDate, existing.endDate, "FULL_DAY", "SICK_LEAVE");
+    em.remove(existing);
+    em.flush();
+  }
+
+  private void ensureSicknessUnlocked(Long employeeId, LocalDate start, LocalDate end) {
+    if (employeeId == null || start == null || end == null) return;
+    EmployeeEntity emp = em.find(EmployeeEntity.class, employeeId);
+    if (emp == null) return;
+    Long lockedRuns = em.createQuery("""
+      select count(r) from PayrollRunEntity r, PayrollPeriodEntity p
+      where r.periodId = p.periodId and p.legalEntityId = :eid
+        and r.status in ('APPROVED','LOCKED','EXPORTED')
+        and p.periodStart <= :endD and p.periodEnd >= :startD
+      """, Long.class)
+      .setParameter("eid", emp.legalEntityId)
+      .setParameter("startD", start)
+      .setParameter("endD", end)
+      .getSingleResult();
+    if (lockedRuns > 0) {
+      throw new ResponseStatusException(
+        HttpStatus.CONFLICT,
+        "Không thể sửa hoặc xóa hồ sơ nghỉ ốm thuộc kỳ lương đã duyệt/khóa."
+      );
+    }
+  }
+
+  private void applySicknessFields(
+    SicknessAbsenceEntity target,
+    Long excludeAbsenceId,
+    LocalDate start,
+    LocalDate end,
+    boolean hasCert,
+    boolean childSick,
+    LocalDate certDate,
+    String documentRef,
+    String notes
+  ) {
+    Long employeeId = target.employeeId;
     if (employeeId == null || start == null || end == null) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Thiếu thông tin bắt buộc của hồ sơ nghỉ ốm!");
     }
@@ -480,15 +563,23 @@ public class LeaveService {
 
     long days = ChronoUnit.DAYS.between(start, end) + 1;
 
-    // Check EntgFG: Continued pay up to 42 days (6 weeks)
     var employee = em.find(EmployeeEntity.class, employeeId, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
-    if (employee == null || start.isBefore(employee.hireDate) || (employee.terminationDate != null && end.isAfter(employee.terminationDate)))
+    if (employee == null || start.isBefore(employee.hireDate) || (employee.terminationDate != null && end.isAfter(employee.terminationDate))) {
       throw new ResponseStatusException(HttpStatus.CONFLICT, "Nghỉ ốm nằm ngoài thời gian làm việc.");
-    if (certDate != null && !hasCert) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cần xác nhận chứng từ trước khi nhập ngày.");
+    }
+    if (certDate != null && !hasCert) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cần xác nhận chứng từ trước khi nhập ngày.");
+    }
     Long sickOverlap = em.createQuery("""
       select count(a) from SicknessAbsenceEntity a where a.employeeId=:id and a.verificationStatus<>'REJECTED'
+      and (:excl is null or a.absenceId <> :excl)
       and a.startDate<=:end and a.endDate>=:start
-      """, Long.class).setParameter("id", employeeId).setParameter("start", start).setParameter("end", end).getSingleResult();
+      """, Long.class)
+      .setParameter("id", employeeId)
+      .setParameter("excl", excludeAbsenceId)
+      .setParameter("start", start)
+      .setParameter("end", end)
+      .getSingleResult();
     Long leaveOverlap = em.createQuery("""
       select count(r) from LeaveRequestEntity r where r.employeeId=:id and r.status in ('PENDING','APPROVED')
       and r.startDate<=:end and r.endDate>=:start
@@ -496,6 +587,7 @@ public class LeaveService {
     if (sickOverlap > 0 || leaveOverlap > 0) {
       throw new ResponseStatusException(HttpStatus.CONFLICT, "Đã có hồ sơ nghỉ ốm hoặc đơn nghỉ phép trùng khoảng ngày.");
     }
+
     LocalDate waitingEnd = employee.hireDate.plusWeeks(4);
     long eligibleWindowDays = 0;
     if (!childSick && !end.isBefore(waitingEnd)) {
@@ -507,9 +599,11 @@ public class LeaveService {
     if (eligibleWindowDays > 0) {
       List<SicknessAbsenceEntity> priorList = em.createQuery("""
         select a from SicknessAbsenceEntity a where a.employeeId=:id and a.verificationStatus<>'REJECTED'
+        and (:excl is null or a.absenceId <> :excl)
         and a.isContinuedPayEligible=true and a.endDate>=:cutoff and a.startDate<:start
         """, SicknessAbsenceEntity.class)
         .setParameter("id", employeeId)
+        .setParameter("excl", excludeAbsenceId)
         .setParameter("cutoff", start.minusMonths(6))
         .setParameter("start", start)
         .getResultList();
@@ -528,28 +622,20 @@ public class LeaveService {
       ? BigDecimal.ZERO
       : BigDecimal.valueOf(paidDays * 100L).divide(BigDecimal.valueOf(days), 2, RoundingMode.HALF_UP);
 
-    SicknessAbsenceEntity s = new SicknessAbsenceEntity();
-    s.employeeId = employeeId;
-    s.leaveTypeId = em.createQuery("select t.leaveTypeId from LeaveTypeEntity t where t.leaveCode=:code", Integer.class)
-      .setParameter("code", childSick ? "CHILD_SICK" : "SICK").getResultList().stream().findFirst().orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "Thiếu loại nghỉ ốm."));
-    s.startDate = start;
-    s.endDate = end;
-    s.hasMedicalCertificate = hasCert;
-    s.certificateDate = certDate;
-    s.isContinuedPayEligible = eligible;
-    s.grossPayImpactPercent = payPercent;
-    s.confidentialDocumentRef = documentRef == null || documentRef.isBlank() ? null : documentRef.trim();
+    target.leaveTypeId = em.createQuery("select t.leaveTypeId from LeaveTypeEntity t where t.leaveCode=:code", Integer.class)
+      .setParameter("code", childSick ? "CHILD_SICK" : "SICK")
+      .getResultList().stream().findFirst()
+      .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "Thiếu loại nghỉ ốm."));
+    target.startDate = start;
+    target.endDate = end;
+    target.hasMedicalCertificate = hasCert;
+    target.certificateDate = certDate;
+    target.isContinuedPayEligible = eligible;
+    target.grossPayImpactPercent = payPercent;
+    target.confidentialDocumentRef = documentRef == null || documentRef.isBlank() ? null : documentRef.trim();
     String finalNotes = notes != null ? notes : "Ghi nhận nghỉ ốm theo quy định EntgFG";
-    s.notes = finalNotes.length() > 500 ? finalNotes.substring(0, 500) : finalNotes;
-    s.recordedByUserId = recorderUserId;
-    s.verificationStatus = hasCert && eligible && paidDays == days ? "VERIFIED" : "PENDING_REVIEW";
-    s.createdAtUtc = Instant.now();
-
-    em.persist(s);
-
-    markAbsence(employeeId, start, end, "FULL_DAY", "SICK_LEAVE");
-
-    return s;
+    target.notes = finalNotes.length() > 500 ? finalNotes.substring(0, 500) : finalNotes;
+    target.verificationStatus = hasCert && eligible && paidDays == days ? "VERIFIED" : "PENDING_REVIEW";
   }
 
   // 7. Lấy danh sách hồ sơ nghỉ ốm
@@ -811,6 +897,10 @@ public class LeaveService {
   }
 
   private void restoreAbsenceShifts(Long employee, LocalDate from, LocalDate to, String dayFraction) {
+    restoreAbsenceShifts(employee, from, to, dayFraction, "LEAVE_APPROVED");
+  }
+
+  private void restoreAbsenceShifts(Long employee, LocalDate from, LocalDate to, String dayFraction, String absentStatus) {
     Instant winStart = from.atStartOfDay(BERLIN_ZONE).toInstant();
     Instant winEnd = to.plusDays(1).atStartOfDay(BERLIN_ZONE).toInstant();
     if ("HALF_DAY_AM".equalsIgnoreCase(dayFraction) && from.equals(to)) {
@@ -819,9 +909,10 @@ public class LeaveService {
       winStart = from.atTime(13, 0).atZone(BERLIN_ZONE).toInstant();
     }
     em.createQuery("""
-      update ShiftScheduleEntity s set s.status='DRAFT' where s.employeeId=:id and s.status='LEAVE_APPROVED'
+      update ShiftScheduleEntity s set s.status='DRAFT' where s.employeeId=:id and s.status=:absentStatus
       and s.plannedStartUtc<:end and s.plannedEndUtc>:start
       """).setParameter("id", employee)
+      .setParameter("absentStatus", absentStatus)
       .setParameter("start", winStart)
       .setParameter("end", winEnd).executeUpdate();
   }

@@ -85,7 +85,7 @@ export function TaxView({
   entities: LegalEntity[];
   canWriteTax: boolean;
 }) {
-  const { t, lang } = useI18n();
+  const { lang } = useI18n();
   const vi = lang === "vi";
   const setNotice = useNotice();
 
@@ -368,11 +368,9 @@ export function TaxView({
 
   return (
     <div className="ui-page">
-      <PageHeroBar
-        title={t("nav.tax")}
-        subtitle={t("sub.tax")}
-        actions={
-          canWriteTax && (
+      {canWriteTax && (
+        <PageHeroBar
+          actions={
             <div className="flex flex-wrap gap-2">
               <button type="button" className="ui-btn ui-btn-secondary" disabled={busy} onClick={handleAttemptLiveElstam}>
                 <Radio size={14} />
@@ -395,9 +393,9 @@ export function TaxView({
                 {vi ? "Tính thuế theo PAP" : "Lohnsteuer nach PAP berechnen"}
               </button>
             </div>
-          )
-        }
-      />
+          }
+        />
+      )}
 
       <KpiStrip columns={4}>
         <KpiCard
@@ -565,7 +563,7 @@ export function TaxView({
                       </td>
                       <td>
                         {canWriteTax && (
-                          <div className="flex flex-wrap gap-1.5">
+                          <div className="flex flex-wrap gap-1.5 justify-center">
                             <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" onClick={() => openEditProfile(p.employeeId, p)}>
                               {vi ? "Sửa" : "Bearbeiten"}
                             </button>
@@ -593,7 +591,7 @@ export function TaxView({
                           <td>—</td>
                           <td><StatusBadge tone="danger">{vi ? "Sẽ chặn khi chốt kỳ" : "Blocker"}</StatusBadge></td>
                           <td>
-                            <div className="flex flex-wrap gap-1.5">
+                            <div className="flex flex-wrap gap-1.5 justify-center">
                               <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" onClick={() => openEditProfile(emp.employeeId)}>
                                 {vi ? "Nhập tay" : "Anlegen"}
                               </button>
@@ -732,7 +730,9 @@ export function TaxView({
                         )}
                       </td>
                       <td>
-                        <StatusBadge tone={v.status === "OPEN" ? "danger" : "success"}>{v.status}</StatusBadge>
+                        <StatusBadge tone={v.status === "OPEN" ? "danger" : "success"}>
+                          {v.status === "OPEN" ? (vi ? "Đang mở" : "Offen") : v.status === "OVERRIDDEN" ? (vi ? "Đã bỏ qua có lý do" : "Überschrieben") : (vi ? "Đã xử lý" : "Gelöst")}
+                        </StatusBadge>
                       </td>
                       <td>
                         {canWriteTax && v.status === "OPEN" ? (

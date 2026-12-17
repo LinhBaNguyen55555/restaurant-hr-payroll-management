@@ -15,7 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
-@Transactional
+@Transactional(noRollbackFor = ResponseStatusException.class)
 public class ImportService {
 
   @PersistenceContext

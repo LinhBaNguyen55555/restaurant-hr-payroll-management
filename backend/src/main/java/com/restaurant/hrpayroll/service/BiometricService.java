@@ -18,7 +18,7 @@ import org.springframework.web.server.ResponseStatusException;
  * and server-side Euclidean distance matching for attendance punches.
  */
 @Service
-@Transactional
+@Transactional(noRollbackFor = ResponseStatusException.class)
 public class BiometricService {
 
   public static final int EMBEDDING_DIMENSION = 128;

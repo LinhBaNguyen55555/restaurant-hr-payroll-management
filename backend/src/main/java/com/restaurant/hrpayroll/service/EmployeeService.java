@@ -15,7 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
-@Transactional
+@Transactional(noRollbackFor = ResponseStatusException.class)
 public class EmployeeService {
 
   private static final ZoneId BERLIN_ZONE = ZoneId.of("Europe/Berlin");
@@ -161,6 +161,17 @@ public class EmployeeService {
     Integer weeklyMinutes, // e.g. 2400 (40h), 1200 (20h)
     BigDecimal hourlyWage,
     BigDecimal monthlyWage
+  ) {}
+
+  public record EmployeeUpdateInput(
+    String firstName,
+    String lastName,
+    LocalDate dateOfBirth,
+    String email,
+    LocalDate hireDate,
+    LocalDate terminationDate,
+    String employmentStatus,
+    Long positionId
   ) {}
 
   public List<EmployeeDto> listEmployees(String branchId, String search, String status, Long exactId, boolean privateFields) {
@@ -435,6 +446,150 @@ public class EmployeeService {
     return emp;
   }
 
+  /** Updates core employee master data and keeps EmployeeRef and current assignment synchronized. */
+  public EmployeeEntity updateEmployee(Long employeeId, EmployeeUpdateInput input) {
+    EmployeeEntity emp = em.find(EmployeeEntity.class, employeeId);
+    if (emp == null) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy hồ sơ nhân viên.");
+    }
+    if (input == null || input.firstName() == null || input.firstName().isBlank()
+      || input.lastName() == null || input.lastName().isBlank()) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Họ và tên nhân viên là bắt buộc.");
+    }
+    LocalDate todayBerlin = LocalDate.now(BERLIN_ZONE);
+    if (input.dateOfBirth() != null && input.dateOfBirth().isAfter(todayBerlin)) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Ngày sinh không được ở tương lai.");
+    }
+    LocalDate newHireDate = input.hireDate() != null ? input.hireDate() : emp.hireDate;
+    if (input.terminationDate() != null && input.terminationDate().isBefore(newHireDate)) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Ngày nghỉ việc không được trước ngày tuyển dụng.");
+    }
+
+    String status = input.employmentStatus() == null || input.employmentStatus().isBlank()
+      ? emp.employmentStatus
+      : input.employmentStatus().trim().toUpperCase(Locale.ROOT);
+    if (!List.of("ACTIVE", "ON_LEAVE", "TERMINATED").contains(status)) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Trạng thái làm việc không hợp lệ.");
+    }
+    if ("TERMINATED".equals(status) && input.terminationDate() == null && emp.terminationDate == null) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Vui lòng nhập ngày nghỉ việc khi chuyển trạng thái sang Nghỉ việc.");
+    }
+
+    String email = input.email() == null || input.email().isBlank()
+      ? null
+      : input.email().trim().toLowerCase(Locale.ROOT);
+    if (email != null) {
+      Long emailDup = em.createQuery(
+        "SELECT COUNT(e) FROM EmployeeEntity e WHERE LOWER(e.email) = :email AND e.employeeId <> :eid",
+        Long.class
+      )
+      .setParameter("email", email)
+      .setParameter("eid", employeeId)
+      .getSingleResult();
+      if (emailDup > 0) {
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "Email đã thuộc một hồ sơ nhân viên khác.");
+      }
+    }
+
+    List<EmploymentContractEntity> contracts = em.createQuery(
+      "SELECT c FROM EmploymentContractEntity c WHERE c.employeeId = :eid ORDER BY c.startDate ASC",
+      EmploymentContractEntity.class
+    ).setParameter("eid", employeeId).getResultList();
+    for (EmploymentContractEntity c : contracts) {
+      if (c.startDate.isBefore(newHireDate)) {
+        throw new ResponseStatusException(
+          HttpStatus.CONFLICT,
+          "Ngày tuyển dụng mới (" + newHireDate + ") không được sau ngày bắt đầu hợp đồng hiện có (" + c.startDate + ")."
+        );
+      }
+    }
+
+    PositionEntity position = input.positionId() == null ? null : em.find(PositionEntity.class, input.positionId());
+    if (input.positionId() != null && (position == null || !position.active)) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Vị trí công việc không hợp lệ.");
+    }
+
+    emp.firstName = input.firstName().trim();
+    emp.lastName = input.lastName().trim();
+    emp.displayName = emp.firstName + " " + emp.lastName;
+    emp.dateOfBirth = input.dateOfBirth();
+    emp.email = email;
+    emp.hireDate = newHireDate;
+    emp.terminationDate = "TERMINATED".equals(status) ? input.terminationDate() : null;
+    emp.employmentStatus = status;
+
+    Domain.EmployeeRef ref = em.find(Domain.EmployeeRef.class, employeeId.toString());
+    if (ref != null) {
+      ref.name = emp.displayName;
+      if (position != null) {
+        ref.position = position.positionNameDe;
+      }
+    }
+    if (position != null) {
+      List<Domain.EmployeeAssignment> activeAssignments = access.assignments(employeeId, todayBerlin);
+      for (Domain.EmployeeAssignment a : activeAssignments) {
+        if ("HOME".equals(a.kind)) {
+          a.positionId = position.positionId;
+        }
+      }
+    }
+    em.flush();
+    workbenchSync.linkEmployeeEmail(emp.employeeId, email);
+    return emp;
+  }
+
+  /** Safely deletes an employee profile only when no operational attendance, schedule, leave, or payroll records exist. */
+  public void deleteEmployee(Long employeeId) {
+    EmployeeEntity emp = em.find(EmployeeEntity.class, employeeId);
+    if (emp == null) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy hồ sơ nhân viên.");
+    }
+    long operationalRefs = countByEmployee("ShiftScheduleEntity", employeeId)
+      + countByEmployee("AttendanceTimesheetEntity", employeeId)
+      + countByEmployee("AttendanceEventEntity", employeeId)
+      + countByEmployee("LeaveRequestEntity", employeeId)
+      + countByEmployee("SicknessAbsenceEntity", employeeId)
+      + countByEmployee("PayrollEmployeeResultEntity", employeeId)
+      + countByEmployee("EmployeeTaxProfileEntity", employeeId)
+      + countByEmployee("EmployeeInsuranceProfileEntity", employeeId)
+      + countByEmployee("PayslipEntity", employeeId)
+      + countByEmployee("EmployeeEarningEntity", employeeId)
+      + countByEmployee("EmployeeDeductionEntity", employeeId)
+      + countByEmployee("ComplianceIncidentEntity", employeeId);
+    if (operationalRefs > 0) {
+      throw new ResponseStatusException(
+        HttpStatus.CONFLICT,
+        "Không thể xóa hồ sơ nhân viên này vì đã phát sinh dữ liệu ca làm, chấm công, nghỉ phép, thuế/BHXH hoặc lương. Vui lòng bấm «Chỉnh sửa» để chuyển trạng thái sang Nghỉ việc."
+      );
+    }
+
+    workbenchSync.unlinkEmployee(employeeId);
+    em.createQuery("DELETE FROM WorkRestrictionEntity r WHERE r.employeeId = :eid").setParameter("eid", employeeId).executeUpdate();
+    em.createQuery(
+      "DELETE FROM WageRateEntity w WHERE w.contractId IN (SELECT c.contractId FROM EmploymentContractEntity c WHERE c.employeeId = :eid)"
+    ).setParameter("eid", employeeId).executeUpdate();
+    em.createQuery("DELETE FROM EmploymentContractEntity c WHERE c.employeeId = :eid").setParameter("eid", employeeId).executeUpdate();
+    em.createQuery("DELETE FROM LeaveBalanceEntity b WHERE b.employeeId = :eid").setParameter("eid", employeeId).executeUpdate();
+    em.createQuery("DELETE FROM EmployeeFaceProfileEntity f WHERE f.employeeId = :eid").setParameter("eid", employeeId).executeUpdate();
+    em.createQuery("DELETE FROM EmployeePasskeyEntity p WHERE p.employeeId = :eid").setParameter("eid", employeeId).executeUpdate();
+    em.createQuery("DELETE FROM EmployeePasskeyPreferenceEntity p WHERE p.employeeId = :eid").setParameter("eid", employeeId).executeUpdate();
+    em.createQuery("DELETE FROM WebAuthnChallengeEntity c WHERE c.employeeId = :eid").setParameter("eid", employeeId).executeUpdate();
+    em.createQuery("DELETE FROM EmployeeAssignment a WHERE a.employeeId = :eid").setParameter("eid", employeeId.toString()).executeUpdate();
+    Domain.EmployeeRef ref = em.find(Domain.EmployeeRef.class, employeeId.toString());
+    if (ref != null) {
+      em.remove(ref);
+    }
+    em.remove(emp);
+    em.flush();
+  }
+
+  private long countByEmployee(String entityName, Long employeeId) {
+    return em.createQuery(
+      "SELECT COUNT(x) FROM " + entityName + " x WHERE x.employeeId = :eid",
+      Long.class
+    ).setParameter("eid", employeeId).getSingleResult();
+  }
+
   public void addContractRevision(Long employeeId, EmploymentContractEntity newContract) {
     EmployeeEntity emp = em.find(EmployeeEntity.class, employeeId);
     if (emp == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy nhân viên.");
@@ -496,11 +651,95 @@ public class EmployeeService {
     em.persist(newContract);
   }
 
-  @org.springframework.transaction.annotation.Transactional(noRollbackFor = ResponseStatusException.class)
+  /** Updates an employment contract while keeping wage ranges and sibling contracts consistent. */
+  public void updateContract(Long contractId, EmploymentContractEntity updated) {
+    EmploymentContractEntity existing = em.find(EmploymentContractEntity.class, contractId);
+    if (existing == null) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy hợp đồng.");
+    }
+    EmployeeEntity emp = em.find(EmployeeEntity.class, existing.employeeId);
+    if (emp == null) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy nhân viên.");
+    }
+    if (updated == null || updated.startDate == null || updated.startDate.isBefore(emp.hireDate)
+      || (updated.endDate != null && updated.endDate.isBefore(updated.startDate))
+      || (emp.terminationDate != null && updated.startDate.isAfter(emp.terminationDate))) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Ngày hiệu lực hợp đồng không hợp lệ.");
+    }
+
+    String normalizedType = normalizeContractType(updated.contractType);
+    String normalizedPay = normalizePayType(updated.payType);
+    int weeklyMins = updated.standardWeeklyMinutes != null
+      ? updated.standardWeeklyMinutes
+      : ("MINIJOB".equals(normalizedType) ? 600 : 2400);
+    if (weeklyMins <= 0 || weeklyMins > 3600) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Số giờ làm việc tuần phải trong khoảng 1–60 giờ.");
+    }
+
+    String nextStatus = updated.status == null || updated.status.isBlank()
+      ? existing.status
+      : updated.status.trim().toUpperCase(Locale.ROOT);
+    if (!List.of("ACTIVE", "EXPIRED", "TERMINATED").contains(nextStatus)) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Trạng thái hợp đồng không hợp lệ.");
+    }
+
+    List<WageRateEntity> contractWages = em.createQuery(
+      "SELECT w FROM WageRateEntity w WHERE w.contractId = :cid ORDER BY w.validFrom ASC",
+      WageRateEntity.class
+    ).setParameter("cid", contractId).getResultList();
+    if (!contractWages.isEmpty() && !existing.payType.equals(normalizedPay)) {
+      throw new ResponseStatusException(
+        HttpStatus.CONFLICT,
+        "Không thể đổi hình thức trả lương vì hợp đồng đã có bậc lương đi kèm. Vui lòng xóa bậc lương cũ hoặc tạo hợp đồng mới."
+      );
+    }
+    for (WageRateEntity w : contractWages) {
+      if (w.validFrom.isBefore(updated.startDate) || (updated.endDate != null && w.validFrom.isAfter(updated.endDate))) {
+        throw new ResponseStatusException(
+          HttpStatus.CONFLICT,
+          "Khoảng ngày hợp đồng phải bao phủ ngày bắt đầu của các mức lương hiện có (" + w.validFrom + ")."
+        );
+      }
+    }
+
+    List<EmploymentContractEntity> siblings = em.createQuery(
+      "SELECT c FROM EmploymentContractEntity c WHERE c.employeeId = :eid AND c.contractId <> :cid",
+      EmploymentContractEntity.class
+    ).setParameter("eid", existing.employeeId).setParameter("cid", contractId).getResultList();
+    for (EmploymentContractEntity other : siblings) {
+      boolean overlapEnd = updated.endDate == null || !updated.endDate.isBefore(other.startDate);
+      boolean overlapOther = other.endDate == null || !other.endDate.isBefore(updated.startDate);
+      if (overlapEnd && overlapOther) {
+        throw new ResponseStatusException(
+          HttpStatus.CONFLICT,
+          "Khoảng hiệu lực hợp đồng bị chồng chéo với hợp đồng khác (" + other.contractNumber + ")."
+        );
+      }
+    }
+
+    existing.contractType = normalizedType;
+    existing.payType = normalizedPay;
+    existing.startDate = updated.startDate;
+    existing.endDate = updated.endDate;
+    existing.standardWeeklyMinutes = weeklyMins;
+    existing.collectiveAgreementReference = updated.collectiveAgreementReference == null || updated.collectiveAgreementReference.isBlank()
+      ? null
+      : updated.collectiveAgreementReference.trim();
+    existing.status = nextStatus;
+    em.flush();
+  }
+
   public void deleteContract(Long contractId) {
     EmploymentContractEntity contract = em.find(EmploymentContractEntity.class, contractId);
     if (contract == null) {
       throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy hợp đồng.");
+    }
+    Long sfnsCount = em.createQuery(
+      "SELECT COUNT(a) FROM AllowanceCalculationEntity a WHERE a.wageRateId IN (SELECT w.wageRateId FROM WageRateEntity w WHERE w.contractId = :cid)",
+      Long.class
+    ).setParameter("cid", contractId).getSingleResult();
+    if (sfnsCount > 0) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "Không thể xóa hợp đồng này vì đã có dữ liệu tính phụ cấp SFN gắn với mức lương trong hợp đồng.");
     }
     em.createQuery("DELETE FROM WageRateEntity w WHERE w.contractId = :cid")
       .setParameter("cid", contractId)
@@ -516,26 +755,8 @@ public class EmployeeService {
       throw new ResponseStatusException(HttpStatus.CONFLICT, "Chỉ có thể bổ sung mức lương cho hợp đồng đang hoạt động.");
     }
 
-    if (newWage == null || newWage.validFrom == null || newWage.validFrom.isBefore(contract.startDate)
-      || (contract.endDate != null && newWage.validFrom.isAfter(contract.endDate))
-      || (newWage.validTo != null && newWage.validTo.isBefore(newWage.validFrom))) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Ngày hiệu lực mức lương không hợp lệ.");
-    }
-    String currency = newWage.currencyCode == null || newWage.currencyCode.isBlank()
-      ? "EUR" : newWage.currencyCode.trim().toUpperCase(Locale.ROOT);
-    if (!"EUR".equals(currency)) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Hệ thống chỉ hỗ trợ đơn vị tiền tệ EUR.");
-    }
+    String currency = validateWageRevisionFields(contract, newWage);
     int weeklyMins = contract.standardWeeklyMinutes != null ? contract.standardWeeklyMinutes : 2400;
-    validateWage(
-      newWage.validFrom,
-      contract.contractType,
-      contract.payType,
-      weeklyMins,
-      newWage.grossHourlyEur,
-      newWage.grossMonthlyEur,
-      newWage.sfnApprovedHourlyBaseEur
-    );
 
     List<WageRateEntity> overlappingWages = em.createQuery(
       "SELECT w FROM WageRateEntity w WHERE w.contractId = :cid AND (w.validTo IS NULL OR w.validTo >= :vf)",
@@ -547,10 +768,16 @@ public class EmployeeService {
 
     for (WageRateEntity old : overlappingWages) {
       if (!old.validFrom.isBefore(newWage.validFrom)) {
-        throw new ResponseStatusException(HttpStatus.CONFLICT, "Đã có mức lương cho ngày này hoặc ngày sau đó.");
+        throw new ResponseStatusException(
+          HttpStatus.CONFLICT,
+          "Đã có mức lương hiệu lực từ ngày " + old.validFrom + " trở đi. Vui lòng chọn ngày áp dụng sau ngày này, hoặc bấm «Chỉnh sửa» / «Xóa mức lương» ở mức hiện có bên dưới."
+        );
       }
       if (newWage.validTo != null && old.validTo != null && old.validTo.isAfter(newWage.validTo)) {
-        throw new ResponseStatusException(HttpStatus.CONFLICT, "Khoảng ngày mới làm đứt đoạn mức lương hiện có sau ngày " + newWage.validTo + ".");
+        throw new ResponseStatusException(
+          HttpStatus.CONFLICT,
+          "Khoảng ngày mới làm đứt đoạn mức lương hiện có sau ngày " + newWage.validTo + ". Vui lòng chỉnh sửa mức lương cũ trước."
+        );
       }
       old.validTo = newWage.validFrom.minusDays(1);
     }
@@ -558,18 +785,176 @@ public class EmployeeService {
     newWage.wageRateId = null;
     newWage.contractId = contractId;
     newWage.currencyCode = currency;
-    if ("MONTHLY".equals(contract.payType) && newWage.sfnApprovedHourlyBaseEur == null && newWage.grossMonthlyEur != null) {
-      newWage.sfnApprovedHourlyBaseEur = impliedHourlyFromMonthly(newWage.grossMonthlyEur, weeklyMins);
+    if ("HOURLY".equals(contract.payType)) {
+      newWage.grossMonthlyEur = null;
+    } else {
+      newWage.grossHourlyEur = null;
+      if (newWage.sfnApprovedHourlyBaseEur == null && newWage.grossMonthlyEur != null) {
+        newWage.sfnApprovedHourlyBaseEur = impliedHourlyFromMonthly(newWage.grossMonthlyEur, weeklyMins);
+      }
     }
     newWage.approvalStatus = "APPROVED";
     em.persist(newWage);
   }
 
+  public void updateWageRate(Long wageRateId, WageRateEntity updated) {
+    WageRateEntity existing = em.find(WageRateEntity.class, wageRateId);
+    if (existing == null) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy mức lương cần cập nhật.");
+    }
+    EmploymentContractEntity contract = em.find(EmploymentContractEntity.class, existing.contractId);
+    if (contract == null) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy hợp đồng gắn với mức lương này.");
+    }
+
+    String currency = validateWageRevisionFields(contract, updated);
+    int weeklyMins = contract.standardWeeklyMinutes != null ? contract.standardWeeklyMinutes : 2400;
+
+    List<WageRateEntity> others = em.createQuery(
+      "SELECT w FROM WageRateEntity w WHERE w.contractId = :cid AND w.wageRateId <> :wid",
+      WageRateEntity.class
+    )
+    .setParameter("cid", contract.contractId)
+    .setParameter("wid", wageRateId)
+    .getResultList();
+
+    for (WageRateEntity other : others) {
+      boolean overlapEndOk = updated.validTo == null || !updated.validTo.isBefore(other.validFrom);
+      boolean overlapOtherEndOk = other.validTo == null || !other.validTo.isBefore(updated.validFrom);
+      if (overlapEndOk && overlapOtherEndOk) {
+        String newRange = updated.validFrom + " → " + (updated.validTo != null ? updated.validTo : "Vô thời hạn");
+        String otherRange = other.validFrom + " → " + (other.validTo != null ? other.validTo : "Vô thời hạn");
+        throw new ResponseStatusException(
+          HttpStatus.CONFLICT,
+          "Khoảng hiệu lực (" + newRange + ") bị chồng chéo với mức lương khác (" + otherRange + "). Vui lòng chỉnh ngày kết thúc hoặc xóa mức trùng trước."
+        );
+      }
+    }
+
+    existing.validFrom = updated.validFrom;
+    existing.validTo = updated.validTo;
+    existing.currencyCode = currency;
+    if ("HOURLY".equals(contract.payType)) {
+      existing.grossHourlyEur = updated.grossHourlyEur;
+      existing.grossMonthlyEur = null;
+      existing.sfnApprovedHourlyBaseEur = updated.sfnApprovedHourlyBaseEur;
+    } else {
+      existing.grossMonthlyEur = updated.grossMonthlyEur;
+      existing.grossHourlyEur = null;
+      existing.sfnApprovedHourlyBaseEur = updated.sfnApprovedHourlyBaseEur != null
+        ? updated.sfnApprovedHourlyBaseEur
+        : impliedHourlyFromMonthly(updated.grossMonthlyEur, weeklyMins);
+    }
+    em.flush();
+  }
+
+  public void deleteWageRate(Long wageRateId) {
+    WageRateEntity existing = em.find(WageRateEntity.class, wageRateId);
+    if (existing == null) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy mức lương cần xóa.");
+    }
+    Long calcRefs = em.createQuery(
+      "SELECT COUNT(a) FROM AllowanceCalculationEntity a WHERE a.wageRateId = :wid",
+      Long.class
+    ).setParameter("wid", wageRateId).getSingleResult();
+    if (calcRefs > 0) {
+      throw new ResponseStatusException(
+        HttpStatus.CONFLICT,
+        "Không thể xóa mức lương này vì đã phát sinh dữ liệu tính phụ cấp SFN. Bạn có thể bấm «Chỉnh sửa» để kết thúc ngày hiệu lực."
+      );
+    }
+    em.remove(existing);
+    em.flush();
+  }
+
+  private String validateWageRevisionFields(EmploymentContractEntity contract, WageRateEntity wage) {
+    if (wage == null || wage.validFrom == null) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Vui lòng chọn ngày áp dụng mức lương.");
+    }
+    if (wage.validFrom.isBefore(contract.startDate)) {
+      throw new ResponseStatusException(
+        HttpStatus.BAD_REQUEST,
+        "Ngày áp dụng mức lương (" + wage.validFrom + ") không được trước ngày bắt đầu hợp đồng (" + contract.startDate + ")."
+      );
+    }
+    if (contract.endDate != null && wage.validFrom.isAfter(contract.endDate)) {
+      throw new ResponseStatusException(
+        HttpStatus.BAD_REQUEST,
+        "Ngày áp dụng mức lương (" + wage.validFrom + ") vượt quá ngày kết thúc hợp đồng (" + contract.endDate + ")."
+      );
+    }
+    if (wage.validTo != null && wage.validTo.isBefore(wage.validFrom)) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Ngày kết thúc không được nhỏ hơn ngày áp dụng.");
+    }
+    String currency = wage.currencyCode == null || wage.currencyCode.isBlank()
+      ? "EUR" : wage.currencyCode.trim().toUpperCase(Locale.ROOT);
+    if (!"EUR".equals(currency)) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Hệ thống chỉ hỗ trợ đơn vị tiền tệ EUR.");
+    }
+    int weeklyMins = contract.standardWeeklyMinutes != null ? contract.standardWeeklyMinutes : 2400;
+    validateWage(
+      wage.validFrom,
+      contract.contractType,
+      contract.payType,
+      weeklyMins,
+      wage.grossHourlyEur,
+      wage.grossMonthlyEur,
+      wage.sfnApprovedHourlyBaseEur
+    );
+    return currency;
+  }
+
   public void addWorkRestriction(Long employeeId, WorkRestrictionEntity restriction) {
     EmployeeEntity emp = em.find(EmployeeEntity.class, employeeId);
     if (emp == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy nhân viên.");
-    if (restriction == null || restriction.restrictionType == null
-      || !List.of("YOUTH_PROTECTION", "MATERNITY_PROTECTION", "MEDICAL_LIMIT").contains(restriction.restrictionType.toUpperCase(Locale.ROOT))) {
+    String type = validateAndNormalizeWorkRestriction(restriction);
+
+    restriction.restrictionId = null;
+    restriction.restrictionType = type;
+    restriction.employeeId = employeeId;
+    restriction.createdAtUtc = Instant.now();
+    em.persist(restriction);
+  }
+
+  /** Updates an existing protective work restriction record. */
+  public void updateWorkRestriction(Long restrictionId, WorkRestrictionEntity updated, boolean allowConfidentialNotes) {
+    WorkRestrictionEntity existing = em.find(WorkRestrictionEntity.class, restrictionId);
+    if (existing == null) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy điều kiện bảo vệ cần sửa.");
+    }
+    String type = validateAndNormalizeWorkRestriction(updated);
+    existing.restrictionType = type;
+    existing.validFrom = updated.validFrom;
+    existing.validTo = updated.validTo;
+    existing.maxDailyMinutes = updated.maxDailyMinutes;
+    existing.maxWeeklyMinutes = updated.maxWeeklyMinutes;
+    existing.allowNightShift = updated.allowNightShift;
+    existing.allowSunday = updated.allowSunday;
+    existing.schedulingRuleSummary = updated.schedulingRuleSummary.trim();
+    if (allowConfidentialNotes) {
+      existing.confidentialNotes = updated.confidentialNotes == null || updated.confidentialNotes.isBlank()
+        ? null
+        : updated.confidentialNotes.trim();
+    }
+    em.flush();
+  }
+
+  /** Removes a protective work restriction record. */
+  public void deleteWorkRestriction(Long restrictionId) {
+    WorkRestrictionEntity existing = em.find(WorkRestrictionEntity.class, restrictionId);
+    if (existing == null) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy điều kiện bảo vệ cần xóa.");
+    }
+    em.remove(existing);
+    em.flush();
+  }
+
+  private String validateAndNormalizeWorkRestriction(WorkRestrictionEntity restriction) {
+    if (restriction == null || restriction.restrictionType == null) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Loại hạn chế lao động không hợp lệ.");
+    }
+    String type = restriction.restrictionType.trim().toUpperCase(Locale.ROOT);
+    if (!List.of("YOUTH_PROTECTION", "MATERNITY_PROTECTION", "MEDICAL_LIMIT").contains(type)) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Loại hạn chế lao động không hợp lệ.");
     }
     if (restriction.validFrom == null || (restriction.validTo != null && restriction.validTo.isBefore(restriction.validFrom))) {
@@ -582,11 +967,6 @@ public class EmployeeService {
     if (restriction.schedulingRuleSummary == null || restriction.schedulingRuleSummary.isBlank()) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Mô tả quy tắc xếp ca không được để trống.");
     }
-
-    restriction.restrictionId = null;
-    restriction.restrictionType = restriction.restrictionType.toUpperCase(Locale.ROOT);
-    restriction.employeeId = employeeId;
-    restriction.createdAtUtc = Instant.now();
-    em.persist(restriction);
+    return type;
   }
 }

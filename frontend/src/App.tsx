@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { ReducedMotionConfig, spring } from "@animate-ui/react/utils/motion";
@@ -60,6 +60,7 @@ import {
 } from "./lib/api";
 import { nowTimestamp } from "./lib/work-time";
 import { EditButton, Empty, Loading, Modal, Press, Status } from "./components/experience";
+import { PasswordInput } from "./components/ui/password-input";
 import { Login, MfaGate } from "./components/auth";
 import {
   Overview,
@@ -1215,6 +1216,9 @@ function ChangePasswordModal({
 }) {
   const { t, lang } = useI18n();
   const vi = lang === "vi";
+  const curId = useId();
+  const newId = useId();
+  const confirmId = useId();
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -1256,10 +1260,10 @@ function ChangePasswordModal({
       <form onSubmit={submit} noValidate aria-busy={busy}>
         <div className="modal-body">
         <fieldset className="editor-body" disabled={busy}>
-          <label className="field">
-            <span>{vi ? "Mật khẩu hiện tại" : "Aktuelles Passwort"}</span>
-            <input
-              type="password"
+          <div className="field">
+            <label htmlFor={curId}>{vi ? "Mật khẩu hiện tại" : "Aktuelles Passwort"}</label>
+            <PasswordInput
+              id={curId}
               name="currentPassword"
               required
               maxLength={72}
@@ -1267,11 +1271,11 @@ function ChangePasswordModal({
               value={currentPassword}
               onChange={(e) => setCurrentPassword(e.target.value)}
             />
-          </label>
-          <label className="field">
-            <span>{vi ? "Mật khẩu mới (tối thiểu 12 ký tự)" : "Neues Passwort (mind. 12 Zeichen)"}</span>
-            <input
-              type="password"
+          </div>
+          <div className="field">
+            <label htmlFor={newId}>{vi ? "Mật khẩu mới (tối thiểu 12 ký tự)" : "Neues Passwort (mind. 12 Zeichen)"}</label>
+            <PasswordInput
+              id={newId}
               name="newPassword"
               required
               minLength={12}
@@ -1280,11 +1284,11 @@ function ChangePasswordModal({
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
             />
-          </label>
-          <label className="field">
-            <span>{vi ? "Xác nhận mật khẩu mới" : "Neues Passwort bestätigen"}</span>
-            <input
-              type="password"
+          </div>
+          <div className="field">
+            <label htmlFor={confirmId}>{vi ? "Xác nhận mật khẩu mới" : "Neues Passwort bestätigen"}</label>
+            <PasswordInput
+              id={confirmId}
               name="confirmPassword"
               required
               minLength={12}
@@ -1293,7 +1297,7 @@ function ChangePasswordModal({
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
             />
-          </label>
+          </div>
           {err && (
             <div className="form-error" role="alert">
               <AlertCircle size={15} />

@@ -8,9 +8,11 @@ import {
   FileText,
   Filter,
   HeartPulse,
+  Pencil,
   Plus,
   RefreshCw,
   SlidersHorizontal,
+  Trash2,
 } from "lucide-react";
 import { useNotice } from "../lib/notice";
 import { useI18n } from "../lib/i18n-data";
@@ -23,6 +25,7 @@ import {
   cancelLeaveRequest,
   completeCompensatoryRest,
   createLeaveRequest,
+  deleteSicknessAbsence,
   getCompensatoryRest,
   getLeaveBalances,
   getLeaveRequests,
@@ -31,6 +34,7 @@ import {
   recordSicknessAbsence,
   rejectLeaveCancellation,
   rejectLeaveRequest,
+  updateSicknessAbsence,
   type CompensatoryRest,
   type EmployeeDto,
   type LeaveBalance,
@@ -126,6 +130,9 @@ export function LeaveView({
   const [balCarried, setBalCarried] = useState<string>("0");
 
   // Sickness eAU form
+  const [editingSicknessId, setEditingSicknessId] = useState<number | null>(null);
+  const [confirmDeleteSickId, setConfirmDeleteSickId] = useState<number | null>(null);
+  const [sickBusyId, setSickBusyId] = useState<number | null>(null);
   const [sickEmpId, setSickEmpId] = useState<number>(0);
   const [sickStartDate, setSickStartDate] = useState<string>("");
   const [sickEndDate, setSickEndDate] = useState<string>("");
@@ -317,6 +324,34 @@ export function LeaveView({
     }
   };
 
+  const openEditSickness = (s: SicknessAbsence) => {
+    setEditingSicknessId(s.absenceId);
+    setSickEmpId(s.employeeId);
+    setSickStartDate(s.startDate);
+    setSickEndDate(s.endDate);
+    setSickEauNumber(s.confidentialDocumentRef || "");
+    setHasMedCert(Boolean(s.hasMedicalCertificate));
+    setChildSick(Boolean(s.isChildSickLeave));
+    setCertificateDate(s.certificateDate || "");
+    setModalError(null);
+    setConfirmDeleteSickId(null);
+    setShowSicknessModal(true);
+  };
+
+  const handleDeleteSickness = async (absenceId: number) => {
+    setSickBusyId(absenceId);
+    try {
+      await deleteSicknessAbsence(absenceId);
+      setConfirmDeleteSickId(null);
+      notify(vi ? "Đã xóa hồ sơ nghỉ ốm và khôi phục ca liên quan." : "Krankmeldung gelöscht.");
+      triggerReload();
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      setSickBusyId(null);
+    }
+  };
+
   const handleRecordSickness = async () => {
     if (!effectiveSickEmpId || !sickStartDate || !sickEndDate) {
       setModalError(vi ? "Vui lòng chọn nhân viên và khoảng thời gian." : "Bitte Mitarbeiter und Zeitraum wählen.");
@@ -327,22 +362,29 @@ export function LeaveView({
       return;
     }
     setModalError(null);
+    const body = {
+      employeeId: effectiveSickEmpId,
+      startDate: sickStartDate,
+      endDate: sickEndDate,
+      documentRef: sickEauNumber.trim() || undefined,
+      hasMedicalCertificate: hasMedCert || Boolean(sickEauNumber.trim() || certificateDate),
+      isChildSickLeave: childSick,
+      certificateDate: certificateDate || undefined,
+    };
     try {
-      await recordSicknessAbsence({
-        employeeId: effectiveSickEmpId,
-        startDate: sickStartDate,
-        endDate: sickEndDate,
-        documentRef: sickEauNumber.trim() || undefined,
-        hasMedicalCertificate: hasMedCert || Boolean(sickEauNumber.trim() || certificateDate),
-        isChildSickLeave: childSick,
-        certificateDate: certificateDate || undefined,
-      });
+      if (editingSicknessId != null) {
+        await updateSicknessAbsence(editingSicknessId, body);
+        notify(vi ? "Đã cập nhật hồ sơ nghỉ ốm!" : "Krankmeldung aktualisiert!");
+      } else {
+        await recordSicknessAbsence(body);
+        notify(vi ? "Đã ghi nhận nghỉ ốm eAU thành công!" : "Krankmeldung (eAU) erfolgreich erfasst!");
+      }
       setShowSicknessModal(false);
+      setEditingSicknessId(null);
       setSickEauNumber("");
       setCertificateDate("");
       setChildSick(false);
       setHasMedCert(true);
-      notify(vi ? "Đã ghi nhận nghỉ ốm eAU thành công!" : "Krankmeldung (eAU) erfolgreich erfasst!");
       triggerReload();
     } catch (e) {
       setModalError((e as Error).message);
@@ -503,6 +545,13 @@ export function LeaveView({
                 <button
                   type="button"
                   onClick={() => {
+                    setEditingSicknessId(null);
+                    setSickStartDate("");
+                    setSickEndDate("");
+                    setSickEauNumber("");
+                    setCertificateDate("");
+                    setChildSick(false);
+                    setHasMedCert(true);
                     setModalError(null);
                     setShowSicknessModal(true);
                   }}
@@ -916,12 +965,13 @@ export function LeaveView({
                     <th scope="col">{vi ? "Phân loại" : "Art"}</th>
                     <th scope="col">{vi ? "Hưởng lương" : "Entgeltfortzahlung"}</th>
                     <th scope="col">{vi ? "Trạng thái" : "Status"}</th>
+                    {canRecord && <th scope="col">{vi ? "Thao tác" : "Aktionen"}</th>}
                   </tr>
                 </thead>
                 <tbody>
                   {sicknessList.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-10 text-center text-[var(--muted)]">
+                      <td colSpan={canRecord ? 8 : 7} className="py-10 text-center text-[var(--muted)]">
                         {vi ? "Chưa có bản ghi nghỉ ốm nào" : "Keine Krankmeldungen vorhanden"}
                       </td>
                     </tr>
@@ -977,6 +1027,54 @@ export function LeaveView({
                             {VERIFY_LABELS[s.verificationStatus]?.[lang] ?? s.verificationStatus}
                           </StatusBadge>
                         </td>
+                        {canRecord && (
+                          <td>
+                            {confirmDeleteSickId === s.absenceId ? (
+                              <div className="flex flex-wrap gap-1 justify-center">
+                                <button
+                                  type="button"
+                                  disabled={sickBusyId === s.absenceId}
+                                  onClick={() => void handleDeleteSickness(s.absenceId)}
+                                  className="ui-btn ui-btn-sm"
+                                  style={{ background: "#b4473a", color: "#fff", border: "1px solid #9c362a" }}
+                                >
+                                  <Trash2 size={13} />
+                                  {vi ? "Xác nhận xóa" : "Löschen"}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={sickBusyId === s.absenceId}
+                                  onClick={() => setConfirmDeleteSickId(null)}
+                                  className="ui-btn ui-btn-secondary ui-btn-sm"
+                                >
+                                  {vi ? "Hủy" : "Nein"}
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="flex flex-wrap gap-1.5 justify-center">
+                                <button
+                                  type="button"
+                                  aria-label={vi ? `Chỉnh sửa nghỉ ốm #${s.absenceId}` : `Krankmeldung #${s.absenceId} bearbeiten`}
+                                  onClick={() => openEditSickness(s)}
+                                  className="ui-btn ui-btn-secondary ui-btn-sm"
+                                >
+                                  <Pencil size={13} />
+                                  {vi ? "Chỉnh sửa" : "Bearbeiten"}
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={vi ? `Xóa nghỉ ốm #${s.absenceId}` : `Krankmeldung #${s.absenceId} löschen`}
+                                  onClick={() => setConfirmDeleteSickId(s.absenceId)}
+                                  className="ui-btn ui-btn-secondary ui-btn-sm"
+                                  style={{ color: "#b4473a", borderColor: "rgba(180, 71, 58, 0.28)" }}
+                                >
+                                  <Trash2 size={13} />
+                                  {vi ? "Xóa" : "Löschen"}
+                                </button>
+                              </div>
+                            )}
+                          </td>
+                        )}
                       </tr>
                     ))
                   )}
@@ -1280,15 +1378,20 @@ export function LeaveView({
         </DraftModal>
       )}
 
-      {/* Modal: Record Sickness Absence */}
+      {/* Modal: Record / Edit Sickness Absence */}
       {showSicknessModal && (
         <DraftModal
-          title={vi ? "Ghi nhận Nghỉ ốm eAU (EntgFG)" : "Krankmeldung erfassen (eAU)"}
+          title={
+            editingSicknessId != null
+              ? (vi ? "Chỉnh sửa hồ sơ nghỉ ốm" : "Krankmeldung bearbeiten")
+              : (vi ? "Ghi nhận Nghỉ ốm eAU (EntgFG)" : "Krankmeldung erfassen (eAU)")
+          }
           action={vi ? "Lưu nghỉ ốm" : "Krankmeldung speichern"}
           values={[effectiveSickEmpId, sickStartDate, sickEndDate, sickEauNumber, childSick, hasMedCert, certificateDate]}
           onSubmit={handleRecordSickness}
           onClose={() => {
             setShowSicknessModal(false);
+            setEditingSicknessId(null);
             setModalError(null);
             setSickEmpId(employees[0]?.employeeId ?? 0);
             setSickStartDate("");
@@ -1307,6 +1410,7 @@ export function LeaveView({
               </label>
               <select
                 id="leave-sickEmpId"
+                disabled={editingSicknessId != null}
                 value={effectiveSickEmpId}
                 onChange={(e) => setSickEmpId(Number(e.target.value))}
                 className="ui-select w-full"

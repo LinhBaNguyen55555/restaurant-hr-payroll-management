@@ -15,7 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
-@Transactional
+@Transactional(noRollbackFor = ResponseStatusException.class)
 public class SchedulingService {
 
   @PersistenceContext
@@ -78,6 +78,11 @@ public class SchedulingService {
     Instant plannedStartUtc,
     Instant plannedEndUtc,
     Integer plannedBreakMinutes,
+    Long offeredShiftId,
+    String offeredWorkLocationName,
+    Instant offeredStartUtc,
+    Instant offeredEndUtc,
+    Integer offeredBreakMinutes,
     Long employeeId,
     String employeeCode,
     String employeeName,
@@ -110,6 +115,52 @@ public class SchedulingService {
   private static final ZoneId BERLIN = ZoneId.of("Europe/Berlin");
 
   public ShiftTemplateEntity createTemplate(ShiftTemplateEntity template) {
+    validateAndNormalizeTemplate(template);
+    template.templateId = null;
+    em.persist(template);
+    return template;
+  }
+
+  /** Updates an existing branch shift template after ArbZG break validation. */
+  public ShiftTemplateEntity updateTemplate(Long templateId, ShiftTemplateEntity updated) {
+    ShiftTemplateEntity existing = em.find(ShiftTemplateEntity.class, templateId);
+    if (existing == null) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy mẫu ca cần cập nhật.");
+    }
+    if (updated == null) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Mẫu ca không hợp lệ.");
+    }
+    updated.branchId = existing.branchId;
+    validateAndNormalizeTemplate(updated);
+    existing.templateCode = updated.templateCode;
+    existing.templateName = updated.templateName;
+    existing.localStartTime = updated.localStartTime;
+    existing.localEndTime = updated.localEndTime;
+    existing.endsNextDay = updated.endsNextDay;
+    existing.defaultBreakMinutes = updated.defaultBreakMinutes;
+    existing.requiredHeadcount = updated.requiredHeadcount;
+    em.flush();
+    return existing;
+  }
+
+  /** Deletes a shift template while detaching historical shift references safely. */
+  public void deleteTemplate(Long templateId) {
+    ShiftTemplateEntity existing = em.find(ShiftTemplateEntity.class, templateId);
+    if (existing == null) {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy mẫu ca cần xóa.");
+    }
+    List<ShiftScheduleEntity> linked = em.createQuery(
+      "SELECT s FROM ShiftScheduleEntity s WHERE s.templateId = :tid",
+      ShiftScheduleEntity.class
+    ).setParameter("tid", templateId).getResultList();
+    for (ShiftScheduleEntity s : linked) {
+      s.templateId = null;
+    }
+    em.remove(existing);
+    em.flush();
+  }
+
+  private void validateAndNormalizeTemplate(ShiftTemplateEntity template) {
     if (template.branchId == null || template.branchId.isBlank() || em.find(Domain.Branch.class, template.branchId) == null) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Chi nhánh mẫu ca không hợp lệ.");
     }
@@ -134,12 +185,22 @@ public class SchedulingService {
     if (template.defaultBreakMinutes >= templateDuration) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Thời lượng nghỉ mặc định phải nhỏ hơn tổng thời lượng ca.");
     }
+    long templateNet = Math.max(0, templateDuration - template.defaultBreakMinutes);
+    if (templateNet > 540 && template.defaultBreakMinutes < 45) {
+      throw new ResponseStatusException(
+        HttpStatus.BAD_REQUEST,
+        "Vi phạm quy định giờ làm: Mẫu ca làm việc trên 9 giờ bắt buộc nghỉ tối thiểu 45 phút."
+      );
+    }
+    if (templateNet > 360 && templateNet <= 540 && template.defaultBreakMinutes < 30) {
+      throw new ResponseStatusException(
+        HttpStatus.BAD_REQUEST,
+        "Vi phạm quy định giờ làm: Mẫu ca làm việc trên 6 đến 9 giờ bắt buộc nghỉ tối thiểu 30 phút."
+      );
+    }
     if (template.requiredHeadcount == null || template.requiredHeadcount < 1 || template.requiredHeadcount > 50) {
       template.requiredHeadcount = 1;
     }
-    template.templateId = null;
-    em.persist(template);
-    return template;
   }
 
   public List<ShiftDto> listShifts(String branchId, Instant startUtc, Instant endUtc, Long employeeId) {
@@ -247,6 +308,7 @@ public class SchedulingService {
 
     LocalDate startDay = startUtc.atZone(BERLIN).toLocalDate();
     LocalDate endDay = endUtc.minusNanos(1).atZone(BERLIN).toLocalDate();
+    assertNotPastBerlinDate(startDay, "xếp lịch");
     String resolvedLocId = resolveWorkLocationId(branchId, employeeId, workLocationId, startDay);
 
     ShiftScheduleEntity shift = new ShiftScheduleEntity();
@@ -263,11 +325,7 @@ public class SchedulingService {
       shift.status = "OPEN";
       List<LaborLawChecker.Violation> violations = new ArrayList<>();
       lawChecker.validateSingleShift(shift, null, violations);
-      for (LaborLawChecker.Violation v : violations) {
-        if ("BLOCKER".equals(v.severity())) {
-          throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Vi phạm luật lao động Đức (" + v.legalBasis() + "): " + v.messageVi());
-        }
-      }
+      assertNoBlockers(HttpStatus.BAD_REQUEST, "Vi phạm quy định giờ làm", violations);
       em.persist(shift);
       em.flush();
       recordRevision(shift, "CREATED", actorUserId, "Tạo ca trống (Open Shift)", null, null, null);
@@ -309,12 +367,7 @@ public class SchedulingService {
       lawChecker.validateShiftPair(shift, adj, emp, violations);
     }
     lawChecker.validateAdditionalShift(shift, emp, violations);
-
-    for (LaborLawChecker.Violation v : violations) {
-      if ("BLOCKER".equals(v.severity())) {
-        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Vi phạm luật lao động Đức (" + v.legalBasis() + "): " + v.messageVi());
-      }
-    }
+    assertNoBlockers(HttpStatus.BAD_REQUEST, "Vi phạm quy định giờ làm", violations);
 
     em.persist(shift);
     em.flush();
@@ -348,14 +401,25 @@ public class SchedulingService {
     int slots = employeeId != null ? 1 : Math.max(1, Math.min(20, headcount != null ? headcount : (template.requiredHeadcount != null ? template.requiredHeadcount : 1)));
 
     List<ShiftScheduleEntity> created = new ArrayList<>();
+    LocalDate todayBerlin = LocalDate.now(BERLIN);
+    if (endDate.isBefore(todayBerlin)) {
+      assertNotPastBerlinDate(endDate, "tạo lịch ca lặp");
+    }
     for (LocalDate day = startDate; !day.isAfter(endDate); day = day.plusDays(1)) {
       if (!allowedDays.contains(day.getDayOfWeek().getValue())) continue;
+      if (day.isBefore(todayBerlin)) {
+        assertNotPastBerlinDate(day, "tạo lịch ca lặp");
+      }
       Instant sUtc = day.atTime(template.localStartTime).atZone(BERLIN).toInstant();
-      LocalDate eDate = template.endsNextDay ? day.plusDays(1) : day;
+      boolean overnight = template.endsNextDay || !template.localEndTime.isAfter(template.localStartTime);
+      LocalDate eDate = overnight ? day.plusDays(1) : day;
       Instant eUtc = eDate.atTime(template.localEndTime).atZone(BERLIN).toInstant();
       for (int slot = 0; slot < slots; slot++) {
         created.add(createShift(branchId, employeeId, templateId, workLocationId, sUtc, eUtc, template.defaultBreakMinutes, actorUserId));
       }
+    }
+    if (created.isEmpty()) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Không có ngày nào trong khoảng đã chọn khớp với thứ trong tuần.");
     }
     return created;
   }
@@ -396,6 +460,7 @@ public class SchedulingService {
     }
 
     LocalDate startDay = targetStart.atZone(BERLIN).toLocalDate();
+    assertNotPastBerlinDate(startDay, "chuyển/sửa ca");
     if (workLocationId != null && !workLocationId.isBlank()) {
       shift.workLocationId = resolveWorkLocationId(shift.branchId, shift.employeeId, workLocationId, startDay);
     }
@@ -404,10 +469,10 @@ public class SchedulingService {
     shift.plannedEndUtc = targetEnd;
     shift.plannedBreakMinutes = targetBreak;
 
+    List<LaborLawChecker.Violation> violations = new ArrayList<>();
     if (shift.employeeId != null) {
       EmployeeEntity emp = em.find(EmployeeEntity.class, shift.employeeId, LockModeType.PESSIMISTIC_WRITE);
       ensureAvailable(shift.employeeId, targetStart, targetEnd);
-      List<LaborLawChecker.Violation> violations = new ArrayList<>();
       lawChecker.validateSingleShift(shift, emp, violations);
       List<ShiftScheduleEntity> adjacentShifts = em.createQuery(
         "SELECT s FROM ShiftScheduleEntity s WHERE s.employeeId = :e AND s.shiftId <> :cur AND s.status IN ('DRAFT','PUBLISHED') AND s.plannedEndUtc > :prior AND s.plannedStartUtc < :post",
@@ -421,12 +486,10 @@ public class SchedulingService {
         lawChecker.validateShiftPair(shift, adj, emp, violations);
       }
       lawChecker.validateAdditionalShift(shift, emp, violations);
-      for (LaborLawChecker.Violation v : violations) {
-        if ("BLOCKER".equals(v.severity())) {
-          throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Vi phạm luật lao động (" + v.legalBasis() + "): " + v.messageVi());
-        }
-      }
+    } else {
+      lawChecker.validateSingleShift(shift, null, violations);
     }
+    assertNoBlockers(HttpStatus.BAD_REQUEST, "Vi phạm quy định giờ làm", violations);
 
     shift.versionNumber = (shift.versionNumber != null ? shift.versionNumber : 1) + 1;
     if (changeReason != null && !changeReason.isBlank()) {
@@ -452,7 +515,7 @@ public class SchedulingService {
 
   public void deleteOrCancelShift(Long shiftId, String reason, String actorUserId) {
     ShiftScheduleEntity s = em.find(ShiftScheduleEntity.class, shiftId, LockModeType.PESSIMISTIC_WRITE);
-    if (s == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+    if (s == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy ca làm việc cần xóa.");
     long workedCount = em.createQuery("SELECT COUNT(t) FROM AttendanceTimesheetEntity t WHERE t.shiftId = :s", Long.class)
       .setParameter("s", shiftId).getSingleResult();
     if (workedCount > 0) {
@@ -503,10 +566,10 @@ public class SchedulingService {
     // 1. Run full German labor law validation
     LaborLawChecker.CheckSummary summary = lawChecker.validateSchedule(branchId, startUtc, endUtc);
     if (!summary.validForPublish()) {
-      StringBuilder sb = new StringBuilder("Không thể công bố lịch do có vi phạm luật lao động Đức bắt buộc (Blockers):\n");
+      StringBuilder sb = new StringBuilder("Không thể công bố lịch do có vi phạm bắt buộc về giờ làm:\n");
       for (LaborLawChecker.Violation v : summary.violations()) {
         if ("BLOCKER".equals(v.severity())) {
-          sb.append("• [").append(v.legalBasis()).append("] ").append(v.messageVi()).append("\n");
+          sb.append("• ").append(v.messageVi()).append("\n");
         }
       }
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, sb.toString());
@@ -698,14 +761,7 @@ public class SchedulingService {
     }
     lawChecker.validateAdditionalShift(candidate, targetEmp, violations);
 
-    for (LaborLawChecker.Violation v : violations) {
-      if ("BLOCKER".equals(v.severity())) {
-        throw new ResponseStatusException(
-          HttpStatus.CONFLICT,
-          "Không thể phê duyệt đổi ca: Nhân viên nhận ca sẽ vi phạm luật lao động (" + v.legalBasis() + "): " + v.messageVi()
-        );
-      }
-    }
+    assertNoBlockers(HttpStatus.CONFLICT, "Không thể phê duyệt đổi ca do nhân viên nhận ca sẽ vi phạm quy định giờ làm", violations);
 
     // Perform the swap
     Long oldEmpId = shift.employeeId;
@@ -835,12 +891,18 @@ public class SchedulingService {
   // --- F03.05: OPEN SHIFTS & MANAGER-APPROVED CLAIMS (AC06 / D04) ---
 
   public ShiftClaimRequestEntity claimOpenShift(Long shiftId, Long employeeId, String note) {
+    return claimOpenShift(shiftId, employeeId, note, null);
+  }
+
+  /** Submits an employee request to claim an open shift, optionally offering an existing published shift in exchange. */
+  public ShiftClaimRequestEntity claimOpenShift(Long shiftId, Long employeeId, String note, Long offeredShiftId) {
     ShiftScheduleEntity shift = em.find(ShiftScheduleEntity.class, shiftId, LockModeType.PESSIMISTIC_WRITE);
     if (shift == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy ca trống.");
     if (!"OPEN".equals(shift.status) || shift.employeeId != null) {
       throw new ResponseStatusException(HttpStatus.CONFLICT, "Ca làm việc này không còn mở để đăng ký nhận.");
     }
-    if (!shift.plannedStartUtc.isAfter(Instant.now())) {
+    Instant now = Instant.now();
+    if (!shift.plannedStartUtc.isAfter(now)) {
       throw new ResponseStatusException(HttpStatus.CONFLICT, "Không thể đăng ký ca đã bắt đầu hoặc đã qua.");
     }
     EmployeeEntity emp = em.find(EmployeeEntity.class, employeeId);
@@ -854,6 +916,36 @@ public class SchedulingService {
     }
     ensureAvailable(employeeId, shift.plannedStartUtc, shift.plannedEndUtc);
 
+    if (offeredShiftId != null) {
+      if (offeredShiftId.equals(shiftId)) {
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Ca đề nghị đổi không thể trùng với ca trống đang đăng ký.");
+      }
+      ShiftScheduleEntity offered = em.find(ShiftScheduleEntity.class, offeredShiftId, LockModeType.PESSIMISTIC_WRITE);
+      if (offered == null) {
+        throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy ca làm việc bạn muốn đổi.");
+      }
+      if (!employeeId.equals(offered.employeeId)) {
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Bạn chỉ có thể đề nghị đổi ca làm việc của chính mình.");
+      }
+      if (!"PUBLISHED".equals(offered.status)) {
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "Chỉ có thể đề nghị đổi các ca đã được công bố.");
+      }
+      if (!offered.plannedStartUtc.isAfter(now)) {
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "Không thể đổi ca đã bắt đầu hoặc đã qua.");
+      }
+      long pendingSwapOnOffered = em.createQuery(
+        "SELECT COUNT(r) FROM ShiftSwapRequestEntity r WHERE r.sourceShiftId = :osid AND r.status = 'PENDING'",
+        Long.class
+      ).setParameter("osid", offeredShiftId).getSingleResult();
+      long pendingClaimOnOffered = em.createQuery(
+        "SELECT COUNT(c) FROM ShiftClaimRequestEntity c WHERE c.offeredShiftId = :osid AND c.status = 'PENDING_MANAGER'",
+        Long.class
+      ).setParameter("osid", offeredShiftId).getSingleResult();
+      if (pendingSwapOnOffered + pendingClaimOnOffered > 0) {
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "Ca này đang nằm trong một yêu cầu đổi hoặc nhận ca khác chờ duyệt.");
+      }
+    }
+
     long dupClaim = em.createQuery(
       "SELECT COUNT(c) FROM ShiftClaimRequestEntity c WHERE c.shiftId = :s AND c.employeeId = :e AND c.status = 'PENDING_MANAGER'",
       Long.class
@@ -864,11 +956,12 @@ public class SchedulingService {
 
     ShiftClaimRequestEntity claim = new ShiftClaimRequestEntity();
     claim.shiftId = shiftId;
+    claim.offeredShiftId = offeredShiftId;
     claim.branchId = shift.branchId;
     claim.employeeId = employeeId;
     claim.status = "PENDING_MANAGER";
     claim.note = note != null && !note.isBlank() ? trunc(note, 500) : null;
-    claim.createdAtUtc = Instant.now();
+    claim.createdAtUtc = now;
     em.persist(claim);
     return claim;
   }
@@ -881,15 +974,23 @@ public class SchedulingService {
 
     return list.stream().map(c -> {
       ShiftScheduleEntity shift = em.find(ShiftScheduleEntity.class, c.shiftId);
+      ShiftScheduleEntity offered = c.offeredShiftId != null ? em.find(ShiftScheduleEntity.class, c.offeredShiftId) : null;
       EmployeeEntity emp = em.find(EmployeeEntity.class, c.employeeId);
       Domain.WorkLocation loc = (shift != null && shift.workLocationId != null)
         ? em.find(Domain.WorkLocation.class, shift.workLocationId) : null;
+      Domain.WorkLocation offeredLoc = (offered != null && offered.workLocationId != null)
+        ? em.find(Domain.WorkLocation.class, offered.workLocationId) : null;
       return new ClaimRequestDto(
         c.claimId, c.shiftId, c.branchId,
         loc != null ? loc.name : null,
         shift != null ? shift.plannedStartUtc : null,
         shift != null ? shift.plannedEndUtc : null,
         shift != null ? shift.plannedBreakMinutes : null,
+        c.offeredShiftId,
+        offeredLoc != null ? offeredLoc.name : null,
+        offered != null ? offered.plannedStartUtc : null,
+        offered != null ? offered.plannedEndUtc : null,
+        offered != null ? offered.plannedBreakMinutes : null,
         c.employeeId,
         emp != null ? emp.employeeCode : "",
         emp != null ? emp.displayName : "#" + c.employeeId,
@@ -911,6 +1012,17 @@ public class SchedulingService {
     ShiftScheduleEntity shift = em.find(ShiftScheduleEntity.class, claim.shiftId, LockModeType.PESSIMISTIC_WRITE);
     if (shift == null || !"OPEN".equals(shift.status) || shift.employeeId != null) {
       throw new ResponseStatusException(HttpStatus.CONFLICT, "Ca trống này đã được giao cho nhân viên khác hoặc không còn khả dụng.");
+    }
+
+    Instant now = Instant.now();
+    ShiftScheduleEntity offeredShift = null;
+    if (claim.offeredShiftId != null) {
+      offeredShift = em.find(ShiftScheduleEntity.class, claim.offeredShiftId, LockModeType.PESSIMISTIC_WRITE);
+      if (offeredShift == null || !"PUBLISHED".equals(offeredShift.status)
+        || !claim.employeeId.equals(offeredShift.employeeId)
+        || !offeredShift.plannedStartUtc.isAfter(now)) {
+        throw new ResponseStatusException(HttpStatus.CONFLICT, "Ca nhân viên đề nghị đổi không còn hợp lệ hoặc đã thay đổi.");
+      }
     }
 
     EmployeeEntity targetEmp = em.find(EmployeeEntity.class, claim.employeeId, LockModeType.PESSIMISTIC_WRITE);
@@ -943,26 +1055,44 @@ public class SchedulingService {
     .setParameter("post", shift.plannedEndUtc.plus(24, java.time.temporal.ChronoUnit.HOURS))
     .getResultList();
     for (ShiftScheduleEntity adj : adjacent) {
+      if (offeredShift != null && offeredShift.shiftId.equals(adj.shiftId)) continue;
       lawChecker.validateShiftPair(candidate, adj, targetEmp, violations);
     }
-    lawChecker.validateAdditionalShift(candidate, targetEmp, violations);
-    for (LaborLawChecker.Violation v : violations) {
-      if ("BLOCKER".equals(v.severity())) {
-        throw new ResponseStatusException(HttpStatus.CONFLICT, "Không thể duyệt nhận ca do vi phạm (" + v.legalBasis() + "): " + v.messageVi());
-      }
-    }
+    lawChecker.validateAdditionalShift(candidate, targetEmp, violations, offeredShift != null ? offeredShift.shiftId : null);
+    assertNoBlockers(HttpStatus.CONFLICT, "Không thể duyệt nhận ca do vi phạm quy định giờ làm", violations);
 
-    Instant now = Instant.now();
     shift.employeeId = claim.employeeId;
     shift.status = "PUBLISHED";
     shift.publishedAtUtc = now;
     shift.versionNumber = (shift.versionNumber != null ? shift.versionNumber : 1) + 1;
-    shift.lastChangeReason = trunc(notes != null && !notes.isBlank() ? notes : "Phê duyệt nhận ca trống", 500);
+    shift.lastChangeReason = trunc(
+      notes != null && !notes.isBlank()
+        ? notes
+        : (offeredShift != null ? "Phê duyệt đổi sang ca trống" : "Phê duyệt nhận ca trống"),
+      500
+    );
 
     claim.status = "APPROVED";
     claim.reviewedByUserId = managerUserId;
     claim.decisionNotes = shift.lastChangeReason;
     claim.reviewedAtUtc = now;
+
+    if (offeredShift != null) {
+      Long prevEmpId = offeredShift.employeeId;
+      offeredShift.employeeId = null;
+      offeredShift.status = "OPEN";
+      offeredShift.versionNumber = (offeredShift.versionNumber != null ? offeredShift.versionNumber : 1) + 1;
+      offeredShift.lastChangeReason = trunc("Trả về sàn ca trống khi đổi sang ca #" + shift.shiftId, 500);
+      recordRevision(
+        offeredShift,
+        "RETURNED_TO_OPEN",
+        managerUserId,
+        offeredShift.lastChangeReason,
+        offeredShift.plannedStartUtc,
+        offeredShift.plannedEndUtc,
+        prevEmpId
+      );
+    }
 
     // Auto-reject any competing pending claim requests on the same open shift (D04 / AC06)
     List<ShiftClaimRequestEntity> competing = em.createQuery(
@@ -981,8 +1111,19 @@ public class SchedulingService {
     NotificationEntity notif = new NotificationEntity();
     notif.recipientUserId = claim.employeeId;
     notif.notificationType = "OPEN_SHIFT_APPROVED";
-    notif.title = "Đăng ký nhận ca trống được phê duyệt";
-    notif.message = trunc("Bạn đã được phân công ca ngày " + startDay + " (" + shift.lastChangeReason + ").", 500);
+    if (offeredShift != null) {
+      LocalDate offeredDay = offeredShift.plannedStartUtc.atZone(BERLIN).toLocalDate();
+      notif.title = "Yêu cầu đổi sang ca trống được phê duyệt";
+      notif.message = trunc(
+        "Bạn đã được chuyển từ ca ngày " + offeredDay + " sang ca ngày " + startDay + "; ca cũ đã được trả về sàn ca trống.",
+        500
+      );
+      LocalDate offeredEndDay = offeredShift.plannedEndUtc.minusNanos(1).atZone(BERLIN).toLocalDate();
+      complianceService.syncBranchCompliance(offeredShift.branchId, offeredDay, offeredEndDay);
+    } else {
+      notif.title = "Đăng ký nhận ca trống được phê duyệt";
+      notif.message = trunc("Bạn đã được phân công ca ngày " + startDay + " (" + shift.lastChangeReason + ").", 500);
+    }
     notif.status = "UNREAD";
     em.persist(notif);
 
@@ -1071,5 +1212,27 @@ public class SchedulingService {
     rev.newEmployeeId = shift.employeeId;
     rev.createdAtUtc = Instant.now();
     em.persist(rev);
+  }
+
+  private void assertNoBlockers(
+    HttpStatus status,
+    String prefix,
+    List<LaborLawChecker.Violation> violations
+  ) {
+    for (LaborLawChecker.Violation v : violations) {
+      if ("BLOCKER".equals(v.severity())) {
+        throw new ResponseStatusException(status, prefix + ": " + v.messageVi());
+      }
+    }
+  }
+
+  private void assertNotPastBerlinDate(LocalDate day, String actionLabel) {
+    LocalDate todayBerlin = LocalDate.now(BERLIN);
+    if (day.isBefore(todayBerlin)) {
+      throw new ResponseStatusException(
+        HttpStatus.BAD_REQUEST,
+        "Không thể " + actionLabel + " cho ngày đã qua theo giờ Đức (" + day + "; hôm nay tại Đức là " + todayBerlin + ")."
+      );
+    }
   }
 }

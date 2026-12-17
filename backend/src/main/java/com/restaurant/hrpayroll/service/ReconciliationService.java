@@ -11,7 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
-@Transactional
+@Transactional(noRollbackFor = ResponseStatusException.class)
 public class ReconciliationService {
 
   private static final ZoneId BERLIN_ZONE = ZoneId.of("Europe/Berlin");

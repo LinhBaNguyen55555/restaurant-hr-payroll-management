@@ -73,6 +73,30 @@ export function formatGeofenceMode(mode: string | null | undefined, vi: boolean)
   return vi ? "Cảnh báo" : "Hinweis";
 }
 
+export function formatFaceVerificationBadge(
+  status: string | null | undefined,
+  vi: boolean,
+): { tone: "success" | "warn" | "danger" | "neutral"; label: string } {
+  switch (status) {
+    case "PASSKEY_VERIFIED":
+      return { tone: "success", label: vi ? "Face ID / Vân tay" : "Passkey verifiziert" };
+    case "MATCHED":
+      return { tone: "success", label: vi ? "Khớp khuôn mặt" : "Gesicht erkannt" };
+    case "BIOMETRIC_OPT_OUT":
+      return { tone: "warn", label: vi ? "Từ chối sinh trắc" : "Biometrie abgelehnt" };
+    case "FALLBACK":
+      return { tone: "warn", label: vi ? "Dự phòng" : "Fallback" };
+    case "PENDING_APPROVAL":
+      return { tone: "warn", label: vi ? "Khuôn mặt chờ duyệt" : "Profil ausstehend" };
+    case "MISMATCH":
+      return { tone: "danger", label: vi ? "Không khớp khuôn mặt" : "Abweichung" };
+    case "LIVENESS_FAILED":
+      return { tone: "danger", label: vi ? "Lỗi thực thể sống" : "Liveness fehlgeschlagen" };
+    default:
+      return { tone: "neutral", label: status || "-" };
+  }
+}
+
 let swRegistered = false;
 
 export async function initPwaRegistration() {

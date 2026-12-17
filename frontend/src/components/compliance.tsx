@@ -25,7 +25,7 @@ import {
   type LegalEntity,
 } from "../lib/api";
 import { addCalendarDays, berlinDate, formatDurationMinutes } from "../lib/work-time";
-import { useI18n } from "../lib/i18n-data";
+import { roleTranslations, useI18n } from "../lib/i18n-data";
 import { useNotice } from "../lib/notice";
 import { Modal } from "./experience";
 import {
@@ -54,6 +54,17 @@ const GROUP_META: Record<string, { vi: string; de: string }> = {
   MATERNITY: { vi: "Thai sản (MuSchG)", de: "Mutterschutz" },
   RESTRICTED: { vi: "Hạn chế y tế", de: "Eingeschränkt" },
   PROTECTED_GROUP: { vi: "Nhóm bảo vệ (Ẩn chi tiết)", de: "Schutzgruppe (Maskiert)" },
+};
+
+const PHASE_META: Record<string, { vi: string; de: string }> = {
+  PLANNED: { vi: "Dự kiến (Xếp ca)", de: "Planung" },
+  ACTUAL: { vi: "Thực tế (Chấm công)", de: "Ist-Zeit" },
+};
+
+const SEVERITY_META: Record<string, { vi: string; de: string }> = {
+  BLOCKER: { vi: "Vi phạm bắt buộc", de: "Blocker" },
+  WARNING: { vi: "Cảnh báo", de: "Warnung" },
+  INFO: { vi: "Thông tin", de: "Hinweis" },
 };
 
 export function ComplianceView({
@@ -303,9 +314,9 @@ export function ComplianceView({
                 </select>
                 <select value={severityFilter} onChange={(e) => setSeverityFilter(e.target.value)} className="ui-select">
                   <option value="ALL">{vi ? "Mọi mức độ" : "Alle Schweregrade"}</option>
-                  <option value="BLOCKER">BLOCKER</option>
-                  <option value="WARNING">WARNING</option>
-                  <option value="INFO">INFO</option>
+                  <option value="BLOCKER">{SEVERITY_META.BLOCKER[lang]}</option>
+                  <option value="WARNING">{SEVERITY_META.WARNING[lang]}</option>
+                  <option value="INFO">{SEVERITY_META.INFO[lang]}</option>
                 </select>
                 <select value={groupFilter} onChange={(e) => setGroupFilter(e.target.value)} className="ui-select">
                   <option value="ALL">{vi ? "Mọi nhóm lao động" : "Alle Gruppen"}</option>
@@ -373,10 +384,10 @@ export function ComplianceView({
                           <td>
                             <div className="flex flex-col items-center gap-1">
                               <StatusBadge tone={inc.sourcePhase === "PLANNED" ? "info" : "neutral"}>
-                                {inc.sourcePhase}
+                                {PHASE_META[inc.sourcePhase]?.[lang] ?? inc.sourcePhase}
                               </StatusBadge>
                               <StatusBadge tone={inc.severity === "BLOCKER" ? "danger" : inc.severity === "WARNING" ? "warn" : "neutral"}>
-                                {inc.severity}
+                                {SEVERITY_META[inc.severity]?.[lang] ?? inc.severity}
                               </StatusBadge>
                             </div>
                           </td>
@@ -538,10 +549,14 @@ export function ComplianceView({
                         <td className="font-mono text-xs">{r.legalReference}</td>
                         <td className="font-mono text-xs">{r.ruleVersion}</td>
                         <td>
-                          <StatusBadge tone={r.defaultSeverity === "BLOCKER" ? "danger" : "warn"}>{r.defaultSeverity}</StatusBadge>
+                          <StatusBadge tone={r.defaultSeverity === "BLOCKER" ? "danger" : "warn"}>
+                            {SEVERITY_META[r.defaultSeverity]?.[lang] ?? r.defaultSeverity}
+                          </StatusBadge>
                         </td>
                         <td>
-                          <StatusBadge tone={r.reviewStatus === "APPROVED" ? "success" : "warn"}>{r.reviewStatus}</StatusBadge>
+                          <StatusBadge tone={r.reviewStatus === "APPROVED" ? "success" : "warn"}>
+                            {r.reviewStatus === "APPROVED" ? (vi ? "Đã duyệt" : "Freigegeben") : (vi ? "Chờ thẩm định" : "Prüfung offen")}
+                          </StatusBadge>
                         </td>
                       </tr>
                     ))}
@@ -566,8 +581,12 @@ export function ComplianceView({
             <ModalAlert tone="danger" message={modalError} onDismiss={() => setModalError("")} />
             <div className="ui-card space-y-1.5" style={{ background: "var(--surface-soft)" }}>
               <div className="flex flex-wrap gap-2">
-                <StatusBadge tone={activeIncident.severity === "BLOCKER" ? "danger" : "warn"}>{activeIncident.severity}</StatusBadge>
-                <StatusBadge tone="info">{activeIncident.sourcePhase}</StatusBadge>
+                <StatusBadge tone={activeIncident.severity === "BLOCKER" ? "danger" : "warn"}>
+                  {SEVERITY_META[activeIncident.severity]?.[lang] ?? activeIncident.severity}
+                </StatusBadge>
+                <StatusBadge tone="info">
+                  {PHASE_META[activeIncident.sourcePhase]?.[lang] ?? activeIncident.sourcePhase}
+                </StatusBadge>
                 <StatusBadge tone={STATUS_META[activeIncident.status]?.tone ?? "neutral"}>
                   {STATUS_META[activeIncident.status]?.[lang] ?? activeIncident.status}
                 </StatusBadge>
@@ -580,8 +599,8 @@ export function ComplianceView({
                 {activeIncident.requiresHrSignoff && !canSignOff && (
                   <div className="ui-alert ui-alert-warn text-xs">
                     {vi
-                      ? "Cảnh báo mức BLOCKER: Quản lý chi nhánh chỉ được ghi giải trình & đính kèm chứng từ (chuyển trạng thái ESCALATED_HR). Chỉ HR_OFFICER / SYSTEM_ADMIN mới có quyền duyệt đóng."
-                      : "BLOCKER-Hinweis: Filialleitung kann nur eine Erklärung einreichen (ESCALATED_HR). Abschluss erfolgt durch HR."}
+                      ? `Cảnh báo vi phạm bắt buộc: Quản lý chi nhánh chỉ được ghi giải trình & đính kèm chứng từ (${STATUS_META.ESCALATED_HR.vi}). Chỉ ${roleTranslations.HR_OFFICER.vi} / ${roleTranslations.SYSTEM_ADMIN.vi} mới có quyền duyệt đóng.`
+                      : `BLOCKER-Hinweis: Filialleitung kann nur eine Erklärung einreichen (${STATUS_META.ESCALATED_HR.de}). Abschluss erfolgt durch ${roleTranslations.HR_OFFICER.de} / ${roleTranslations.SYSTEM_ADMIN.de}.`}
                   </div>
                 )}
 

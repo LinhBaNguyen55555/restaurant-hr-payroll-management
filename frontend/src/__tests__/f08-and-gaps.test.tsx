@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { addCalendarDays, berlinDate } from "../lib/work-time";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { ComplianceView } from "../components/compliance";
 import { AllowancesView } from "../components/allowances";
@@ -312,5 +313,61 @@ describe("F08 ComplianceView & F03–F07 gap UI workflows", () => {
     );
     await screen.findByText(/CA TRỐNG|OFFENE SCHICHT/);
     expect(screen.getByText(/Sân vườn München/)).toBeTruthy();
+  });
+
+  it("blocks creating shifts over 6 hours without at least 30 minutes break in UI", async () => {
+    vi.mocked(api).mockImplementation(async (path: string) => {
+      if (path.startsWith("/scheduling/shifts") && !path.includes("POST")) return [];
+      return [];
+    });
+    vi.mocked(listOpenShifts).mockResolvedValue([]);
+    vi.mocked(listClaimRequests).mockResolvedValue([]);
+
+    const u = userEvent.setup();
+    render(
+      <SchedulingView
+        branches={[branch]}
+        locations={[{ id: "loc-1", branchId: "branch-1", name: "Küche", address: "Stuttgart", stateCode: "BW", active: true } as never]}
+        canManage
+        selfEmployeeId={5}
+        initialDay={berlinDate()}
+      />,
+    );
+
+    const addBtn = await screen.findByRole("button", { name: /Thêm ca trực|Schicht anlegen/i });
+    await u.click(addBtn);
+
+    const dateInput = await screen.findByLabelText(/^(Ngày|Datum)/i);
+    const startInput = screen.getByLabelText(/^(Bắt đầu|Beginn)/i);
+    const endInput = screen.getByLabelText(/^(Kết thúc|Ende)/i);
+    const breakInput = screen.getByLabelText(/^(Nghỉ giải lao|Pause)/i);
+
+    await u.clear(startInput);
+    await u.type(startInput, "08:00");
+    await u.clear(endInput);
+    await u.type(endInput, "14:30");
+    await u.clear(breakInput);
+    await u.type(breakInput, "0");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/tối thiểu 30 phút|mind\. 30 Min\. Pause/i);
+
+    const submitButtons = screen.getAllByRole("button", { name: /Thêm ca trực|Schicht anlegen|Tạo ca trống/i });
+    const modalSubmit = submitButtons[submitButtons.length - 1] as HTMLButtonElement;
+    expect(modalSubmit.disabled).toBe(true);
+
+    // Increasing break to 30m clears blocker and enables submit cleanly
+    await u.clear(breakInput);
+    await u.type(breakInput, "30");
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(modalSubmit.disabled).toBe(false);
+
+    // Setting a past Europe/Berlin date triggers past-date blocker and disables submit
+    const yesterday = addCalendarDays(berlinDate(), -1);
+    await u.clear(dateInput);
+    await u.type(dateInput, yesterday);
+    const pastAlert = await screen.findByRole("alert");
+    expect(pastAlert.textContent).toMatch(/Europe\/Berlin|ngày đã qua|vergangene Tage/i);
+    expect(modalSubmit.disabled).toBe(true);
   });
 });

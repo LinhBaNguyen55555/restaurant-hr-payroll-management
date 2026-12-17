@@ -25,6 +25,8 @@ import {
   claimOpenShift,
   createRecurringShifts,
   createShiftTemplate,
+  updateShiftTemplate,
+  deleteShiftTemplate,
   deleteShiftWithReason,
   listClaimRequests,
   listOpenShifts,
@@ -530,6 +532,7 @@ export function SchedulingView({
       {shiftToEdit && (
         <EditShiftModal
           shift={shiftToEdit}
+          employees={employees}
           locations={locations.filter((l) => l.branchId === selectedBranchId && l.active)}
           onClose={() => setShiftToEdit(null)}
           onSuccess={(msg) => {
@@ -609,6 +612,96 @@ export function SchedulingView({
   );
 }
 
+function computeShiftClockMinutes(startHHmm: string, endHHmm: string, endsNextDay?: boolean): number {
+  if (!startHHmm || !endHHmm) return 0;
+  const [sh, sm] = startHHmm.split(":").map(Number);
+  const [eh, em] = endHHmm.split(":").map(Number);
+  if ([sh, sm, eh, em].some((n) => Number.isNaN(n))) return 0;
+  const startM = sh * 60 + sm;
+  let endM = eh * 60 + em;
+  if (endsNextDay || endM <= startM) endM += 1440;
+  return Math.max(0, endM - startM);
+}
+
+function isEmployeeMinorOnDate(dateOfBirth: string | null | undefined, workDate: string): boolean {
+  if (!dateOfBirth || !workDate) return false;
+  const [by, bm, bd] = dateOfBirth.slice(0, 10).split("-").map(Number);
+  const [wy, wm, wd] = workDate.slice(0, 10).split("-").map(Number);
+  if ([by, bm, bd, wy, wm, wd].some((n) => Number.isNaN(n))) return false;
+  let age = wy - by;
+  if (wm < bm || (wm === bm && wd < bd)) age -= 1;
+  return age < 18;
+}
+
+function findPastBerlinDateViolation(dateStr: string, vi: boolean): string | null {
+  if (!dateStr) return null;
+  const todayBerlin = berlinDate();
+  if (dateStr < todayBerlin) {
+    return vi
+      ? `Không thể xếp lịch cho ngày đã qua theo giờ Đức (${dateStr}; hôm nay tại Đức là ${todayBerlin}).`
+      : `Schichtplanung für vergangene Tage nicht möglich (${dateStr}; heute in Deutschland: ${todayBerlin}).`;
+  }
+  return null;
+}
+
+function findRecurringPastDateViolation(
+  startDate: string,
+  endDate: string,
+  daysOfWeek: number[],
+  vi: boolean,
+): string | null {
+  if (!startDate || !endDate || daysOfWeek.length === 0) return null;
+  const todayBerlin = berlinDate();
+  if (endDate < todayBerlin) return findPastBerlinDateViolation(endDate, vi);
+  let cur = startDate;
+  for (let i = 0; i < 95 && cur <= endDate; i += 1) {
+    const jsDay = new Date(`${cur}T12:00:00Z`).getUTCDay();
+    const isoDay = jsDay === 0 ? 7 : jsDay;
+    if (daysOfWeek.includes(isoDay) && cur < todayBerlin) {
+      return findPastBerlinDateViolation(cur, vi);
+    }
+    cur = addCalendarDays(cur, 1);
+  }
+  return null;
+}
+
+function findShiftBreakViolation(
+  durationMinutes: number,
+  breakMinutes: number,
+  isYouth: boolean,
+  vi: boolean,
+): string | null {
+  if (durationMinutes <= 0) return null;
+  if (!Number.isFinite(breakMinutes) || breakMinutes < 0 || breakMinutes >= durationMinutes) {
+    return vi ? "Thời lượng nghỉ giải lao không hợp lệ so với tổng giờ ca." : "Ungültige Pausenzeit für diese Schichtdauer.";
+  }
+  const net = Math.max(0, durationMinutes - breakMinutes);
+  if (isYouth) {
+    if (net > 360 && breakMinutes < 60) {
+      return vi
+        ? `Lao động vị thành niên làm việc trên 6 giờ bắt buộc nghỉ tối thiểu 60 phút (hiện tại: ${breakMinutes} phút).`
+        : `Jugendliche benötigen bei über 6 Std. Arbeitszeit mind. 60 Min. Pause (aktuell: ${breakMinutes} Min.).`;
+    }
+    if (net > 270 && breakMinutes < 30) {
+      return vi
+        ? `Lao động vị thành niên làm việc trên 4,5 giờ bắt buộc nghỉ tối thiểu 30 phút (hiện tại: ${breakMinutes} phút).`
+        : `Jugendliche benötigen bei über 4,5 Std. Arbeitszeit mind. 30 Min. Pause (aktuell: ${breakMinutes} Min.).`;
+    }
+    return null;
+  }
+  if (net > 540 && breakMinutes < 45) {
+    return vi
+      ? `Ca làm việc trên 9 giờ bắt buộc nghỉ tối thiểu 45 phút (hiện tại: ${breakMinutes} phút).`
+      : `Bei über 9 Std. Arbeitszeit sind mind. 45 Min. Pause vorgeschrieben (aktuell: ${breakMinutes} Min.).`;
+  }
+  if (net > 360 && breakMinutes < 30) {
+    return vi
+      ? `Ca làm việc trên 6 đến 9 giờ bắt buộc nghỉ tối thiểu 30 phút (hiện tại: ${breakMinutes} phút).`
+      : `Bei über 6 bis 9 Std. Arbeitszeit sind mind. 30 Min. Pause vorgeschrieben (aktuell: ${breakMinutes} Min.).`;
+  }
+  return null;
+}
+
 function ShiftTemplatesModal({
   branchId,
   templates,
@@ -630,27 +723,91 @@ function ShiftTemplatesModal({
   const [endsNextDay, setEndsNextDay] = useState(false);
   const [breakMins, setBreakMins] = useState(30);
   const [requiredHeadcount, setRequiredHeadcount] = useState(1);
+  const [editingTemplateId, setEditingTemplateId] = useState<number | null>(null);
+  const [confirmDeleteTemplateId, setConfirmDeleteTemplateId] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
+  const resetTemplateForm = () => {
+    setEditingTemplateId(null);
+    setTemplateCode("");
+    setTemplateName("");
+    setStartTime("10:00");
+    setEndTime("18:00");
+    setEndsNextDay(false);
+    setBreakMins(30);
+    setRequiredHeadcount(1);
+  };
+
+  const startEditTemplate = (tmpl: ShiftTemplate) => {
+    setEditingTemplateId(tmpl.templateId);
+    setTemplateCode(tmpl.templateCode);
+    setTemplateName(tmpl.templateName);
+    setStartTime(tmpl.localStartTime.slice(0, 5));
+    setEndTime(tmpl.localEndTime.slice(0, 5));
+    setEndsNextDay(Boolean(tmpl.endsNextDay));
+    setBreakMins(tmpl.defaultBreakMinutes ?? 0);
+    setRequiredHeadcount(tmpl.requiredHeadcount ?? 1);
+    setConfirmDeleteTemplateId(null);
+    setError("");
+  };
+
+  const handleDeleteTemplate = async (templateId: number) => {
     setBusy(true);
     setError("");
     try {
-      await createShiftTemplate({
-        branchId,
-        templateCode: templateCode.trim().toUpperCase(),
-        templateName: templateName.trim(),
-        localStartTime: startTime.length === 5 ? `${startTime}:00` : startTime,
-        localEndTime: endTime.length === 5 ? `${endTime}:00` : endTime,
-        endsNextDay,
-        defaultBreakMinutes: Number(breakMins),
-        requiredHeadcount: Number(requiredHeadcount) || 1,
-      });
-      setTemplateCode("");
-      setTemplateName("");
-      notify(vi ? "Đã tạo mẫu ca mới." : "Schichtvorlage angelegt.");
+      await deleteShiftTemplate(templateId);
+      setConfirmDeleteTemplateId(null);
+      if (editingTemplateId === templateId) {
+        resetTemplateForm();
+      }
+      notify(vi ? "Đã xóa mẫu ca." : "Schichtvorlage gelöscht.");
+      onCreated();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const templateBreakViolation = findShiftBreakViolation(
+    computeShiftClockMinutes(startTime, endTime, endsNextDay),
+    Number(breakMins),
+    false,
+    vi,
+  );
+
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setError("");
+    const formErr = findFormValidationError(e.currentTarget, vi);
+    if (formErr) {
+      setError(formErr);
+      return;
+    }
+    if (templateBreakViolation) {
+      setError(templateBreakViolation);
+      return;
+    }
+    setBusy(true);
+    const body = {
+      templateCode: templateCode.trim().toUpperCase(),
+      templateName: templateName.trim(),
+      localStartTime: startTime.length === 5 ? `${startTime}:00` : startTime,
+      localEndTime: endTime.length === 5 ? `${endTime}:00` : endTime,
+      endsNextDay,
+      defaultBreakMinutes: Number(breakMins),
+      requiredHeadcount: Number(requiredHeadcount) || 1,
+    };
+    try {
+      if (editingTemplateId != null) {
+        await updateShiftTemplate(editingTemplateId, body);
+        notify(vi ? "Đã cập nhật mẫu ca." : "Schichtvorlage aktualisiert.");
+      } else {
+        await createShiftTemplate({ branchId, ...body });
+        notify(vi ? "Đã tạo mẫu ca mới." : "Schichtvorlage angelegt.");
+      }
+      resetTemplateForm();
       onCreated();
     } catch (err) {
       setError((err as Error).message);
@@ -670,8 +827,12 @@ function ShiftTemplatesModal({
     >
       <div className="modal-body space-y-5">
         <ModalAlert tone="danger" message={error} onDismiss={() => setError("")} />
-        <form onSubmit={submit} className="ui-card space-y-3" style={{ background: "var(--surface-soft)" }}>
-          <h4 className="text-sm font-bold">{vi ? "Tạo mẫu ca mới" : "Neue Vorlage anlegen"}</h4>
+        <form onSubmit={submit} noValidate className="ui-card space-y-3" style={{ background: "var(--surface-soft)" }}>
+          <h4 className="text-sm font-bold">
+            {editingTemplateId != null
+              ? (vi ? "Chỉnh sửa mẫu ca" : "Schichtvorlage bearbeiten")
+              : (vi ? "Tạo mẫu ca mới" : "Neue Vorlage anlegen")}
+          </h4>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label htmlFor="tmpl-code" className="ui-field-label">{vi ? "Mã mẫu ca *" : "Kürzel *"}</label>
@@ -709,12 +870,22 @@ function ShiftTemplatesModal({
               <span>{vi ? "Ca qua đêm (kết thúc vào ngày hôm sau)" : "Über Nacht (endet am Folgetag)"}</span>
             </label>
           </div>
-          <div className="flex justify-end">
-            <button type="submit" disabled={busy} className="ui-btn ui-btn-primary ui-btn-sm">
-              <Plus size={14} />
-              {vi ? "Lưu mẫu ca" : "Vorlage speichern"}
+          <div className="flex justify-end gap-2">
+            {editingTemplateId != null && (
+              <button type="button" disabled={busy} onClick={resetTemplateForm} className="ui-btn ui-btn-secondary ui-btn-sm">
+                {t("ui.cancel", "Abbrechen")}
+              </button>
+            )}
+            <button type="submit" disabled={busy || Boolean(templateBreakViolation)} className="ui-btn ui-btn-primary ui-btn-sm">
+              {editingTemplateId != null ? <Pencil size={13} /> : <Plus size={14} />}
+              {editingTemplateId != null ? t("ui.save", "Speichern") : (vi ? "Lưu mẫu ca" : "Vorlage speichern")}
             </button>
           </div>
+          {templateBreakViolation && (
+            <div role="alert" className="ui-alert ui-alert-danger text-xs">
+              {templateBreakViolation}
+            </div>
+          )}
         </form>
 
         <div className="space-y-2">
@@ -722,16 +893,76 @@ function ShiftTemplatesModal({
             <EmptyPanel icon={Clock} title={vi ? "Chưa có mẫu ca nào" : "Noch keine Schichtvorlagen"} />
           ) : (
             templates.map((tmpl) => (
-              <div key={tmpl.templateId} className="ui-card flex items-center justify-between gap-3">
-                <div>
-                  <div className="font-bold text-sm">
-                    {tmpl.templateName} <span className="font-mono text-xs ml-1" style={{ color: "var(--muted)" }}>({tmpl.templateCode})</span>
+              <div key={tmpl.templateId} className="ui-card space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="font-bold text-sm">
+                      {tmpl.templateName} <span className="font-mono text-xs ml-1" style={{ color: "var(--muted)" }}>({tmpl.templateCode})</span>
+                    </div>
+                    <div className="text-xs mt-0.5 font-mono" style={{ color: "var(--muted)" }}>
+                      {tmpl.localStartTime.slice(0, 5)} – {tmpl.localEndTime.slice(0, 5)}
+                      {tmpl.endsNextDay ? " (+1)" : ""} · {tmpl.defaultBreakMinutes}m {vi ? "nghỉ" : "Pause"} · Min. {tmpl.requiredHeadcount ?? 1} {vi ? "người" : "Pers."}
+                    </div>
                   </div>
-                  <div className="text-xs mt-0.5 font-mono" style={{ color: "var(--muted)" }}>
-                    {tmpl.localStartTime.slice(0, 5)} – {tmpl.localEndTime.slice(0, 5)}
-                    {tmpl.endsNextDay ? " (+1)" : ""} · {tmpl.defaultBreakMinutes}m {vi ? "nghỉ" : "Pause"} · Min. {tmpl.requiredHeadcount ?? 1} {vi ? "người" : "Pers."}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      aria-label={vi ? `Chỉnh sửa mẫu ca ${tmpl.templateCode}` : `Vorlage ${tmpl.templateCode} bearbeiten`}
+                      onClick={() => startEditTemplate(tmpl)}
+                      className="ui-btn ui-btn-secondary ui-btn-sm"
+                    >
+                      <Pencil size={13} />
+                      {t("ui.edit", "Bearbeiten")}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      aria-label={vi ? `Xóa mẫu ca ${tmpl.templateCode}` : `Vorlage ${tmpl.templateCode} löschen`}
+                      onClick={() => {
+                        setError("");
+                        setConfirmDeleteTemplateId((cur) => (cur === tmpl.templateId ? null : tmpl.templateId));
+                      }}
+                      className="ui-btn ui-btn-secondary ui-btn-sm"
+                      style={{ color: "#b4473a", borderColor: "rgba(180, 71, 58, 0.28)" }}
+                    >
+                      <Trash2 size={14} />
+                      {vi ? "Xóa" : "Löschen"}
+                    </button>
                   </div>
                 </div>
+                {confirmDeleteTemplateId === tmpl.templateId && (
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs"
+                    style={{ background: "rgba(180, 71, 58, 0.08)", border: "1px solid rgba(180, 71, 58, 0.25)" }}
+                  >
+                    <span style={{ color: "#9c362a", fontWeight: 500 }}>
+                      {vi
+                        ? `Xác nhận xóa mẫu ca ${tmpl.templateName} (${tmpl.templateCode})? Các ca đã xếp theo mẫu vẫn được giữ nguyên.`
+                        : `Schichtvorlage ${tmpl.templateName} (${tmpl.templateCode}) löschen?`}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setConfirmDeleteTemplateId(null)}
+                        className="ui-btn ui-btn-secondary ui-btn-sm"
+                      >
+                        {t("ui.cancel", "Abbrechen")}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleDeleteTemplate(tmpl.templateId)}
+                        className="ui-btn ui-btn-sm"
+                        style={{ background: "#b4473a", color: "#fff", border: "1px solid #9c362a" }}
+                      >
+                        <Trash2 size={14} />
+                        {vi ? "Xác nhận xóa" : "Endgültig löschen"}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             ))
           )}
@@ -791,12 +1022,29 @@ function AddShiftModal({
     }
   };
 
+  const selectedEmp = employees.find((emp) => emp.employeeId === employeeId);
+  const pastDateViolation = findPastBerlinDateViolation(shiftDate, vi);
+  const breakViolation = findShiftBreakViolation(
+    computeShiftClockMinutes(startTime, endTime, endTime < startTime),
+    Number(breakMinutes),
+    isEmployeeMinorOnDate(selectedEmp?.dateOfBirth, shiftDate),
+    vi,
+  );
+
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError("");
     const validationErr = findFormValidationError(e.currentTarget, vi);
     if (validationErr) {
       setError(validationErr);
+      return;
+    }
+    if (pastDateViolation) {
+      setError(pastDateViolation);
+      return;
+    }
+    if (breakViolation) {
+      setError(breakViolation);
       return;
     }
     setBusy(true);
@@ -883,7 +1131,7 @@ function AddShiftModal({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label htmlFor="shift-shiftDate" className="ui-field-label">{vi ? "Ngày *" : "Datum *"}</label>
-              <input id="shift-shiftDate" type="date" required value={shiftDate} onChange={(e) => setShiftDate(e.target.value)} className="ui-input w-full" />
+              <input id="shift-shiftDate" type="date" required min={berlinDate()} value={shiftDate} onChange={(e) => setShiftDate(e.target.value)} className="ui-input w-full" />
             </div>
             <div>
               <label htmlFor="shift-startTime" className="ui-field-label">{vi ? "Bắt đầu *" : "Beginn *"}</label>
@@ -899,15 +1147,20 @@ function AddShiftModal({
             <label htmlFor="shift-breakMinutes" className="ui-field-label">{vi ? "Nghỉ giải lao (phút)" : "Pause (Minuten)"}</label>
             <input id="shift-breakMinutes" type="number" min="0" step="5" value={breakMinutes} onChange={(e) => setBreakMinutes(Number(e.target.value))} className="ui-input w-full" />
             <p className="ui-field-hint">
-              {vi ? "Ca >6h nghỉ tối thiểu 30m; >9h nghỉ tối thiểu 45m." : ">6 Std. mind. 30 Min., >9 Std. mind. 45 Min. Pause."}
+              {vi ? "Ca >6h bắt buộc nghỉ tối thiểu 30m; >9h bắt buộc nghỉ tối thiểu 45m." : ">6 Std. mind. 30 Min., >9 Std. mind. 45 Min. Pause Pflicht."}
             </p>
+            {(pastDateViolation || breakViolation) && (
+              <div role="alert" className="ui-alert ui-alert-danger text-xs mt-2">
+                {pastDateViolation || breakViolation}
+              </div>
+            )}
           </div>
         </div>
         <div className="modal-footer">
           <button type="button" onClick={requestClose} disabled={busy} className="ui-btn ui-btn-secondary">
             {t("ui.cancel")}
           </button>
-          <button type="submit" disabled={busy} className="ui-btn ui-btn-primary">
+          <button type="submit" disabled={busy || Boolean(breakViolation) || Boolean(pastDateViolation)} className="ui-btn ui-btn-primary">
             <Plus size={15} />
             {busy ? t("ui.saving") : (employeeId === 0 ? (vi ? "Tạo ca trống" : "Offene Schicht anlegen") : t("sched.add_shift"))}
           </button>
@@ -1038,6 +1291,7 @@ function ShiftSwapCenterModal({
   const [openShifts, setOpenShifts] = useState<Shift[]>([]);
   const [claimRequests, setClaimRequests] = useState<ShiftClaimRequest[]>([]);
   const [claimNote, setClaimNote] = useState("");
+  const [offeredShiftId, setOfferedShiftId] = useState<number>(0);
   const [sourceShiftId, setSourceShiftId] = useState<number>(shifts[0]?.shiftId ?? 0);
   const [targetEmployeeId, setTargetEmployeeId] = useState<number>(0);
   const [colleagues, setColleagues] = useState<Array<{ employeeId: number; displayName: string }>>([]);
@@ -1091,9 +1345,17 @@ function ShiftSwapCenterModal({
     };
   }, [sourceShiftId]);
 
-  const handleRequestSwap = async (e: FormEvent) => {
+  const handleRequestSwap = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!sourceShiftId || !targetEmployeeId) return;
+    const validationErr = findFormValidationError(e.currentTarget, vi);
+    if (validationErr) {
+      setError(validationErr);
+      return;
+    }
+    if (!sourceShiftId || !targetEmployeeId) {
+      setError(vi ? "Vui lòng chọn ca làm việc và đồng nghiệp muốn đổi." : "Bitte Schicht und Tauschpartner wählen.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -1157,15 +1419,45 @@ function ShiftSwapCenterModal({
         {modalTab === "open" ? (
           <div className="space-y-4">
             {selfEmployeeId != null && (
-              <div className="space-y-2">
-                <h4 className="text-sm font-bold">{vi ? "Ca trống đang mở (đăng ký nhận ca)" : "Verfügbare offene Schichten"}</h4>
-                <input
-                  type="text"
-                  value={claimNote}
-                  onChange={(e) => setClaimNote(e.target.value)}
-                  placeholder={vi ? "Ghi chú đăng ký nhận ca (tùy chọn)..." : "Notiz zur Übernahme (optional)..."}
-                  className="ui-input w-full text-xs"
-                />
+              <div className="space-y-2.5">
+                <h4 className="text-sm font-bold">{vi ? "Ca trống đang mở (nhận thêm hoặc đổi ca)" : "Verfügbare offene Schichten"}</h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label htmlFor="claim-offered-shift" className="ui-field-label">
+                      {vi ? "Đổi từ ca của bạn (nếu muốn trả ca cũ về sàn)" : "Eigene Schicht zum Tausch (optional)"}
+                    </label>
+                    <select
+                      id="claim-offered-shift"
+                      value={offeredShiftId}
+                      onChange={(e) => setOfferedShiftId(Number(e.target.value))}
+                      className="ui-select w-full text-xs"
+                    >
+                      <option value={0}>
+                        {vi ? "Nhận thêm ca (không trả ca nào)" : "Zusätzlich übernehmen (kein Tausch)"}
+                      </option>
+                      {shifts
+                        .filter((s) => s.status === "PUBLISHED" && berlinDate(s.plannedStartUtc) >= berlinDate())
+                        .map((s) => (
+                          <option key={s.shiftId} value={s.shiftId}>
+                            {vi ? "Đổi ca:" : "Tauschen gegen:"} {berlinDate(s.plannedStartUtc)} ({berlinTime(s.plannedStartUtc)}–{berlinTime(s.plannedEndUtc)})
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="claim-note-input" className="ui-field-label">
+                      {vi ? "Ghi chú đăng ký / đổi ca (tùy chọn)" : "Notiz (optional)"}
+                    </label>
+                    <input
+                      id="claim-note-input"
+                      type="text"
+                      value={claimNote}
+                      onChange={(e) => setClaimNote(e.target.value)}
+                      placeholder={vi ? "VD: Xin đổi ca Chủ nhật sang Thứ 7..." : "Notiz zur Übernahme (optional)..."}
+                      className="ui-input w-full text-xs"
+                    />
+                  </div>
+                </div>
                 {openShifts.length === 0 ? (
                   <EmptyPanel icon={Clock} title={vi ? "Hiện không có ca trống nào" : "Aktuell keine offenen Schichten"} />
                 ) : (
@@ -1186,9 +1478,14 @@ function ShiftSwapCenterModal({
                           setBusy(true);
                           setError("");
                           try {
-                            await claimOpenShift(os.shiftId, claimNote.trim() || undefined);
-                            notify(vi ? "Đã gửi yêu cầu nhận ca trống (chờ Quản lý duyệt)." : "Übernahmeanfrage gesendet.");
+                            await claimOpenShift(os.shiftId, claimNote.trim() || undefined, offeredShiftId || null);
+                            notify(
+                              offeredShiftId > 0
+                                ? (vi ? "Đã gửi yêu cầu đổi sang ca trống (chờ Quản lý duyệt)." : "Tauschanfrage auf offene Schicht gesendet.")
+                                : (vi ? "Đã gửi yêu cầu nhận ca trống (chờ Quản lý duyệt)." : "Übernahmeanfrage gesendet."),
+                            );
                             setClaimNote("");
+                            setOfferedShiftId(0);
                             setReloadTick((n) => n + 1);
                             onSuccess();
                           } catch (err) {
@@ -1199,7 +1496,9 @@ function ShiftSwapCenterModal({
                         }}
                         className="ui-btn ui-btn-primary ui-btn-sm"
                       >
-                        {vi ? "Đăng ký nhận ca" : "Schicht übernehmen"}
+                        {offeredShiftId > 0
+                          ? (vi ? "Xin đổi sang ca này" : "Gegen diese Schicht tauschen")
+                          : (vi ? "Đăng ký nhận ca" : "Schicht übernehmen")}
                       </button>
                     </div>
                   ))
@@ -1208,7 +1507,7 @@ function ShiftSwapCenterModal({
             )}
 
             <div className="space-y-2">
-              <h4 className="text-sm font-bold">{vi ? "Danh sách yêu cầu nhận ca" : "Übernahmeanfragen"}</h4>
+              <h4 className="text-sm font-bold">{vi ? "Danh sách yêu cầu nhận / đổi ca trống" : "Übernahme- & Tauschanfragen"}</h4>
               {claimRequests.length === 0 ? (
                 <EmptyPanel icon={RefreshCw} title={vi ? "Chưa có yêu cầu nhận ca" : "Keine Übernahmeanfragen"} />
               ) : (
@@ -1219,11 +1518,29 @@ function ShiftSwapCenterModal({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <b className="text-sm">
                           {cr.employeeName || `#${cr.employeeId}`} → {vi ? `Ca #${cr.shiftId}` : `Schicht #${cr.shiftId}`}
+                          {cr.plannedStartUtc && cr.plannedEndUtc
+                            ? ` (${berlinDate(cr.plannedStartUtc)} · ${berlinTime(cr.plannedStartUtc)}–${berlinTime(cr.plannedEndUtc)})`
+                            : ""}
                         </b>
                         <StatusBadge tone={cr.status === "APPROVED" ? "success" : cr.status === "REJECTED" ? "danger" : "warn"}>
                           {cr.status}
                         </StatusBadge>
                       </div>
+                      {cr.offeredShiftId != null && (
+                        <div
+                          className="rounded-lg px-2.5 py-1.5 text-xs"
+                          style={{ background: "rgba(31, 92, 68, 0.08)", border: "1px solid rgba(31, 92, 68, 0.22)" }}
+                        >
+                          {vi ? "Đổi từ ca:" : "Tausch gegen:"}{" "}
+                          <strong>
+                            #{cr.offeredShiftId}
+                            {cr.offeredStartUtc && cr.offeredEndUtc
+                              ? ` (${berlinDate(cr.offeredStartUtc)} · ${berlinTime(cr.offeredStartUtc)}–${berlinTime(cr.offeredEndUtc)})`
+                              : ""}
+                          </strong>{" "}
+                          — {vi ? "nếu duyệt sẽ trả ca này về sàn ca trống." : "wird bei Genehmigung wieder freigegeben."}
+                        </div>
+                      )}
                       {cr.note && <div className="text-xs" style={{ color: "var(--muted)" }}>{cr.note}</div>}
                       {canReview && cr.status === "PENDING_MANAGER" && !isSelfClaim && (
                         <div className="flex flex-wrap items-center gap-2 pt-2 border-t" style={{ borderColor: "var(--line)" }}>
@@ -1235,7 +1552,11 @@ function ShiftSwapCenterModal({
                               setError("");
                               try {
                                 await approveClaimRequest(cr.claimId, vi ? "Đủ điều kiện nhận ca" : "Geprüft");
-                                notify(vi ? "Đã duyệt nhận ca & tự động từ chối yêu cầu cạnh tranh." : "Übernahme genehmigt.");
+                                notify(
+                                  cr.offeredShiftId != null
+                                    ? (vi ? "Đã duyệt đổi ca & trả ca cũ về sàn ca trống." : "Schichttausch genehmigt.")
+                                    : (vi ? "Đã duyệt nhận ca & tự động từ chối yêu cầu cạnh tranh." : "Übernahme genehmigt."),
+                                );
                                 setReloadTick((n) => n + 1);
                                 onSuccess();
                               } catch (err) {
@@ -1246,7 +1567,7 @@ function ShiftSwapCenterModal({
                             }}
                             className="ui-btn ui-btn-primary ui-btn-sm"
                           >
-                            <CheckCircle2 size={14} /> {vi ? "Duyệt giao ca" : "Genehmigen"}
+                            <CheckCircle2 size={14} /> {cr.offeredShiftId != null ? (vi ? "Duyệt đổi ca" : "Tausch genehmigen") : (vi ? "Duyệt giao ca" : "Genehmigen")}
                           </button>
                           <button
                             type="button"
@@ -1279,7 +1600,7 @@ function ShiftSwapCenterModal({
         ) : (
         <>
         {shifts.length > 0 && (
-          <form onSubmit={handleRequestSwap} className="ui-card space-y-3" style={{ background: "var(--surface-soft)" }}>
+          <form noValidate onSubmit={handleRequestSwap} className="ui-card space-y-3" style={{ background: "var(--surface-soft)" }}>
             <h4 className="text-sm font-bold">{t("sched.swap_request")}</h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
@@ -1394,12 +1715,21 @@ function RecurringShiftsModal({
   const [templateId, setTemplateId] = useState<number>(templates[0]?.templateId ?? 0);
   const [employeeId, setEmployeeId] = useState<number>(employees[0]?.employeeId ?? 0);
   const [workLocationId, setWorkLocationId] = useState<string>(locations[0]?.id ?? "");
-  const [startDate, setStartDate] = useState(weekStart);
-  const [endDate, setEndDate] = useState(() => addCalendarDays(weekStart, 13));
+  const berlinToday = berlinDate();
+  const [startDate, setStartDate] = useState(() => {
+    const weekEnd = addCalendarDays(weekStart, 6);
+    return weekStart < berlinToday && weekEnd >= berlinToday ? berlinToday : weekStart;
+  });
+  const [endDate, setEndDate] = useState(() => {
+    const defaultEnd = addCalendarDays(weekStart, 13);
+    const minStart = weekStart < berlinToday && addCalendarDays(weekStart, 6) >= berlinToday ? berlinToday : weekStart;
+    return defaultEnd < minStart ? minStart : defaultEnd;
+  });
   const [daysOfWeek, setDaysOfWeek] = useState<number[]>([1, 3, 5]);
   const [headcount, setHeadcount] = useState(1);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const recurringPastViolation = findRecurringPastDateViolation(startDate, endDate, daysOfWeek, vi);
 
   const dayLabels = vi
     ? [
@@ -1416,6 +1746,10 @@ function RecurringShiftsModal({
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!templateId || daysOfWeek.length === 0) return;
+    if (recurringPastViolation) {
+      setError(recurringPastViolation);
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -1476,11 +1810,11 @@ function RecurringShiftsModal({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="ui-field-label">{vi ? "Từ ngày" : "Von"}</label>
-              <input type="date" required value={startDate} onChange={(e) => setStartDate(e.target.value)} className="ui-input w-full" />
+              <input type="date" required min={berlinToday} value={startDate} onChange={(e) => setStartDate(e.target.value)} className="ui-input w-full" />
             </div>
             <div>
               <label className="ui-field-label">{vi ? "Đến ngày" : "Bis"}</label>
-              <input type="date" required min={startDate} value={endDate} onChange={(e) => setEndDate(e.target.value)} className="ui-input w-full" />
+              <input type="date" required min={startDate >= berlinToday ? startDate : berlinToday} value={endDate} onChange={(e) => setEndDate(e.target.value)} className="ui-input w-full" />
             </div>
             <div>
               <label className="ui-field-label">{vi ? "Số suất/ngày (nếu ca trống)" : "Anzahl je Tag"}</label>
@@ -1505,10 +1839,15 @@ function RecurringShiftsModal({
               })}
             </div>
           </div>
+          {recurringPastViolation && (
+            <div role="alert" className="ui-alert ui-alert-danger text-xs">
+              {recurringPastViolation}
+            </div>
+          )}
         </div>
         <div className="modal-footer">
           <button type="button" onClick={onClose} className="ui-btn ui-btn-secondary">{t("ui.cancel")}</button>
-          <button type="submit" disabled={busy || !templateId || daysOfWeek.length === 0} className="ui-btn ui-btn-primary">
+          <button type="submit" disabled={busy || !templateId || daysOfWeek.length === 0 || Boolean(recurringPastViolation)} className="ui-btn ui-btn-primary">
             {busy ? t("ui.saving") : (vi ? "Sinh lịch ca lặp" : "Serienschichten anlegen")}
           </button>
         </div>
@@ -1519,11 +1858,13 @@ function RecurringShiftsModal({
 
 function EditShiftModal({
   shift,
+  employees,
   locations,
   onClose,
   onSuccess,
 }: {
   shift: Shift;
+  employees: EmployeeDto[];
   locations: WorkLocation[];
   onClose: () => void;
   onSuccess: (msg: string) => void;
@@ -1540,12 +1881,28 @@ function EditShiftModal({
   const [error, setError] = useState("");
 
   const isPublished = shift.status === "PUBLISHED";
+  const shiftEmp = employees.find((emp) => emp.employeeId === shift.employeeId);
+  const pastDateViolation = findPastBerlinDateViolation(workDate, vi);
+  const breakViolation = findShiftBreakViolation(
+    computeShiftClockMinutes(startTime, endTime, endTime < startTime),
+    Number(breakMinutes),
+    isEmployeeMinorOnDate(shiftEmp?.dateOfBirth, workDate),
+    vi,
+  );
 
   const handleSave = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const validationErr = findFormValidationError(e.currentTarget, vi);
     if (validationErr) {
       setError(validationErr);
+      return;
+    }
+    if (pastDateViolation) {
+      setError(pastDateViolation);
+      return;
+    }
+    if (breakViolation) {
+      setError(breakViolation);
       return;
     }
     if (isPublished && changeReason.trim().length < 5) {
@@ -1604,7 +1961,7 @@ function EditShiftModal({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="ui-field-label">{vi ? "Ngày" : "Datum"}</label>
-              <input type="date" required value={workDate} onChange={(e) => setWorkDate(e.target.value)} className="ui-input w-full" />
+              <input type="date" required min={berlinDate()} value={workDate} onChange={(e) => setWorkDate(e.target.value)} className="ui-input w-full" />
             </div>
             <div>
               <label className="ui-field-label">{vi ? "Bắt đầu" : "Beginn"}</label>
@@ -1632,6 +1989,11 @@ function EditShiftModal({
               </div>
             )}
           </div>
+          {(pastDateViolation || breakViolation) && (
+            <div role="alert" className="ui-alert ui-alert-danger text-xs">
+              {pastDateViolation || breakViolation}
+            </div>
+          )}
           <div>
             <label className="ui-field-label">
               {isPublished ? (vi ? "Lý do thay đổi/hủy *" : "Änderungsgrund *") : (vi ? "Lý do (tùy chọn)" : "Notiz (optional)")}
@@ -1650,7 +2012,7 @@ function EditShiftModal({
           <button type="button" disabled={busy} onClick={() => void handleCancelShift()} className="ui-btn ui-btn-danger">
             {vi ? "Hủy ca này" : "Schicht stornieren"}
           </button>
-          <button type="submit" disabled={busy} className="ui-btn ui-btn-primary">
+          <button type="submit" disabled={busy || Boolean(breakViolation) || Boolean(pastDateViolation)} className="ui-btn ui-btn-primary">
             {busy ? t("ui.saving") : (vi ? "Lưu cập nhật" : "Änderung speichern")}
           </button>
         </div>

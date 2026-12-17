@@ -216,15 +216,21 @@
 .ops-search {
   color: var(--muted);
 }
+.ops-search svg {
+  flex-shrink: 0;
+}
 .ops-search input {
   min-width: 0;
-  width: 180px;
+  width: 220px;
+  max-width: 100%;
   color: var(--ink);
   background: transparent;
   border: 0;
+  outline: none;
 }
 .ops-search:focus-within {
-  outline: 2px solid var(--ops-accent);
+  border-color: var(--green);
+  box-shadow: 0 0 0 3px var(--green-soft);
 }
 .ops-table-scroll {
   max-width: 100%;

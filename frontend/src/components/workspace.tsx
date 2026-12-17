@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { findFormValidationError } from "../lib/form-validation";
 import { motion } from "motion/react";
 import { spring } from "@animate-ui/react/utils/motion";
@@ -50,8 +50,9 @@ import {
 import type { Page } from "../App";
 import type { Editor } from "./editor";
 import { EditButton, Empty, Modal, Press, Scene, Status } from "./experience";
+import { PasswordInput } from "./ui/password-input";
 import { MfaGate } from "./auth";
-import { useI18n } from "../lib/i18n-data";
+import { roleTranslations, useI18n } from "../lib/i18n-data";
 import { formatPosition } from "../lib/positions";
 
 export function Overview({
@@ -622,7 +623,7 @@ export function OrganizationTree({
                                 {loc.stateCode}
                               </span>
                               <span className="pill" style={{ marginLeft: 6, fontSize: 10 }}>
-                                GPS {loc.geofenceRadiusMeters ?? 150}m · {loc.geofenceMode ?? "WARN_ONLY"}
+                                GPS {loc.geofenceRadiusMeters ?? 150}m · {loc.geofenceMode === "STRICT" ? (lang === "vi" ? "Chặn nghiêm ngặt" : "Strikt") : (lang === "vi" ? "Chỉ cảnh báo" : "Nur Warnung")}
                               </span>
                             </div>
                           </div>
@@ -1447,8 +1448,8 @@ export function SodModal({
                 <AlertTriangle size={18} />
                 <b>
                   {lang === "vi"
-                    ? "1. Cấm kiêm nhiệm Tính lương & Phê duyệt chi trả (SOD-01)"
-                    : "1. Trennung Abrechnung & Auszahlung (SOD-01)"}
+                    ? "1. Cấm kiêm nhiệm tính lương và phê duyệt chi trả"
+                    : "1. Trennung Abrechnung & Auszahlung"}
                 </b>
               </div>
               <p
@@ -1460,8 +1461,8 @@ export function SodModal({
                 }}
               >
                 {lang === "vi"
-                  ? "Không cho phép một tài khoản đồng thời mang vai trò PAYROLL_OFFICER và FINANCE_APPROVER. Backend chặn trực tiếp khi tạo hoặc cập nhật tài khoản (HTTP 400 Bad Request)."
-                  : "Ein Konto darf nicht gleichzeitig die Rollen PAYROLL_OFFICER und FINANCE_APPROVER besitzen. Backend blockiert dies mit HTTP 400 Bad Request."}
+                  ? `Không cho phép một tài khoản đồng thời mang vai trò ${roleTranslations.PAYROLL_OFFICER.vi} và ${roleTranslations.FINANCE_APPROVER.vi}. Hệ thống chặn trực tiếp khi tạo hoặc cập nhật tài khoản.`
+                  : `Ein Konto darf nicht gleichzeitig die Rollen ${roleTranslations.PAYROLL_OFFICER.de} und ${roleTranslations.FINANCE_APPROVER.de} besitzen.`}
               </p>
             </div>
 
@@ -1485,8 +1486,8 @@ export function SodModal({
                 <ShieldAlert size={18} />
                 <b>
                   {lang === "vi"
-                    ? "2. Tách biệt Quản trị tài khoản và Dữ liệu tiền lương (SOD-02)"
-                    : "2. Trennung Administration & Gehaltsdaten (SOD-02)"}
+                    ? "2. Tách biệt quản trị tài khoản và dữ liệu tiền lương"
+                    : "2. Trennung Administration & Gehaltsdaten"}
                 </b>
               </div>
               <p
@@ -1498,8 +1499,8 @@ export function SodModal({
                 }}
               >
                 {lang === "vi"
-                  ? "Vai trò SYSTEM_ADMIN chỉ quản lý danh tính và hạ tầng, không mặc nhiên có quyền đọc hoặc thao tác dữ liệu tiền lương nhạy cảm của người lao động."
-                  : "SYSTEM_ADMIN verwaltet Konten und Berechtigungen, hat jedoch keinen automatischen Zugriff auf Gehalts- und Abrechnungsdaten."}
+                  ? `Vai trò ${roleTranslations.SYSTEM_ADMIN.vi} chỉ quản lý danh tính và hạ tầng, không mặc nhiên có quyền đọc hoặc thao tác dữ liệu tiền lương nhạy cảm của người lao động.`
+                  : `${roleTranslations.SYSTEM_ADMIN.de} verwaltet Konten und Berechtigungen, hat jedoch keinen automatischen Zugriff auf Gehaltsdaten.`}
               </p>
             </div>
 
@@ -1523,8 +1524,8 @@ export function SodModal({
                 <AlertTriangle size={18} />
                 <b>
                   {lang === "vi"
-                    ? "3. Không tự phê duyệt chấm công cá nhân (SOD-03)"
-                    : "3. Keine Selbstfreigabe eigener Zeiten (SOD-03)"}
+                    ? "3. Không tự phê duyệt chấm công cá nhân"
+                    : "3. Keine Selbstfreigabe eigener Zeiten"}
                 </b>
               </div>
               <p
@@ -1536,7 +1537,7 @@ export function SodModal({
                 }}
               >
                 {lang === "vi"
-                  ? "Quản lý nhà hàng (RESTAURANT_MANAGER) không được tự phê duyệt bảng chấm công hoặc giờ làm việc cá nhân của mình; bắt buộc cấp quản lý khác hoặc HR phê duyệt."
+                  ? `${roleTranslations.RESTAURANT_MANAGER.vi} không được tự phê duyệt bảng chấm công hoặc giờ làm việc cá nhân của mình; bắt buộc cấp quản lý khác hoặc ${roleTranslations.HR_OFFICER.vi} phê duyệt.`
                   : "Leitungskräfte dürfen eigene Arbeitszeiten nicht selbst genehmigen (Vier-Augen-Prinzip)."}
               </p>
             </div>
@@ -1561,8 +1562,8 @@ export function SodModal({
                 <Info size={18} />
                 <b>
                   {lang === "vi"
-                    ? "4. Cấm điều chuyển xuyên pháp nhân không hợp đồng (SOD-04)"
-                    : "4. Keine unzulässige konzernübergreifende Versetzung (SOD-04)"}
+                    ? "4. Cấm điều chuyển xuyên pháp nhân không hợp đồng"
+                    : "4. Keine unzulässige konzernübergreifende Versetzung"}
                 </b>
               </div>
               <p
@@ -1574,7 +1575,7 @@ export function SodModal({
                 }}
               >
                 {lang === "vi"
-                  ? "Hệ thống kiểm tra tính đồng nhất của pháp nhân sở hữu (LegalEntityId) giữa chi nhánh gốc và chi nhánh đích. Nếu khác pháp nhân, hệ thống chặn với thông báo yêu cầu ký hợp đồng mới."
+                  ? "Hệ thống kiểm tra tính đồng nhất của pháp nhân sở hữu giữa chi nhánh gốc và chi nhánh đích. Nếu khác pháp nhân, hệ thống chặn với thông báo yêu cầu ký hợp đồng mới."
                   : "Versetzungen zwischen verschiedenen Rechtseinheiten erfordern einen neuen Arbeitsvertrag und werden vom Backend abgewiesen."}
               </p>
             </div>
@@ -1599,8 +1600,8 @@ export function SodModal({
                 <Info size={18} />
                 <b>
                   {lang === "vi"
-                    ? "5. Chống trùng lặp thời gian quản lý chi nhánh (SOD-05)"
-                    : "5. Eindeutige Leitungszuordnung (SOD-05)"}
+                    ? "5. Chống trùng lặp thời gian quản lý chi nhánh"
+                    : "5. Eindeutige Leitungszuordnung"}
                 </b>
               </div>
               <p
@@ -1878,7 +1879,7 @@ export function BranchDetails({
                   <b>{l.name}</b>
                   <p>{l.address}</p>
                   <small>
-                    {data.states[l.stateCode]} · {l.timezone} · GPS {l.geofenceRadiusMeters ?? 150}m ({l.geofenceMode ?? "WARN_ONLY"})
+                    {data.states[l.stateCode]} · {l.timezone} · GPS {l.geofenceRadiusMeters ?? 150}m ({l.geofenceMode === "STRICT" ? (lang === "vi" ? "Chặn nghiêm ngặt" : "Strikt") : (lang === "vi" ? "Chỉ cảnh báo" : "Nur Warnung")})
                   </small>
                   <Status active={l.active} />
                 </div>
@@ -2065,6 +2066,7 @@ export function Security({
     uri: string;
   } | null>(null);
   const [rotationBusy, setRotationBusy] = useState(false);
+  const mfaPwId = useId();
   const load = useCallback(
     () =>
       api<Session[]>("/auth/sessions")
@@ -2307,16 +2309,16 @@ export function Security({
             }}
           >
             <div className="modal-body">
-              <label className="field">
-                <span>{lang === "vi" ? "Mật khẩu hiện tại" : "Aktuelles Passwort"}</span>
-                <input
+              <div className="field">
+                <label htmlFor={mfaPwId}>{lang === "vi" ? "Mật khẩu hiện tại" : "Aktuelles Passwort"}</label>
+                <PasswordInput
+                  id={mfaPwId}
                   name="password"
-                  type="password"
                   autoComplete="current-password"
                   maxLength={72}
                   required
                 />
-              </label>
+              </div>
               <label className="field">
                 <span>
                   {lang === "vi"

@@ -13,6 +13,12 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import java.io.ByteArrayOutputStream;
+import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
+import java.security.*;
+import java.security.interfaces.ECPublicKey;
+import java.security.spec.ECGenParameterSpec;
 import java.time.*;
 import java.util.*;
 import org.junit.jupiter.api.*;
@@ -1053,25 +1059,32 @@ class PlatformIntegrationTests {
       "branchId", branch.id, "legalEntityId", branch.legalEntityId, "employeeCode", "MUSCHG-1",
       "firstName", "Lena", "lastName", "Keller", "dateOfBirth", "1996-05-01", "hireDate", "2026-01-01", "hourlyWage", 14.50
     ))).get("employeeId").asLong();
+    LocalDate futureMuSchDay = LocalDate.now(ZoneId.of("Europe/Berlin")).plusDays(3);
     mvc.perform(submit("/api/v1/workforce/employees/" + pregnantEmpId + "/restrictions", hrSession, Map.of(
-      "restrictionType", "MATERNITY_PROTECTION", "validFrom", "2026-11-01",
+      "restrictionType", "MATERNITY_PROTECTION", "validFrom", futureMuSchDay.minusDays(5).toString(),
       "allowNightShift", false, "allowSunday", false, "schedulingRuleSummary", "MuSchG §5"
     ))).andExpect(status().isOk());
-    // Ending at 20:30 Berlin (19:30 UTC) violates MuSchG night work ban (>= 20:00)
+    // Ending at 20:30 Berlin violates MuSchG night work ban (>= 20:00)
+    Instant muSchStart = futureMuSchDay.atTime(13, 0).atZone(ZoneId.of("Europe/Berlin")).toInstant();
+    Instant muSchEnd = futureMuSchDay.atTime(20, 30).atZone(ZoneId.of("Europe/Berlin")).toInstant();
     mvc.perform(submit("/api/v1/scheduling/shifts", manager, Map.of(
       "branchId", branch.id, "employeeId", pregnantEmpId,
-      "start", "2026-11-10T12:00:00Z", "end", "2026-11-10T19:30:00Z", "breakMinutes", 30
+      "start", muSchStart.toString(), "end", muSchEnd.toString(), "breakMinutes", 30
     ))).andExpect(status().isBadRequest());
 
     // Back-to-back shifts with 0m gap violate ArbZG §5 11h rest period
     long empId = demoEmployee().employeeId;
+    LocalDate restDay = futureMuSchDay.plusDays(2);
+    Instant firstStart = restDay.atTime(8, 0).atZone(ZoneId.of("Europe/Berlin")).toInstant();
+    Instant firstEnd = restDay.atTime(12, 0).atZone(ZoneId.of("Europe/Berlin")).toInstant();
+    Instant secondEnd = restDay.atTime(16, 0).atZone(ZoneId.of("Europe/Berlin")).toInstant();
     okJson(submit("/api/v1/scheduling/shifts", manager, Map.of(
       "branchId", branch.id, "employeeId", empId,
-      "start", "2026-11-12T07:00:00Z", "end", "2026-11-12T11:00:00Z", "breakMinutes", 0
+      "start", firstStart.toString(), "end", firstEnd.toString(), "breakMinutes", 0
     )));
     mvc.perform(submit("/api/v1/scheduling/shifts", manager, Map.of(
       "branchId", branch.id, "employeeId", empId,
-      "start", "2026-11-12T11:00:00Z", "end", "2026-11-12T15:00:00Z", "breakMinutes", 0
+      "start", firstEnd.toString(), "end", secondEnd.toString(), "breakMinutes", 0
     ))).andExpect(status().isBadRequest());
   }
 
@@ -2151,5 +2164,756 @@ class PlatformIntegrationTests {
     // Missing contract returns 404
     mvc.perform(delete("/api/v1/workforce/contracts/999999").session(hrSession).with(csrf()))
       .andExpect(status().isNotFound());
+  }
+
+  @Test
+  void wageRateRevisionConflictUpdateAndDeleteWorkWithClearErrors() throws Exception {
+    MockHttpSession hrSession = hr();
+    MockHttpSession kitchenSession = login("kitchen@atelier.local");
+
+    var listRes = okJson(get("/api/v1/workforce/employees").session(hrSession));
+    assertTrue(listRes.isArray() && listRes.size() > 0);
+    long employeeId = listRes.get(0).get("employeeId").asLong();
+
+    var detailBefore = okJson(get("/api/v1/workforce/employees/" + employeeId).session(hrSession));
+    long contractId = detailBefore.get("contracts").get(0).get("contractId").asLong();
+    assertTrue(detailBefore.get("wageRates").size() > 0);
+    var firstWage = detailBefore.get("wageRates").get(0);
+    long existingWageId = firstWage.get("wageRateId").asLong();
+    String existingFrom = firstWage.get("validFrom").asString();
+
+    // 1. Overlapping/same validFrom returns 409 Conflict with explicit Vietnamese guidance
+    mvc.perform(
+      submit("/api/v1/workforce/contracts/" + contractId + "/wages", hrSession, Map.of(
+        "validFrom", existingFrom,
+        "grossHourlyEur", 20.00,
+        "currencyCode", "EUR"
+      ))
+    )
+      .andExpect(status().isConflict())
+      .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("Đã có mức lương hiệu lực từ ngày")));
+
+    // 2. Add valid future wage rate starting later than existingFrom
+    String futureFrom = LocalDate.parse(existingFrom).plusDays(30).toString();
+    if (LocalDate.now(ZoneId.of("Europe/Berlin")).plusDays(30).isAfter(LocalDate.parse(existingFrom))) {
+      futureFrom = LocalDate.now(ZoneId.of("Europe/Berlin")).plusDays(30).toString();
+    }
+    mvc.perform(
+      submit("/api/v1/workforce/contracts/" + contractId + "/wages", hrSession, Map.of(
+        "validFrom", futureFrom,
+        "grossHourlyEur", 18.50,
+        "currencyCode", "EUR"
+      ))
+    ).andExpect(status().isOk());
+
+    var detailMid = okJson(get("/api/v1/workforce/employees/" + employeeId).session(hrSession));
+    long createdWageId = -1L;
+    for (var w : detailMid.get("wageRates")) {
+      if (futureFrom.equals(w.get("validFrom").asString())) {
+        createdWageId = w.get("wageRateId").asLong();
+      }
+    }
+    assertTrue(createdWageId > 0);
+
+    // 3. Employee without workforce.write cannot edit or delete wage rates
+    mvc.perform(
+      put("/api/v1/workforce/wages/" + createdWageId)
+        .session(kitchenSession)
+        .with(csrf())
+        .contentType("application/json")
+        .content(body(Map.of("validFrom", futureFrom, "grossHourlyEur", 19.00, "currencyCode", "EUR")))
+    ).andExpect(status().isForbidden());
+    mvc.perform(delete("/api/v1/workforce/wages/" + createdWageId).session(kitchenSession).with(csrf()))
+      .andExpect(status().isForbidden());
+
+    // 4. Below minimum wage on update fails cleanly with 400
+    mvc.perform(
+      put("/api/v1/workforce/wages/" + createdWageId)
+        .session(hrSession)
+        .with(csrf())
+        .contentType("application/json")
+        .content(body(Map.of("validFrom", futureFrom, "grossHourlyEur", 12.00, "currencyCode", "EUR")))
+    )
+      .andExpect(status().isBadRequest())
+      .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("Lương giờ tối thiểu")));
+
+    // 5. Overlapping date range against existingWageId fails with 409
+    mvc.perform(
+      put("/api/v1/workforce/wages/" + createdWageId)
+        .session(hrSession)
+        .with(csrf())
+        .contentType("application/json")
+        .content(body(Map.of("validFrom", existingFrom, "grossHourlyEur", 19.00, "currencyCode", "EUR")))
+    )
+      .andExpect(status().isConflict())
+      .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("bị chồng chéo")));
+
+    // 6. Valid update succeeds
+    mvc.perform(
+      put("/api/v1/workforce/wages/" + createdWageId)
+        .session(hrSession)
+        .with(csrf())
+        .contentType("application/json")
+        .content(body(Map.of("validFrom", futureFrom, "grossHourlyEur", 20.00, "currencyCode", "EUR")))
+    ).andExpect(status().isOk());
+
+    var detailUpdated = okJson(get("/api/v1/workforce/employees/" + employeeId).session(hrSession));
+    boolean foundUpdated = false;
+    for (var w : detailUpdated.get("wageRates")) {
+      if (w.get("wageRateId").asLong() == createdWageId) {
+        assertEquals(20.0, w.get("grossHourlyEur").asDouble(), 0.001);
+        foundUpdated = true;
+      }
+    }
+    assertTrue(foundUpdated);
+
+    // 7. Delete created wage rate removes it cleanly without deleting other existing rates
+    mvc.perform(delete("/api/v1/workforce/wages/" + createdWageId).session(hrSession).with(csrf()))
+      .andExpect(status().isOk());
+
+    var detailAfterDelete = okJson(get("/api/v1/workforce/employees/" + employeeId).session(hrSession));
+    boolean stillExists = false;
+    boolean oldStillExists = false;
+    for (var w : detailAfterDelete.get("wageRates")) {
+      if (w.get("wageRateId").asLong() == createdWageId) stillExists = true;
+      if (w.get("wageRateId").asLong() == existingWageId) oldStillExists = true;
+    }
+    assertFalse(stillExists);
+    assertTrue(oldStillExists);
+  }
+
+  @Test
+  void optionalDevicePasskeyOptInEnrollAndAttendanceClockInWorkEndToEnd() throws Exception {
+    MockHttpSession empSession = login("employee@atelier.local");
+
+    // 1. Disabled by default; trying to obtain registration/assertion options before consent fails cleanly with 409 (no 500!)
+    mvc.perform(get("/api/v1/attendance/biometrics/passkey/status").session(empSession))
+      .andExpect(status().isOk())
+      .andExpect(jsonPath("$.optInConsentGranted").value(false))
+      .andExpect(jsonPath("$.credentialCount").value(0));
+
+    mvc.perform(
+      post("/api/v1/attendance/biometrics/passkey/register/options")
+        .session(empSession)
+        .with(csrf())
+        .header("X-Forwarded-Origin", "https://atelier-test.trycloudflare.com")
+    ).andExpect(status().isConflict());
+
+    // 2. IP literal origin rejected with 400 (WebAuthn spec prohibits IP rpId)
+    mvc.perform(
+      submit("/api/v1/attendance/biometrics/passkey/consent", empSession, Map.of("granted", true))
+    )
+      .andExpect(status().isOk())
+      .andExpect(jsonPath("$.optInConsentGranted").value(true));
+
+    mvc.perform(
+      post("/api/v1/attendance/biometrics/passkey/register/options")
+        .session(empSession)
+        .with(csrf())
+        .header("X-Forwarded-Origin", "http://127.0.0.1:5173")
+    ).andExpect(status().isBadRequest());
+
+    // 3. Request registration options for valid HTTPS domain
+    String origin = "https://atelier-test.trycloudflare.com";
+    var regOptsResult = mvc.perform(
+      post("/api/v1/attendance/biometrics/passkey/register/options")
+        .session(empSession)
+        .with(csrf())
+        .header("X-Forwarded-Origin", origin)
+    ).andExpect(status().isOk()).andReturn();
+    var regOpts = json.readTree(regOptsResult.getResponse().getContentAsString());
+    String regChallengeId = regOpts.get("challengeId").asString();
+    String regChallenge = regOpts.get("challenge").asString();
+    String rpId = regOpts.get("rpId").asString();
+    assertEquals("atelier-test.trycloudflare.com", rpId);
+
+    // Generate real EC P-256 key pair (ES256 / Face ID platform authenticator)
+    KeyPairGenerator kpg = KeyPairGenerator.getInstance("EC");
+    kpg.initialize(new ECGenParameterSpec("secp256r1"));
+    KeyPair kp = kpg.generateKeyPair();
+    ECPublicKey ecPub = (ECPublicKey) kp.getPublic();
+    byte[] credIdBytes = new byte[16];
+    new SecureRandom().nextBytes(credIdBytes);
+    String credIdB64Url = Base64.getUrlEncoder().withoutPadding().encodeToString(credIdBytes);
+
+    byte[] regClientDataBytes = json.writeValueAsBytes(Map.of(
+      "type", "webauthn.create",
+      "challenge", regChallenge,
+      "origin", origin
+    ));
+    String regClientDataB64Url = Base64.getUrlEncoder().withoutPadding().encodeToString(regClientDataBytes);
+    byte[] attestationBytes = buildTestAttestationObject(rpId, credIdBytes, ecPub, (byte) 0x45, 1L);
+    String attestationB64Url = Base64.getUrlEncoder().withoutPadding().encodeToString(attestationBytes);
+    String spkiB64 = Base64.getEncoder().encodeToString(ecPub.getEncoded());
+
+    // Register verified credential
+    mvc.perform(
+      submit("/api/v1/attendance/biometrics/passkey/register/verify", empSession, Map.of(
+        "challengeId", regChallengeId,
+        "credentialId", credIdB64Url,
+        "clientDataJson", regClientDataB64Url,
+        "attestationObject", attestationB64Url,
+        "publicKeySpkiBase64", spkiB64,
+        "publicKeyAlgorithm", -7,
+        "deviceLabel", "iPhone 16 Pro · Face ID",
+        "transports", List.of("internal")
+      ))
+        .header("X-Forwarded-Origin", origin)
+    )
+      .andExpect(status().isOk())
+      .andExpect(jsonPath("$.credentialCount").value(1))
+      .andExpect(jsonPath("$.activeCredentials[0].deviceLabel").value("iPhone 16 Pro · Face ID"));
+
+    // Replaying used registration challenge must fail with 409 Conflict
+    mvc.perform(
+      submit("/api/v1/attendance/biometrics/passkey/register/verify", empSession, Map.of(
+        "challengeId", regChallengeId,
+        "credentialId", credIdB64Url,
+        "clientDataJson", regClientDataB64Url,
+        "attestationObject", attestationB64Url
+      ))
+    ).andExpect(status().isConflict());
+
+    // 4. Negative check-in test: UV=false (flags 0x01) must be rejected with 403 Forbidden
+    var badAssertOpts = okJson(
+      post("/api/v1/attendance/biometrics/passkey/assert/options")
+        .session(empSession)
+        .with(csrf())
+        .header("X-Forwarded-Origin", origin)
+    );
+    byte[] badClientData = json.writeValueAsBytes(Map.of(
+      "type", "webauthn.get",
+      "challenge", badAssertOpts.get("challenge").asString(),
+      "origin", origin
+    ));
+    byte[] badAuthData = buildTestAssertionAuthData(rpId, (byte) 0x01, 2L);
+    byte[] badSig = signEs256(kp.getPrivate(), badAuthData, badClientData);
+    mvc.perform(
+      submit("/api/v1/attendance/check-in", empSession, Map.of(
+        "source", "PWA_MOBILE",
+        "clientRequestId", "pk-bad-" + UUID.randomUUID(),
+        "passkeyVerification", Map.of(
+          "challengeId", badAssertOpts.get("challengeId").asString(),
+          "credentialId", credIdB64Url,
+          "clientDataJson", Base64.getUrlEncoder().withoutPadding().encodeToString(badClientData),
+          "authenticatorData", Base64.getUrlEncoder().withoutPadding().encodeToString(badAuthData),
+          "signature", Base64.getUrlEncoder().withoutPadding().encodeToString(badSig)
+        )
+      ))
+    ).andExpect(status().isForbidden());
+
+    // 5. Valid Face ID assertion clock-in succeeds with PASSKEY_VERIFIED
+    var assertOpts = okJson(
+      post("/api/v1/attendance/biometrics/passkey/assert/options")
+        .session(empSession)
+        .with(csrf())
+        .header("X-Forwarded-Origin", origin)
+    );
+    byte[] assertClientData = json.writeValueAsBytes(Map.of(
+      "type", "webauthn.get",
+      "challenge", assertOpts.get("challenge").asString(),
+      "origin", origin
+    ));
+    byte[] assertAuthData = buildTestAssertionAuthData(rpId, (byte) 0x05, 3L);
+    byte[] assertSig = signEs256(kp.getPrivate(), assertAuthData, assertClientData);
+    mvc.perform(
+      submit("/api/v1/attendance/check-in", empSession, Map.of(
+        "source", "PWA_MOBILE",
+        "clientRequestId", "pk-ok-" + UUID.randomUUID(),
+        "latitude", 48.7784,
+        "longitude", 9.1800,
+        "accuracyMeters", 12.0,
+        "passkeyVerification", Map.of(
+          "challengeId", assertOpts.get("challengeId").asString(),
+          "credentialId", credIdB64Url,
+          "clientDataJson", Base64.getUrlEncoder().withoutPadding().encodeToString(assertClientData),
+          "authenticatorData", Base64.getUrlEncoder().withoutPadding().encodeToString(assertAuthData),
+          "signature", Base64.getUrlEncoder().withoutPadding().encodeToString(assertSig)
+        )
+      ))
+    )
+      .andExpect(status().isOk())
+      .andExpect(jsonPath("$.checkinFaceStatus").value("PASSKEY_VERIFIED"))
+      .andExpect(jsonPath("$.checkinFaceScore").value(1.0))
+      .andExpect(jsonPath("$.checkinLivenessVerified").value(true));
+
+    // 6. Disabling & erasing passkeys deletes credentials & resets consent
+    mvc.perform(delete("/api/v1/attendance/biometrics/passkey").session(empSession).with(csrf()))
+      .andExpect(status().isOk())
+      .andExpect(jsonPath("$.optInConsentGranted").value(false))
+      .andExpect(jsonPath("$.credentialCount").value(0));
+  }
+
+  private static byte[] signEs256(PrivateKey priv, byte[] authData, byte[] clientData) throws Exception {
+    byte[] hash = MessageDigest.getInstance("SHA-256").digest(clientData);
+    Signature sig = Signature.getInstance("SHA256withECDSA");
+    sig.initSign(priv);
+    sig.update(authData);
+    sig.update(hash);
+    return sig.sign();
+  }
+
+  private static byte[] buildTestAssertionAuthData(String rpId, byte flags, long signCount) throws Exception {
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    out.write(MessageDigest.getInstance("SHA-256").digest(rpId.getBytes(StandardCharsets.UTF_8)));
+    out.write(flags);
+    out.write((int) ((signCount >> 24) & 0xFF));
+    out.write((int) ((signCount >> 16) & 0xFF));
+    out.write((int) ((signCount >> 8) & 0xFF));
+    out.write((int) (signCount & 0xFF));
+    return out.toByteArray();
+  }
+
+  private static byte[] buildTestAttestationObject(
+    String rpId,
+    byte[] credId,
+    ECPublicKey pubKey,
+    byte flags,
+    long signCount
+  ) throws Exception {
+    ByteArrayOutputStream auth = new ByteArrayOutputStream();
+    auth.write(buildTestAssertionAuthData(rpId, flags, signCount));
+    auth.write(new byte[16]); // AAGUID
+    auth.write((credId.length >> 8) & 0xFF);
+    auth.write(credId.length & 0xFF);
+    auth.write(credId);
+
+    // COSE EC2 P-256 map: {1: 2, 3: -7, -1: 1, -2: x32, -3: y32}
+    ByteArrayOutputStream cose = new ByteArrayOutputStream();
+    cose.write(0xa5);
+    cose.write(0x01); cose.write(0x02);
+    cose.write(0x03); cose.write(0x26);
+    cose.write(0x20); cose.write(0x01);
+    cose.write(0x21); cose.write(0x58); cose.write(32); cose.write(fixed32Bytes(pubKey.getW().getAffineX()));
+    cose.write(0x22); cose.write(0x58); cose.write(32); cose.write(fixed32Bytes(pubKey.getW().getAffineY()));
+    auth.write(cose.toByteArray());
+    byte[] authBytes = auth.toByteArray();
+
+    ByteArrayOutputStream att = new ByteArrayOutputStream();
+    att.write(0xa3);
+    cborText(att, "fmt");
+    cborText(att, "none");
+    cborText(att, "attStmt");
+    att.write(0xa0);
+    cborText(att, "authData");
+    att.write(0x58);
+    att.write(authBytes.length);
+    att.write(authBytes);
+    return att.toByteArray();
+  }
+
+  private static void cborText(ByteArrayOutputStream out, String text) {
+    byte[] b = text.getBytes(StandardCharsets.UTF_8);
+    out.write(0x60 | b.length);
+    out.writeBytes(b);
+  }
+
+  private static byte[] fixed32Bytes(BigInteger bi) {
+    byte[] raw = bi.toByteArray();
+    byte[] out = new byte[32];
+    if (raw.length >= 32) {
+      System.arraycopy(raw, raw.length - 32, out, 0, 32);
+    } else {
+      System.arraycopy(raw, 0, out, 32 - raw.length, raw.length);
+    }
+    return out;
+  }
+
+  @Test
+  void mandatoryRestBreaksAreHardBlockedOnCreateUpdateTemplateAndPublish() throws Exception {
+    MockHttpSession managerSession = login("manager@atelier.local");
+    MockHttpSession hrSession = hr();
+    var stuttgart = demoBranch("STR-01");
+    long employeeId = -1;
+    for (var empNode : okJson(get("/api/v1/workforce/employees").session(hrSession))) {
+      if ("employee@atelier.local".equals(empNode.get("email").asString())) {
+        employeeId = empNode.get("employeeId").asLong();
+        break;
+      }
+    }
+    assertTrue(employeeId > 0);
+
+    LocalDate futureDay = LocalDate.now(ZoneId.of("Europe/Berlin"))
+      .with(java.time.temporal.TemporalAdjusters.next(DayOfWeek.TUESDAY)).plusWeeks(4);
+    Instant start6h30 = futureDay.atTime(8, 0).atZone(ZoneId.of("Europe/Berlin")).toInstant();
+    Instant end6h30 = futureDay.atTime(14, 30).atZone(ZoneId.of("Europe/Berlin")).toInstant();
+
+    // 1. Shift > 6h (08:00-14:30) with 0m break must be blocked (both assigned and open)
+    mvc.perform(submit("/api/v1/scheduling/shifts", managerSession, Map.of(
+      "branchId", stuttgart.id,
+      "employeeId", employeeId,
+      "start", start6h30.toString(),
+      "end", end6h30.toString(),
+      "breakMinutes", 0
+    ))).andExpect(status().isBadRequest());
+
+    mvc.perform(submit("/api/v1/scheduling/shifts", managerSession, Map.of(
+      "branchId", stuttgart.id,
+      "start", start6h30.toString(),
+      "end", end6h30.toString(),
+      "breakMinutes", 0
+    ))).andExpect(status().isBadRequest());
+
+    // 2. Shift > 9h (08:00-18:00) with only 30m break (net 9h30m > 9h) must be blocked
+    Instant end10h = futureDay.atTime(18, 0).atZone(ZoneId.of("Europe/Berlin")).toInstant();
+    mvc.perform(submit("/api/v1/scheduling/shifts", managerSession, Map.of(
+      "branchId", stuttgart.id,
+      "employeeId", employeeId,
+      "start", start6h30.toString(),
+      "end", end10h.toString(),
+      "breakMinutes", 30
+    ))).andExpect(status().isBadRequest());
+
+    // 3. Shift template > 6h with 0m break must be blocked
+    mvc.perform(submit("/api/v1/scheduling/templates", managerSession, Map.of(
+      "branchId", stuttgart.id,
+      "templateCode", "BAD-BREAK",
+      "templateName", "Ca dài thiếu nghỉ",
+      "localStartTime", "08:00:00",
+      "localEndTime", "15:00:00",
+      "endsNextDay", false,
+      "defaultBreakMinutes", 0,
+      "requiredHeadcount", 1
+    ))).andExpect(status().isBadRequest());
+
+    // 4. Compliant 08:00-14:30 with 30m break succeeds, and editing it down to 0m fails cleanly with 400
+    var created = okJson(submit("/api/v1/scheduling/shifts", managerSession, Map.of(
+      "branchId", stuttgart.id,
+      "employeeId", employeeId,
+      "start", start6h30.toString(),
+      "end", end6h30.toString(),
+      "breakMinutes", 30
+    )));
+    long shiftId = created.get("shiftId").asLong();
+
+    mvc.perform(
+      put("/api/v1/scheduling/shifts/" + shiftId)
+        .session(managerSession)
+        .with(csrf())
+        .contentType("application/json")
+        .content(body(Map.of("start", start6h30.toString(), "end", end6h30.toString(), "breakMinutes", 0)))
+    ).andExpect(status().isBadRequest());
+  }
+
+  @Test
+  void restrictionContractEmployeeTemplateAndSicknessCrudFlow() throws Exception {
+    MockHttpSession hrSession = hr();
+    MockHttpSession managerSession = login("manager@atelier.local");
+    var stuttgart = demoBranch("STR-01");
+    var stuttgartEntityId = stuttgart.legalEntityId;
+
+    // 1. Create a fresh employee, update master data, and delete cleanly when unused
+    var empCreated = okJson(submit("/api/v1/workforce/employees", hrSession, Map.ofEntries(
+      Map.entry("employeeCode", "TEST-CRUD-01"),
+      Map.entry("legalEntityId", stuttgartEntityId),
+      Map.entry("branchId", stuttgart.id),
+      Map.entry("firstName", "Lukas"),
+      Map.entry("lastName", "Testmann"),
+      Map.entry("hireDate", "2026-02-01"),
+      Map.entry("contractType", "UNLIMITED"),
+      Map.entry("payType", "HOURLY"),
+      Map.entry("weeklyMinutes", 2400),
+      Map.entry("hourlyWage", 16.00)
+    )));
+    long empId = empCreated.get("employeeId").asLong();
+
+    mvc.perform(
+      put("/api/v1/workforce/employees/" + empId)
+        .session(hrSession)
+        .with(csrf())
+        .contentType("application/json")
+        .content(body(Map.of(
+          "firstName", "Lukas",
+          "lastName", "Geaendert",
+          "hireDate", "2026-02-01",
+          "employmentStatus", "ON_LEAVE"
+        )))
+    ).andExpect(status().isOk()).andExpect(jsonPath("$.displayName").value("Lukas Geaendert"));
+
+    // 2. Add, edit, and delete WorkRestriction
+    mvc.perform(submit("/api/v1/workforce/employees/" + empId + "/restrictions", hrSession, Map.of(
+      "restrictionType", "MEDICAL_LIMIT",
+      "validFrom", "2026-03-01",
+      "maxDailyMinutes", 480,
+      "maxWeeklyMinutes", 2400,
+      "allowNightShift", false,
+      "allowSunday", false,
+      "schedulingRuleSummary", "Tạm thời gõ nhầm"
+    ))).andExpect(status().isOk());
+
+    var detailBefore = okJson(get("/api/v1/workforce/employees/" + empId).session(hrSession));
+    long restrId = detailBefore.get("restrictions").get(0).get("restrictionId").asLong();
+    long contractId = detailBefore.get("contracts").get(0).get("contractId").asLong();
+
+    mvc.perform(
+      put("/api/v1/workforce/restrictions/" + restrId)
+        .session(hrSession)
+        .with(csrf())
+        .contentType("application/json")
+        .content(body(Map.of(
+          "restrictionType", "MATERNITY_PROTECTION",
+          "validFrom", "2026-03-01",
+          "maxDailyMinutes", 420,
+          "maxWeeklyMinutes", 2100,
+          "allowNightShift", false,
+          "allowSunday", false,
+          "schedulingRuleSummary", "Bảo vệ thai sản đã cập nhật"
+        )))
+    ).andExpect(status().isOk());
+
+    var detailEdited = okJson(get("/api/v1/workforce/employees/" + empId).session(hrSession));
+    assertEquals("Bảo vệ thai sản đã cập nhật", detailEdited.get("restrictions").get(0).get("schedulingRuleSummary").asString());
+    assertEquals("MATERNITY_PROTECTION", detailEdited.get("restrictions").get(0).get("restrictionType").asString());
+
+    mvc.perform(delete("/api/v1/workforce/restrictions/" + restrId).session(hrSession).with(csrf()))
+      .andExpect(status().isOk());
+    var detailDeletedRestr = okJson(get("/api/v1/workforce/employees/" + empId).session(hrSession));
+    assertEquals(0, detailDeletedRestr.get("restrictions").size());
+
+    // 3. Edit Contract (weekly hours & agreement ref succeeds; changing payType when wages exist returns 409)
+    mvc.perform(
+      put("/api/v1/workforce/contracts/" + contractId)
+        .session(hrSession)
+        .with(csrf())
+        .contentType("application/json")
+        .content(body(Map.of(
+          "contractType", "FIXED_TERM",
+          "payType", "MONTHLY",
+          "startDate", "2026-02-01",
+          "standardWeeklyMinutes", 1800
+        )))
+    ).andExpect(status().isConflict());
+
+    mvc.perform(
+      put("/api/v1/workforce/contracts/" + contractId)
+        .session(hrSession)
+        .with(csrf())
+        .contentType("application/json")
+        .content(body(Map.of(
+          "contractType", "FIXED_TERM",
+          "payType", "HOURLY",
+          "startDate", "2026-02-01",
+          "endDate", "2026-12-31",
+          "standardWeeklyMinutes", 1800,
+          "collectiveAgreementReference", "DEHOGA 2026"
+        )))
+    ).andExpect(status().isOk());
+    var detailContractUpdated = okJson(get("/api/v1/workforce/employees/" + empId).session(hrSession));
+    assertEquals(1800, detailContractUpdated.get("contracts").get(0).get("standardWeeklyMinutes").asInt());
+
+    // 4. Record, edit, and delete SicknessAbsence; deleting employee succeeds once operational data is gone
+    var sickCreated = okJson(submit("/api/v1/leaves/sickness", hrSession, Map.of(
+      "employeeId", empId,
+      "startDate", "2026-04-06",
+      "endDate", "2026-04-07",
+      "hasMedicalCertificate", true,
+      "isChildSickLeave", false,
+      "documentRef", "eAU-TMP-1"
+    )));
+    long absenceId = sickCreated.get("absenceId").asLong();
+
+    // Deleting employee while operational sickness exists is rejected cleanly with 409
+    mvc.perform(delete("/api/v1/workforce/employees/" + empId).session(hrSession).with(csrf()))
+      .andExpect(status().isConflict());
+
+    mvc.perform(
+      put("/api/v1/leaves/sickness/" + absenceId)
+        .session(hrSession)
+        .with(csrf())
+        .contentType("application/json")
+        .content(body(Map.of(
+          "startDate", "2026-04-06",
+          "endDate", "2026-04-08",
+          "hasMedicalCertificate", true,
+          "isChildSickLeave", false,
+          "documentRef", "eAU-UPDATED-2"
+        )))
+    ).andExpect(status().isOk()).andExpect(jsonPath("$.confidentialDocumentRef").value("eAU-UPDATED-2"));
+
+    mvc.perform(delete("/api/v1/leaves/sickness/" + absenceId).session(hrSession).with(csrf()))
+      .andExpect(status().isOk());
+    mvc.perform(delete("/api/v1/workforce/employees/" + empId).session(hrSession).with(csrf()))
+      .andExpect(status().isOk());
+
+    // 5. Create, update, and delete ShiftTemplate while detaching referencing shift
+    var tmpl = okJson(submit("/api/v1/scheduling/templates", managerSession, Map.of(
+      "branchId", stuttgart.id,
+      "templateCode", "TMP-CRUD",
+      "templateName", "Ca thử nghiệm",
+      "localStartTime", "09:00:00",
+      "localEndTime", "17:00:00",
+      "endsNextDay", false,
+      "defaultBreakMinutes", 30,
+      "requiredHeadcount", 1
+    )));
+    long tmplId = tmpl.get("templateId").asLong();
+
+    var tmplUpdated = okJson(
+      put("/api/v1/scheduling/templates/" + tmplId)
+        .session(managerSession)
+        .with(csrf())
+        .contentType("application/json")
+        .content(body(Map.of(
+          "templateCode", "TMP-CRUD-V2",
+          "templateName", "Ca thử nghiệm V2",
+          "localStartTime", "10:00:00",
+          "localEndTime", "18:00:00",
+          "endsNextDay", false,
+          "defaultBreakMinutes", 30,
+          "requiredHeadcount", 2
+        )))
+    );
+    assertEquals("TMP-CRUD-V2", tmplUpdated.get("templateCode").asString());
+
+    LocalDate futureDay = LocalDate.now(ZoneId.of("Europe/Berlin"))
+      .with(java.time.temporal.TemporalAdjusters.next(DayOfWeek.THURSDAY)).plusWeeks(5);
+    var shiftWithTmpl = okJson(submit("/api/v1/scheduling/shifts", managerSession, Map.of(
+      "branchId", stuttgart.id,
+      "templateId", tmplId,
+      "start", futureDay.atTime(10, 0).atZone(ZoneId.of("Europe/Berlin")).toInstant().toString(),
+      "end", futureDay.atTime(18, 0).atZone(ZoneId.of("Europe/Berlin")).toInstant().toString(),
+      "breakMinutes", 30
+    )));
+    long detachedShiftId = shiftWithTmpl.get("shiftId").asLong();
+
+    mvc.perform(delete("/api/v1/scheduling/templates/" + tmplId).session(managerSession).with(csrf()))
+      .andExpect(status().isOk());
+    var remainingShift = db.all(ShiftScheduleEntity.class).stream()
+      .filter(s -> s.shiftId.equals(detachedShiftId)).findFirst().orElseThrow();
+    assertNull(remainingShift.templateId);
+  }
+
+  @Test
+  void openShiftExchangeReturnsOfferedShiftToMarketplace() throws Exception {
+    MockHttpSession manager = login("manager@atelier.local");
+    MockHttpSession empSession = login("employee@atelier.local");
+    var stuttgart = demoBranch("STR-01");
+    long empId = db.all(EmployeeEntity.class).stream()
+      .filter(e -> "employee@atelier.local".equals(e.email)).findFirst().orElseThrow().employeeId;
+
+    LocalDate sat = LocalDate.now(ZoneId.of("Europe/Berlin"))
+      .with(java.time.temporal.TemporalAdjusters.next(DayOfWeek.SATURDAY)).plusWeeks(6);
+    LocalDate sun = sat.plusDays(1);
+
+    // 1. Employee has a PUBLISHED shift on Sunday
+    var sunShift = okJson(submit("/api/v1/scheduling/shifts", manager, Map.of(
+      "branchId", stuttgart.id,
+      "employeeId", empId,
+      "start", sun.atTime(10, 0).atZone(ZoneId.of("Europe/Berlin")).toInstant().toString(),
+      "end", sun.atTime(18, 0).atZone(ZoneId.of("Europe/Berlin")).toInstant().toString(),
+      "breakMinutes", 30
+    )));
+    long sundayShiftId = sunShift.get("shiftId").asLong();
+    mvc.perform(submit("/api/v1/scheduling/publish", manager, Map.of(
+      "branchId", stuttgart.id,
+      "start", sat.atStartOfDay(ZoneId.of("Europe/Berlin")).toInstant().toString(),
+      "end", sun.plusDays(1).atStartOfDay(ZoneId.of("Europe/Berlin")).toInstant().toString()
+    ))).andExpect(status().isOk());
+
+    // 2. Branch has an OPEN shift on Saturday
+    var satOpen = okJson(submit("/api/v1/scheduling/shifts", manager, Map.of(
+      "branchId", stuttgart.id,
+      "start", sat.atTime(10, 0).atZone(ZoneId.of("Europe/Berlin")).toInstant().toString(),
+      "end", sat.atTime(18, 0).atZone(ZoneId.of("Europe/Berlin")).toInstant().toString(),
+      "breakMinutes", 30
+    )));
+    long saturdayOpenId = satOpen.get("shiftId").asLong();
+
+    // 3. Employee requests to exchange Sunday shift -> Saturday open shift
+    var claim = okJson(submit("/api/v1/scheduling/open-shifts/" + saturdayOpenId + "/claim", empSession, Map.of(
+      "note", "Đổi ca Chủ nhật sang Thứ 7",
+      "offeredShiftId", sundayShiftId
+    )));
+    long claimId = claim.get("claimId").asLong();
+
+    // 4. Manager approves exchange -> Saturday becomes PUBLISHED for employee, Sunday returns to OPEN
+    mvc.perform(submit("/api/v1/scheduling/claim-requests/" + claimId + "/approve", manager, Map.of(
+      "reason", "Đồng ý đổi sang thứ 7"
+    ))).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPROVED"));
+
+    var satAfter = db.all(ShiftScheduleEntity.class).stream()
+      .filter(s -> s.shiftId.equals(saturdayOpenId)).findFirst().orElseThrow();
+    assertEquals("PUBLISHED", satAfter.status);
+    assertEquals(empId, satAfter.employeeId);
+
+    var sunAfter = db.all(ShiftScheduleEntity.class).stream()
+      .filter(s -> s.shiftId.equals(sundayShiftId)).findFirst().orElseThrow();
+    assertEquals("OPEN", sunAfter.status);
+    assertNull(sunAfter.employeeId);
+  }
+
+  @Test
+  void pastBerlinDatesAreBlockedAndOvernightTemplatesGenerateRecurringShifts() throws Exception {
+    MockHttpSession managerSession = login("manager@atelier.local");
+    var stuttgart = demoBranch("STR-01");
+    LocalDate yesterdayBerlin = LocalDate.now(ZoneId.of("Europe/Berlin")).minusDays(1);
+    LocalDate futureMonday = LocalDate.now(ZoneId.of("Europe/Berlin"))
+      .with(java.time.temporal.TemporalAdjusters.next(DayOfWeek.MONDAY)).plusWeeks(5);
+
+    Instant pastStart = yesterdayBerlin.atTime(9, 0).atZone(ZoneId.of("Europe/Berlin")).toInstant();
+    Instant pastEnd = yesterdayBerlin.atTime(14, 0).atZone(ZoneId.of("Europe/Berlin")).toInstant();
+
+    // Creating a shift on a passed Europe/Berlin date must be rejected
+    mvc.perform(submit("/api/v1/scheduling/shifts", managerSession, Map.of(
+      "branchId", stuttgart.id,
+      "start", pastStart.toString(),
+      "end", pastEnd.toString(),
+      "breakMinutes", 0
+    ))).andExpect(status().isBadRequest());
+
+    // Moving an existing future shift to a passed Europe/Berlin date must be rejected
+    Instant okStart = futureMonday.atTime(9, 0).atZone(ZoneId.of("Europe/Berlin")).toInstant();
+    Instant okEnd = futureMonday.atTime(14, 0).atZone(ZoneId.of("Europe/Berlin")).toInstant();
+    long createdId = okJson(submit("/api/v1/scheduling/shifts", managerSession, Map.of(
+      "branchId", stuttgart.id,
+      "start", okStart.toString(),
+      "end", okEnd.toString(),
+      "breakMinutes", 0
+    ))).get("shiftId").asLong();
+    mvc.perform(
+      put("/api/v1/scheduling/shifts/" + createdId)
+        .session(managerSession)
+        .with(csrf())
+        .contentType("application/json")
+        .content(body(Map.of("start", pastStart.toString(), "end", pastEnd.toString(), "breakMinutes", 0)))
+    ).andExpect(status().isBadRequest());
+
+    // Recurring shifts including a past Berlin day must be rejected cleanly
+    var overnightTmpl = new ShiftTemplateEntity();
+    overnightTmpl.branchId = stuttgart.id;
+    overnightTmpl.templateCode = "NIGHT-WRAP";
+    overnightTmpl.templateName = "Ca đêm qua 0h";
+    overnightTmpl.localStartTime = LocalTime.of(22, 0);
+    overnightTmpl.localEndTime = LocalTime.of(2, 0);
+    overnightTmpl.endsNextDay = false;
+    overnightTmpl.defaultBreakMinutes = 0;
+    overnightTmpl.requiredHeadcount = 1;
+    db.save(overnightTmpl);
+    db.flush();
+
+    assertEquals(LocalTime.of(22, 0), overnightTmpl.localStartTime);
+    assertEquals(LocalTime.of(2, 0), overnightTmpl.localEndTime);
+
+    mvc.perform(submit("/api/v1/scheduling/shifts/recurring", managerSession, Map.of(
+      "branchId", stuttgart.id,
+      "templateId", overnightTmpl.templateId,
+      "startDate", yesterdayBerlin.toString(),
+      "endDate", yesterdayBerlin.plusDays(6).toString(),
+      "daysOfWeek", List.of(yesterdayBerlin.getDayOfWeek().getValue()),
+      "headcount", 1
+    ))).andExpect(status().isBadRequest());
+
+    // Future recurring generation for overnight template succeeds cleanly with endUtc > startUtc
+    var createdRec = okJson(submit("/api/v1/scheduling/shifts/recurring", managerSession, Map.of(
+      "branchId", stuttgart.id,
+      "templateId", overnightTmpl.templateId,
+      "startDate", futureMonday.plusDays(1).toString(),
+      "endDate", futureMonday.plusDays(1).toString(),
+      "daysOfWeek", List.of(futureMonday.plusDays(1).getDayOfWeek().getValue()),
+      "headcount", 1
+    )));
+    assertEquals(1, createdRec.size());
+    assertTrue(Instant.parse(createdRec.get(0).get("plannedEndUtc").asString())
+      .isAfter(Instant.parse(createdRec.get(0).get("plannedStartUtc").asString())));
   }
 }

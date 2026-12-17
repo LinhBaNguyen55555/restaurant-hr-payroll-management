@@ -7,10 +7,11 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 @RequestMapping({"/api/v1/attendance/biometrics", "/api/attendance/biometrics"})
-@Transactional
+@Transactional(noRollbackFor = ResponseStatusException.class)
 public class BiometricController {
 
   private final BiometricService biometricService;

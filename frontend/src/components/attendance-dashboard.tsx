@@ -44,7 +44,7 @@ export function AttendanceDashboardView({
   entities: LegalEntity[];
   branches: Branch[];
 }) {
-  const { t, lang } = useI18n();
+  const { lang } = useI18n();
   const vi = lang === "vi";
   const setNotice = useNotice();
 
@@ -88,8 +88,6 @@ export function AttendanceDashboardView({
   return (
     <div className="ui-page">
       <PageHeroBar
-        title={t("nav.attendanceDashboard")}
-        subtitle={t("sub.attendanceDashboard")}
         actions={
           <StatusBadge tone={data?.readyForPayroll ? "success" : "warn"}>
             {data?.readyForPayroll

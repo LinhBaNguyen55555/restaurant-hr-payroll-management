@@ -17,7 +17,7 @@ import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping({"/api/v1/allowances", "/api/allowances"})
-@Transactional
+@Transactional(noRollbackFor = ResponseStatusException.class)
 public class AllowanceController {
 
   @PersistenceContext
@@ -162,7 +162,7 @@ public class AllowanceController {
 
   private AttendanceTimesheetEntity timesheet(Long id) {
     var timesheet = em.find(AttendanceTimesheetEntity.class, id);
-    if (timesheet == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+    if (timesheet == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy bảng công cần tính phụ cấp.");
     return timesheet;
   }
 }

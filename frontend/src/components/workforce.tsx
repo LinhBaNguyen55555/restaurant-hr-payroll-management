@@ -16,14 +16,22 @@ import {
   XCircle,
   AlertTriangle,
   Plus,
+  Pencil,
   Trash2,
 } from "lucide-react";
 import {
   api,
+  updateEmployee,
+  deleteEmployee,
   addContractRevision,
+  updateContract,
   deleteContract,
   addWageRevision,
+  updateWageRate,
+  deleteWageRate,
   addWorkRestriction,
+  updateWorkRestriction,
+  deleteWorkRestriction,
   type Branch,
   type EmployeeDto,
   type EmployeeDetailDto,
@@ -50,6 +58,13 @@ const STATUS_BADGES: Record<string, { vi: string; de: string; tone: "success" | 
   ACTIVE: { vi: "Đang làm việc", de: "Aktiv", tone: "success" },
   ON_LEAVE: { vi: "Nghỉ dài hạn", de: "Beurlaubt", tone: "warn" },
   TERMINATED: { vi: "Đã nghỉ việc", de: "Ausgeschieden", tone: "danger" },
+  EXPIRED: { vi: "Hết hạn", de: "Abgelaufen", tone: "neutral" },
+};
+
+const CONTRACT_STATUS_LABELS: Record<string, { vi: string; de: string }> = {
+  ACTIVE: { vi: "Đang hiệu lực", de: "Aktiv" },
+  EXPIRED: { vi: "Hết hạn", de: "Abgelaufen" },
+  TERMINATED: { vi: "Đã chấm dứt", de: "Beendet" },
 };
 
 const CONTRACT_LABELS: Record<string, { vi: string; de: string }> = {
@@ -243,7 +258,7 @@ export function WorkforceView({
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder={vi ? "Tìm theo tên, mã NV, email…" : "Name, Nr. oder E-Mail suchen…"}
                 aria-label={t("ui.search", "Suchen …")}
-                className="ui-input pl-9 w-64 max-w-full"
+                className="ui-input pl-9 w-72 max-w-full"
               />
             </div>
 
@@ -425,12 +440,18 @@ export function WorkforceView({
 
       {selectedEmployee && selectedEmployee.profile && (
         <EmployeeDetailModal
+          key={selectedEmployee.profile.employeeId}
           detail={selectedEmployee}
+          positions={positions}
           loading={loadingDetail}
           activeTab={activeTab}
           setActiveTab={setActiveTab}
           onClose={() => setSelectedEmployee(null)}
           onRefresh={() => refreshDetail(selectedEmployee.profile!.employeeId)}
+          onDeleted={async () => {
+            setSelectedEmployee(null);
+            await triggerReload();
+          }}
         />
       )}
 
@@ -462,33 +483,51 @@ export function WorkforceView({
 
 function EmployeeDetailModal({
   detail,
+  positions,
   loading,
   activeTab,
   setActiveTab,
   onClose,
   onRefresh,
+  onDeleted,
 }: {
   detail: EmployeeDetailDto;
+  positions: PositionItem[];
   loading: boolean;
   activeTab: "profile" | "contracts" | "wages" | "restrictions";
   setActiveTab: (tab: "profile" | "contracts" | "wages" | "restrictions") => void;
   onClose: () => void;
   onRefresh: () => Promise<void>;
+  onDeleted: () => Promise<void>;
 }) {
   const { t, lang } = useI18n();
   const vi = lang === "vi";
   const notify = useNotice();
   const profile = detail.profile!;
 
+  const [showProfileEdit, setShowProfileEdit] = useState(false);
+  const [confirmDeleteEmployee, setConfirmDeleteEmployee] = useState(false);
+  const [pFirstName, setPFirstName] = useState(profile.firstName);
+  const [pLastName, setPLastName] = useState(profile.lastName);
+  const [pEmail, setPEmail] = useState(profile.email || "");
+  const [pDob, setPDob] = useState(profile.dateOfBirth || "");
+  const [pHireDate, setPHireDate] = useState(profile.hireDate);
+  const [pTermDate, setPTermDate] = useState(profile.terminationDate || "");
+  const [pStatus, setPStatus] = useState(profile.employmentStatus);
+  const [pPositionId, setPPositionId] = useState<number>(profile.positionId ?? positions[0]?.positionId ?? 0);
+
   const [showContractForm, setShowContractForm] = useState(false);
+  const [editingContractId, setEditingContractId] = useState<number | null>(null);
   const [contractType, setContractType] = useState("FIXED_TERM");
   const [payType, setPayType] = useState("HOURLY");
   const [cStartDate, setCStartDate] = useState(berlinDate);
   const [cEndDate, setCEndDate] = useState("");
   const [weeklyHours, setWeeklyHours] = useState("40");
   const [agreementRef, setAgreementRef] = useState("");
+  const [cStatus, setCStatus] = useState("ACTIVE");
 
   const [showWageForm, setShowWageForm] = useState(false);
+  const [editingWageId, setEditingWageId] = useState<number | null>(null);
   const [wageContractId, setWageContractId] = useState<number>(detail.contracts[0]?.contractId ?? 0);
   const [wValidFrom, setWValidFrom] = useState(berlinDate);
   const [wValidTo, setWValidTo] = useState("");
@@ -497,6 +536,7 @@ function EmployeeDetailModal({
   const [wSfnBase, setWSfnBase] = useState("");
 
   const [showRestrForm, setShowRestrForm] = useState(false);
+  const [editingRestrictionId, setEditingRestrictionId] = useState<number | null>(null);
   const [rType, setRType] = useState("MEDICAL_LIMIT");
   const [rValidFrom, setRValidFrom] = useState(berlinDate);
   const [rValidTo, setRValidTo] = useState("");
@@ -510,8 +550,190 @@ function EmployeeDetailModal({
   const [subBusy, setSubBusy] = useState(false);
   const [subError, setSubError] = useState("");
   const [confirmDeleteContractId, setConfirmDeleteContractId] = useState<number | null>(null);
+  const [confirmDeleteWageId, setConfirmDeleteWageId] = useState<number | null>(null);
+  const [confirmDeleteRestrId, setConfirmDeleteRestrId] = useState<number | null>(null);
 
   const selectedContractForWage = detail.contracts.find((c) => c.contractId === wageContractId) ?? detail.contracts[0];
+  const editingContractHasWages = editingContractId != null && detail.wageRates.some((w) => w.contractId === editingContractId);
+
+  const openEditProfile = () => {
+    setPFirstName(profile.firstName);
+    setPLastName(profile.lastName);
+    setPEmail(profile.email || "");
+    setPDob(profile.dateOfBirth || "");
+    setPHireDate(profile.hireDate);
+    setPTermDate(profile.terminationDate || "");
+    setPStatus(profile.employmentStatus);
+    setPPositionId(profile.positionId ?? positions[0]?.positionId ?? 0);
+    setShowProfileEdit(true);
+    setConfirmDeleteEmployee(false);
+    setSubError("");
+  };
+
+  const handleSaveProfile = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const validationErr = findFormValidationError(e.currentTarget, vi);
+    if (validationErr) {
+      setSubError(validationErr);
+      return;
+    }
+    setSubBusy(true);
+    setSubError("");
+    try {
+      await updateEmployee(profile.employeeId, {
+        firstName: pFirstName.trim(),
+        lastName: pLastName.trim(),
+        dateOfBirth: pDob || null,
+        email: pEmail.trim() || null,
+        hireDate: pHireDate,
+        terminationDate: pStatus === "TERMINATED" ? (pTermDate || null) : null,
+        employmentStatus: pStatus,
+        positionId: pPositionId || null,
+      });
+      notify(vi ? "Đã cập nhật hồ sơ nhân viên." : "Mitarbeitendenprofil aktualisiert.");
+      setShowProfileEdit(false);
+      await onRefresh();
+    } catch (err) {
+      setSubError((err as Error).message);
+    } finally {
+      setSubBusy(false);
+    }
+  };
+
+  const handleDeleteEmployee = async () => {
+    setSubBusy(true);
+    setSubError("");
+    try {
+      await deleteEmployee(profile.employeeId);
+      notify(vi ? "Đã xóa hồ sơ nhân viên." : "Mitarbeitendenprofil gelöscht.");
+      await onDeleted();
+    } catch (err) {
+      setSubError((err as Error).message);
+    } finally {
+      setSubBusy(false);
+    }
+  };
+
+  const openAddContractForm = () => {
+    setEditingContractId(null);
+    setContractType("FIXED_TERM");
+    setPayType("HOURLY");
+    setCStartDate(berlinDate());
+    setCEndDate("");
+    setWeeklyHours("40");
+    setAgreementRef("");
+    setCStatus("ACTIVE");
+    setShowContractForm((cur) => (editingContractId != null ? true : !cur));
+    setSubError("");
+  };
+
+  const openEditContractForm = (c: EmployeeDetailDto["contracts"][number]) => {
+    setEditingContractId(c.contractId);
+    setContractType(c.contractType);
+    setPayType(c.payType);
+    setCStartDate(c.startDate);
+    setCEndDate(c.endDate || "");
+    setWeeklyHours(String(Number((c.standardWeeklyMinutes / 60).toFixed(2))));
+    setAgreementRef(c.collectiveAgreementReference || "");
+    setCStatus(c.status);
+    setShowContractForm(true);
+    setConfirmDeleteContractId(null);
+    setSubError("");
+  };
+
+  const openAddRestrictionForm = () => {
+    setEditingRestrictionId(null);
+    setRType("MEDICAL_LIMIT");
+    setRValidFrom(berlinDate());
+    setRValidTo("");
+    setRMaxDaily("480");
+    setRMaxWeekly("2400");
+    setRAllowNight(false);
+    setRAllowSunday(false);
+    setRSummary("");
+    setRNotes("");
+    setShowRestrForm((cur) => (editingRestrictionId != null ? true : !cur));
+    setSubError("");
+  };
+
+  const openEditRestrictionForm = (r: EmployeeDetailDto["restrictions"][number]) => {
+    setEditingRestrictionId(r.restrictionId);
+    setRType(r.restrictionType);
+    setRValidFrom(r.validFrom);
+    setRValidTo(r.validTo || "");
+    setRMaxDaily(r.maxDailyMinutes != null ? String(r.maxDailyMinutes) : "");
+    setRMaxWeekly(r.maxWeeklyMinutes != null ? String(r.maxWeeklyMinutes) : "");
+    setRAllowNight(r.allowNightShift);
+    setRAllowSunday(r.allowSunday);
+    setRSummary(r.schedulingRuleSummary);
+    setRNotes(r.confidentialNotes || "");
+    setShowRestrForm(true);
+    setConfirmDeleteRestrId(null);
+    setSubError("");
+  };
+
+  const handleDeleteRestriction = async (restrictionId: number) => {
+    setSubBusy(true);
+    setSubError("");
+    try {
+      await deleteWorkRestriction(restrictionId);
+      setConfirmDeleteRestrId(null);
+      if (editingRestrictionId === restrictionId) {
+        setShowRestrForm(false);
+        setEditingRestrictionId(null);
+      }
+      notify(vi ? "Đã xóa điều kiện bảo vệ." : "Schutzbedingung gelöscht.");
+      await onRefresh();
+    } catch (err) {
+      setSubError((err as Error).message);
+    } finally {
+      setSubBusy(false);
+    }
+  };
+
+  const openAddWageForm = () => {
+    setEditingWageId(null);
+    setWageContractId(detail.contracts[0]?.contractId ?? 0);
+    setWValidFrom(berlinDate());
+    setWValidTo("");
+    setWHourly("15.00");
+    setWMonthly("");
+    setWSfnBase("");
+    setShowWageForm((cur) => (editingWageId != null ? true : !cur));
+    setSubError("");
+  };
+
+  const openEditWageForm = (w: EmployeeDetailDto["wageRates"][number]) => {
+    setEditingWageId(w.wageRateId);
+    setWageContractId(w.contractId);
+    setWValidFrom(w.validFrom);
+    setWValidTo(w.validTo || "");
+    setWHourly(w.grossHourlyEur != null ? String(w.grossHourlyEur) : "");
+    setWMonthly(w.grossMonthlyEur != null ? String(w.grossMonthlyEur) : "");
+    setWSfnBase(w.sfnApprovedHourlyBaseEur != null ? String(w.sfnApprovedHourlyBaseEur) : "");
+    setShowWageForm(true);
+    setConfirmDeleteWageId(null);
+    setSubError("");
+  };
+
+  const handleDeleteWage = async (wageRateId: number) => {
+    setSubBusy(true);
+    setSubError("");
+    try {
+      await deleteWageRate(wageRateId);
+      setConfirmDeleteWageId(null);
+      if (editingWageId === wageRateId) {
+        setShowWageForm(false);
+        setEditingWageId(null);
+      }
+      notify(vi ? "Đã xóa mức lương." : "Entgeltstufe gelöscht.");
+      await onRefresh();
+    } catch (err) {
+      setSubError((err as Error).message);
+    } finally {
+      setSubBusy(false);
+    }
+  };
 
   const handleDeleteContract = async (contractId: number) => {
     setSubBusy(true);
@@ -528,21 +750,33 @@ function EmployeeDetailModal({
     }
   };
 
-  const handleAddContract = async (e: FormEvent) => {
+  const handleSaveContract = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    const validationErr = findFormValidationError(e.currentTarget, vi);
+    if (validationErr) {
+      setSubError(validationErr);
+      return;
+    }
     setSubBusy(true);
     setSubError("");
     try {
-      await addContractRevision(profile.employeeId, {
+      const payload = {
         contractType,
         payType,
         startDate: cStartDate,
         endDate: cEndDate || null,
         standardWeeklyMinutes: Math.round(Number(weeklyHours || 0) * 60),
         collectiveAgreementReference: agreementRef.trim() || undefined,
-      });
-      notify(vi ? "Đã lưu sửa đổi hợp đồng." : "Vertragsänderung gespeichert.");
+      };
+      if (editingContractId != null) {
+        await updateContract(editingContractId, { ...payload, status: cStatus });
+        notify(vi ? "Đã cập nhật hợp đồng." : "Vertrag aktualisiert.");
+      } else {
+        await addContractRevision(profile.employeeId, payload);
+        notify(vi ? "Đã lưu sửa đổi hợp đồng." : "Vertragsänderung gespeichert.");
+      }
       setShowContractForm(false);
+      setEditingContractId(null);
       await onRefresh();
     } catch (err) {
       setSubError((err as Error).message);
@@ -551,22 +785,34 @@ function EmployeeDetailModal({
     }
   };
 
-  const handleAddWage = async (e: FormEvent) => {
+  const handleSaveWage = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!selectedContractForWage) return;
+    const validationErr = findFormValidationError(e.currentTarget, vi);
+    if (validationErr) {
+      setSubError(validationErr);
+      return;
+    }
     setSubBusy(true);
     setSubError("");
+    const body = {
+      validFrom: wValidFrom,
+      validTo: wValidTo || null,
+      grossHourlyEur: selectedContractForWage.payType === "HOURLY" ? Number(wHourly) : null,
+      grossMonthlyEur: selectedContractForWage.payType === "MONTHLY" ? Number(wMonthly) : null,
+      sfnApprovedHourlyBaseEur: wSfnBase ? Number(wSfnBase) : null,
+      currencyCode: "EUR",
+    };
     try {
-      await addWageRevision(selectedContractForWage.contractId, {
-        validFrom: wValidFrom,
-        validTo: wValidTo || null,
-        grossHourlyEur: selectedContractForWage.payType === "HOURLY" ? Number(wHourly) : null,
-        grossMonthlyEur: selectedContractForWage.payType === "MONTHLY" ? Number(wMonthly) : null,
-        sfnApprovedHourlyBaseEur: wSfnBase ? Number(wSfnBase) : null,
-        currencyCode: "EUR",
-      });
-      notify(vi ? "Đã cập nhật bậc lương mới." : "Entgeltstufe aktualisiert.");
+      if (editingWageId != null) {
+        await updateWageRate(editingWageId, body);
+        notify(vi ? "Đã cập nhật mức lương." : "Entgeltstufe geändert.");
+      } else {
+        await addWageRevision(selectedContractForWage.contractId, body);
+        notify(vi ? "Đã thêm mức lương mới." : "Entgeltstufe hinzugefügt.");
+      }
       setShowWageForm(false);
+      setEditingWageId(null);
       await onRefresh();
     } catch (err) {
       setSubError((err as Error).message);
@@ -575,24 +821,36 @@ function EmployeeDetailModal({
     }
   };
 
-  const handleAddRestriction = async (e: FormEvent) => {
+  const handleSaveRestriction = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    const validationErr = findFormValidationError(e.currentTarget, vi);
+    if (validationErr) {
+      setSubError(validationErr);
+      return;
+    }
     setSubBusy(true);
     setSubError("");
+    const body = {
+      restrictionType: rType,
+      validFrom: rValidFrom,
+      validTo: rValidTo || null,
+      maxDailyMinutes: rMaxDaily ? Number(rMaxDaily) : null,
+      maxWeeklyMinutes: rMaxWeekly ? Number(rMaxWeekly) : null,
+      allowNightShift: rAllowNight,
+      allowSunday: rAllowSunday,
+      schedulingRuleSummary: rSummary.trim(),
+      confidentialNotes: rNotes.trim() || null,
+    };
     try {
-      await addWorkRestriction(profile.employeeId, {
-        restrictionType: rType,
-        validFrom: rValidFrom,
-        validTo: rValidTo || null,
-        maxDailyMinutes: rMaxDaily ? Number(rMaxDaily) : null,
-        maxWeeklyMinutes: rMaxWeekly ? Number(rMaxWeekly) : null,
-        allowNightShift: rAllowNight,
-        allowSunday: rAllowSunday,
-        schedulingRuleSummary: rSummary.trim(),
-        confidentialNotes: rNotes.trim() || null,
-      });
-      notify(vi ? "Đã ghi nhận điều kiện bảo vệ lao động." : "Schutzbedingung gespeichert.");
+      if (editingRestrictionId != null) {
+        await updateWorkRestriction(editingRestrictionId, body);
+        notify(vi ? "Đã cập nhật điều kiện bảo vệ." : "Schutzbedingung aktualisiert.");
+      } else {
+        await addWorkRestriction(profile.employeeId, body);
+        notify(vi ? "Đã ghi nhận điều kiện bảo vệ lao động." : "Schutzbedingung gespeichert.");
+      }
       setShowRestrForm(false);
+      setEditingRestrictionId(null);
       setRSummary("");
       setRNotes("");
       await onRefresh();
@@ -638,30 +896,152 @@ function EmployeeDetailModal({
         ) : (
           <>
             {activeTab === "profile" && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-                <div className="ui-card">
-                  <div className="text-xs font-semibold" style={{ color: "var(--muted)" }}>
-                    {vi ? "Ngày sinh" : "Geburtsdatum"}
-                  </div>
-                  <div className="font-semibold mt-1">{profile.dateOfBirth || "—"}</div>
+              <div className="space-y-4">
+                <div className="flex flex-wrap justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={subBusy}
+                    onClick={openEditProfile}
+                    className="ui-btn ui-btn-secondary ui-btn-sm"
+                  >
+                    <Pencil size={13} />
+                    {t("ui.edit", "Bearbeiten")}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={subBusy}
+                    onClick={() => {
+                      setSubError("");
+                      setConfirmDeleteEmployee((v) => !v);
+                    }}
+                    className="ui-btn ui-btn-secondary ui-btn-sm"
+                    style={{ color: "#b4473a", borderColor: "rgba(180, 71, 58, 0.28)" }}
+                  >
+                    <Trash2 size={14} />
+                    {vi ? "Xóa hồ sơ" : "Profil löschen"}
+                  </button>
                 </div>
-                <div className="ui-card">
-                  <div className="text-xs font-semibold" style={{ color: "var(--muted)" }}>
-                    {vi ? "Ngày tuyển dụng" : "Eintrittsdatum"}
+
+                {confirmDeleteEmployee && (
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs"
+                    style={{ background: "rgba(180, 71, 58, 0.08)", border: "1px solid rgba(180, 71, 58, 0.25)" }}
+                  >
+                    <span style={{ color: "#9c362a", fontWeight: 500 }}>
+                      {vi
+                        ? `Xác nhận xóa hồ sơ nhân viên ${profile.displayName} (${profile.employeeCode})? Chỉ xóa được khi chưa phát sinh ca làm, công hoặc lương.`
+                        : `Mitarbeitendenprofil ${profile.displayName} (${profile.employeeCode}) endgültig löschen?`}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button type="button" disabled={subBusy} onClick={() => setConfirmDeleteEmployee(false)} className="ui-btn ui-btn-secondary ui-btn-sm">
+                        {t("ui.cancel", "Abbrechen")}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={subBusy}
+                        onClick={handleDeleteEmployee}
+                        className="ui-btn ui-btn-sm"
+                        style={{ background: "#b4473a", color: "#fff", border: "1px solid #9c362a" }}
+                      >
+                        <Trash2 size={14} />
+                        {vi ? "Xác nhận xóa" : "Endgültig löschen"}
+                      </button>
+                    </div>
                   </div>
-                  <div className="font-semibold mt-1">{profile.hireDate}</div>
-                </div>
-                <div className="ui-card">
-                  <div className="text-xs font-semibold" style={{ color: "var(--muted)" }}>
-                    {t("wf.branch", "Stammniederlassung")}
+                )}
+
+                {showProfileEdit && (
+                  <form noValidate onSubmit={handleSaveProfile} className="ui-card space-y-3" style={{ background: "var(--surface-soft)" }}>
+                    <h4 className="text-sm font-bold">{vi ? "Chỉnh sửa thông tin nhân viên" : "Stammdaten bearbeiten"}</h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label htmlFor="edit-emp-first" className="ui-field-label">{vi ? "Tên *" : "Vorname *"}</label>
+                        <input id="edit-emp-first" required value={pFirstName} onChange={(e) => setPFirstName(e.target.value)} className="ui-input w-full" />
+                      </div>
+                      <div>
+                        <label htmlFor="edit-emp-last" className="ui-field-label">{vi ? "Họ *" : "Nachname *"}</label>
+                        <input id="edit-emp-last" required value={pLastName} onChange={(e) => setPLastName(e.target.value)} className="ui-input w-full" />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label htmlFor="edit-emp-email" className="ui-field-label">Email</label>
+                        <input id="edit-emp-email" type="email" value={pEmail} onChange={(e) => setPEmail(e.target.value)} className="ui-input w-full" />
+                      </div>
+                      <div>
+                        <label htmlFor="edit-emp-dob" className="ui-field-label">{vi ? "Ngày sinh" : "Geburtsdatum"}</label>
+                        <input id="edit-emp-dob" type="date" value={pDob} onChange={(e) => setPDob(e.target.value)} className="ui-input w-full" />
+                      </div>
+                      <div>
+                        <label htmlFor="edit-emp-pos" className="ui-field-label">{t("wf.position", "Position")}</label>
+                        <select id="edit-emp-pos" value={pPositionId} onChange={(e) => setPPositionId(Number(e.target.value))} className="ui-select w-full">
+                          {positions.map((pos) => (
+                            <option key={pos.positionId} value={pos.positionId}>
+                              {formatPosition(pos.positionNameDe, lang)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label htmlFor="edit-emp-hire" className="ui-field-label">{vi ? "Ngày tuyển dụng *" : "Eintrittsdatum *"}</label>
+                        <input id="edit-emp-hire" type="date" required value={pHireDate} onChange={(e) => setPHireDate(e.target.value)} className="ui-input w-full" />
+                      </div>
+                      <div>
+                        <label htmlFor="edit-emp-status" className="ui-field-label">{vi ? "Trạng thái làm việc" : "Status"}</label>
+                        <select id="edit-emp-status" value={pStatus} onChange={(e) => setPStatus(e.target.value)} className="ui-select w-full">
+                          <option value="ACTIVE">{STATUS_BADGES.ACTIVE[lang]}</option>
+                          <option value="ON_LEAVE">{STATUS_BADGES.ON_LEAVE[lang]}</option>
+                          <option value="TERMINATED">{STATUS_BADGES.TERMINATED[lang]}</option>
+                        </select>
+                      </div>
+                      {pStatus === "TERMINATED" && (
+                        <div>
+                          <label htmlFor="edit-emp-term" className="ui-field-label">{vi ? "Ngày nghỉ việc *" : "Austrittsdatum *"}</label>
+                          <input id="edit-emp-term" type="date" required value={pTermDate} min={pHireDate} onChange={(e) => setPTermDate(e.target.value)} className="ui-input w-full" />
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button type="button" onClick={() => setShowProfileEdit(false)} className="ui-btn ui-btn-secondary ui-btn-sm">{t("ui.cancel")}</button>
+                      <button type="submit" disabled={subBusy} className="ui-btn ui-btn-primary ui-btn-sm">{t("ui.save")}</button>
+                    </div>
+                  </form>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                  <div className="ui-card">
+                    <div className="text-xs font-semibold" style={{ color: "var(--muted)" }}>
+                      {vi ? "Ngày sinh" : "Geburtsdatum"}
+                    </div>
+                    <div className="font-semibold mt-1">{profile.dateOfBirth || "—"}</div>
                   </div>
-                  <div className="font-semibold mt-1">{profile.branchName || "—"}</div>
-                </div>
-                <div className="ui-card">
-                  <div className="text-xs font-semibold" style={{ color: "var(--muted)" }}>
-                    {t("wf.position", "Position")}
+                  <div className="ui-card">
+                    <div className="text-xs font-semibold" style={{ color: "var(--muted)" }}>
+                      {vi ? "Ngày tuyển dụng" : "Eintrittsdatum"}
+                    </div>
+                    <div className="font-semibold mt-1">
+                      {profile.hireDate}
+                      {profile.terminationDate ? ` → ${profile.terminationDate}` : ""}
+                    </div>
                   </div>
-                  <div className="font-semibold mt-1">{formatPosition(profile.positionNameDe, lang)}</div>
+                  <div className="ui-card">
+                    <div className="text-xs font-semibold" style={{ color: "var(--muted)" }}>
+                      {t("wf.branch", "Stammniederlassung")}
+                    </div>
+                    <div className="font-semibold mt-1">{profile.branchName || "—"}</div>
+                  </div>
+                  <div className="ui-card">
+                    <div className="text-xs font-semibold" style={{ color: "var(--muted)" }}>
+                      {t("wf.position", "Position")}
+                    </div>
+                    <div className="font-semibold mt-1">{formatPosition(profile.positionNameDe, lang)}</div>
+                  </div>
+                  <div className="ui-card sm:col-span-2">
+                    <div className="text-xs font-semibold" style={{ color: "var(--muted)" }}>Email</div>
+                    <div className="font-semibold mt-1">{profile.email || "—"}</div>
+                  </div>
                 </div>
               </div>
             )}
@@ -671,10 +1051,7 @@ function EmployeeDetailModal({
                 <div className="flex justify-end">
                   <button
                     type="button"
-                    onClick={() => {
-                      setShowContractForm((v) => !v);
-                      setSubError("");
-                    }}
+                    onClick={openAddContractForm}
                     className="ui-btn ui-btn-secondary ui-btn-sm"
                   >
                     <Plus size={14} />
@@ -683,15 +1060,19 @@ function EmployeeDetailModal({
                 </div>
 
                 {showContractForm && (
-                  <form onSubmit={handleAddContract} className="ui-card space-y-3" style={{ background: "var(--surface-soft)" }}>
-                    <h4 className="text-sm font-bold">{t("wf.add_contract_btn")}</h4>
+                  <form noValidate onSubmit={handleSaveContract} className="ui-card space-y-3" style={{ background: "var(--surface-soft)" }}>
+                    <h4 className="text-sm font-bold">
+                      {editingContractId != null
+                        ? (vi ? "Chỉnh sửa hợp đồng" : "Vertrag bearbeiten")
+                        : t("wf.add_contract_btn")}
+                    </h4>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
                         <label htmlFor="rev-c-type" className="ui-field-label">{t("wf.contract", "Vertragsart")}</label>
                         <select id="rev-c-type" value={contractType} onChange={(e) => {
                           setContractType(e.target.value);
                           if (e.target.value === "MINIJOB") {
-                            setPayType("HOURLY");
+                            if (!editingContractHasWages) setPayType("HOURLY");
                             setWeeklyHours("10");
                           }
                         }} className="ui-select w-full">
@@ -703,10 +1084,15 @@ function EmployeeDetailModal({
                       </div>
                       <div>
                         <label htmlFor="rev-c-pay" className="ui-field-label">{vi ? "Hình thức trả lương" : "Entgeltart"}</label>
-                        <select id="rev-c-pay" value={payType} onChange={(e) => setPayType(e.target.value)} className="ui-select w-full">
+                        <select id="rev-c-pay" disabled={editingContractHasWages} value={payType} onChange={(e) => setPayType(e.target.value)} className="ui-select w-full">
                           <option value="HOURLY">{vi ? "Theo giờ" : "Stundenlohn"}</option>
                           <option value="MONTHLY">{vi ? "Theo tháng" : "Monatsgehalt"}</option>
                         </select>
+                        {editingContractHasWages && (
+                          <div className="text-[11px] mt-1" style={{ color: "var(--muted)" }}>
+                            {vi ? "Đã có bậc lương gắn kèm nên khóa đổi hình thức." : "Entgeltstufen vorhanden – Art gesperrt."}
+                          </div>
+                        )}
                       </div>
                       <div>
                         <label htmlFor="rev-c-hours" className="ui-field-label">{vi ? "Giờ chuẩn / tuần" : "Wochenstunden"}</label>
@@ -727,8 +1113,29 @@ function EmployeeDetailModal({
                         <input id="rev-c-ref" type="text" value={agreementRef} onChange={(e) => setAgreementRef(e.target.value)} placeholder="DEHOGA TV / Nachtrag" className="ui-input w-full" />
                       </div>
                     </div>
+                    {editingContractId != null && (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label htmlFor="rev-c-status" className="ui-field-label">{vi ? "Trạng thái hợp đồng" : "Vertragsstatus"}</label>
+                          <select id="rev-c-status" value={cStatus} onChange={(e) => setCStatus(e.target.value)} className="ui-select w-full">
+                            <option value="ACTIVE">{CONTRACT_STATUS_LABELS.ACTIVE[lang]}</option>
+                            <option value="EXPIRED">{CONTRACT_STATUS_LABELS.EXPIRED[lang]}</option>
+                            <option value="TERMINATED">{CONTRACT_STATUS_LABELS.TERMINATED[lang]}</option>
+                          </select>
+                        </div>
+                      </div>
+                    )}
                     <div className="flex justify-end gap-2">
-                      <button type="button" onClick={() => setShowContractForm(false)} className="ui-btn ui-btn-secondary ui-btn-sm">{t("ui.cancel")}</button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowContractForm(false);
+                          setEditingContractId(null);
+                        }}
+                        className="ui-btn ui-btn-secondary ui-btn-sm"
+                      >
+                        {t("ui.cancel")}
+                      </button>
                       <button type="submit" disabled={subBusy} className="ui-btn ui-btn-primary ui-btn-sm">{t("ui.save")}</button>
                     </div>
                   </form>
@@ -751,15 +1158,25 @@ function EmployeeDetailModal({
                               {c.collectiveAgreementReference ? ` · ${c.collectiveAgreementReference}` : ""}
                             </div>
                           </div>
-                          <div className="flex items-center gap-3">
-                            <div className="text-right text-xs">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <div className="text-right text-xs mr-1">
                               <div className="font-mono font-semibold">{c.startDate} → {c.endDate || t("ui.unlimited", "Unbefristet")}</div>
                               <div className="mt-1">
                                 <StatusBadge tone={c.status === "ACTIVE" ? "success" : "neutral"}>
-                                  {STATUS_BADGES[c.status]?.[lang] ?? c.status}
+                                  {CONTRACT_STATUS_LABELS[c.status]?.[lang] ?? c.status}
                                 </StatusBadge>
                               </div>
                             </div>
+                            <button
+                              type="button"
+                              disabled={subBusy}
+                              aria-label={vi ? `Chỉnh sửa hợp đồng ${c.contractNumber}` : `Vertrag ${c.contractNumber} bearbeiten`}
+                              onClick={() => openEditContractForm(c)}
+                              className="ui-btn ui-btn-secondary ui-btn-sm"
+                            >
+                              <Pencil size={13} />
+                              {t("ui.edit", "Bearbeiten")}
+                            </button>
                             <button
                               type="button"
                               disabled={subBusy}
@@ -821,11 +1238,7 @@ function EmployeeDetailModal({
                   <div className="flex justify-end">
                     <button
                       type="button"
-                      onClick={() => {
-                        setWageContractId(detail.contracts[0]?.contractId ?? 0);
-                        setShowWageForm((v) => !v);
-                        setSubError("");
-                      }}
+                      onClick={openAddWageForm}
                       className="ui-btn ui-btn-secondary ui-btn-sm"
                     >
                       <Plus size={14} />
@@ -835,12 +1248,22 @@ function EmployeeDetailModal({
                 )}
 
                 {showWageForm && selectedContractForWage && (
-                  <form onSubmit={handleAddWage} className="ui-card space-y-3" style={{ background: "var(--surface-soft)" }}>
-                    <h4 className="text-sm font-bold">{t("wf.add_wage_btn")}</h4>
+                  <form noValidate onSubmit={handleSaveWage} className="ui-card space-y-3" style={{ background: "var(--surface-soft)" }}>
+                    <h4 className="text-sm font-bold">
+                      {editingWageId != null
+                        ? (vi ? "Chỉnh sửa mức lương" : "Entgeltstufe bearbeiten")
+                        : t("wf.add_wage_btn")}
+                    </h4>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label htmlFor="rev-w-contract" className="ui-field-label">{t("wf.contract", "Vertrag")}</label>
-                        <select id="rev-w-contract" value={selectedContractForWage.contractId} onChange={(e) => setWageContractId(Number(e.target.value))} className="ui-select w-full">
+                        <select
+                          id="rev-w-contract"
+                          disabled={editingWageId != null}
+                          value={selectedContractForWage.contractId}
+                          onChange={(e) => setWageContractId(Number(e.target.value))}
+                          className="ui-select w-full"
+                        >
                           {detail.contracts.map((c) => (
                             <option key={c.contractId} value={c.contractId}>{c.contractNumber} ({c.payType})</option>
                           ))}
@@ -875,30 +1298,102 @@ function EmployeeDetailModal({
                       </div>
                     </div>
                     <div className="flex justify-end gap-2">
-                      <button type="button" onClick={() => setShowWageForm(false)} className="ui-btn ui-btn-secondary ui-btn-sm">{t("ui.cancel")}</button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowWageForm(false);
+                          setEditingWageId(null);
+                        }}
+                        className="ui-btn ui-btn-secondary ui-btn-sm"
+                      >
+                        {t("ui.cancel")}
+                      </button>
                       <button type="submit" disabled={subBusy} className="ui-btn ui-btn-primary ui-btn-sm">{t("ui.save")}</button>
                     </div>
                   </form>
                 )}
 
-                <div className="space-y-2.5">
-                  {detail.wageRates.map((w) => (
-                    <div key={w.wageRateId} className="ui-card flex flex-wrap justify-between items-center gap-3">
-                      <div>
-                        <div className="font-bold text-base tabular-nums">
-                          {w.grossHourlyEur != null ? `${w.grossHourlyEur.toFixed(2)} €/h` : `${w.grossMonthlyEur?.toFixed(2)} €/${vi ? "th" : "Mo."}`}
+                {detail.wageRates.length === 0 ? (
+                  <EmptyPanel icon={Euro} title={vi ? "Chưa có mức lương" : "Keine Entgeltstufen"} />
+                ) : (
+                  <div className="space-y-2.5">
+                    {detail.wageRates.map((w) => (
+                      <div key={w.wageRateId} className="ui-card space-y-2.5">
+                        <div className="flex flex-wrap justify-between items-center gap-3">
+                          <div>
+                            <div className="font-bold text-base tabular-nums">
+                              {w.grossHourlyEur != null ? `${w.grossHourlyEur.toFixed(2)} €/h` : `${w.grossMonthlyEur?.toFixed(2)} €/${vi ? "th" : "Mo."}`}
+                            </div>
+                            <div className="text-xs mt-0.5" style={{ color: "var(--muted)" }}>
+                              {w.sfnApprovedHourlyBaseEur != null ? `${vi ? "Đơn giá SFN:" : "SFN-Basis:"} ${w.sfnApprovedHourlyBaseEur.toFixed(4)} €/h · ` : ""}
+                              EUR · {w.validFrom} → {w.validTo || t("ui.unlimited", "Unbefristet")}
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <StatusBadge tone={w.approvalStatus === "APPROVED" ? "success" : "warn"}>
+                              {APPROVAL_BADGES[w.approvalStatus]?.[lang] ?? w.approvalStatus}
+                            </StatusBadge>
+                            <button
+                              type="button"
+                              disabled={subBusy}
+                              onClick={() => openEditWageForm(w)}
+                              className="ui-btn ui-btn-secondary ui-btn-sm"
+                            >
+                              <Pencil size={13} />
+                              {t("ui.edit", "Bearbeiten")}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={subBusy}
+                              onClick={() => {
+                                setSubError("");
+                                setConfirmDeleteWageId((cur) => (cur === w.wageRateId ? null : w.wageRateId));
+                              }}
+                              className="ui-btn ui-btn-secondary ui-btn-sm"
+                              style={{ color: "#b4473a", borderColor: "rgba(180, 71, 58, 0.28)" }}
+                            >
+                              <Trash2 size={14} />
+                              {vi ? "Xóa mức lương" : "Entgeltstufe löschen"}
+                            </button>
+                          </div>
                         </div>
-                        <div className="text-xs mt-0.5" style={{ color: "var(--muted)" }}>
-                          {w.sfnApprovedHourlyBaseEur != null ? `${vi ? "Đơn giá SFN:" : "SFN-Basis:"} ${w.sfnApprovedHourlyBaseEur.toFixed(4)} €/h · ` : ""}
-                          EUR · {w.validFrom} → {w.validTo || t("ui.unlimited", "Unbefristet")}
-                        </div>
+
+                        {confirmDeleteWageId === w.wageRateId && (
+                          <div
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs"
+                            style={{ background: "rgba(180, 71, 58, 0.08)", border: "1px solid rgba(180, 71, 58, 0.25)" }}
+                          >
+                            <span style={{ color: "#9c362a", fontWeight: 500 }}>
+                              {vi
+                                ? `Xác nhận xóa mức lương hiệu lực từ ${w.validFrom}?`
+                                : `Entgeltstufe ab ${w.validFrom} endgültig löschen?`}
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={subBusy}
+                                onClick={() => setConfirmDeleteWageId(null)}
+                                className="ui-btn ui-btn-secondary ui-btn-sm"
+                              >
+                                {t("ui.cancel", "Abbrechen")}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={subBusy}
+                                onClick={() => handleDeleteWage(w.wageRateId)}
+                                className="ui-btn ui-btn-sm"
+                                style={{ background: "#b4473a", color: "#fff", border: "1px solid #9c362a" }}
+                              >
+                                <Trash2 size={14} />
+                                {vi ? "Xác nhận xóa" : "Endgültig löschen"}
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </div>
-                      <StatusBadge tone={w.approvalStatus === "APPROVED" ? "success" : "warn"}>
-                        {APPROVAL_BADGES[w.approvalStatus]?.[lang] ?? w.approvalStatus}
-                      </StatusBadge>
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
@@ -907,10 +1402,7 @@ function EmployeeDetailModal({
                 <div className="flex justify-end">
                   <button
                     type="button"
-                    onClick={() => {
-                      setShowRestrForm((v) => !v);
-                      setSubError("");
-                    }}
+                    onClick={openAddRestrictionForm}
                     className="ui-btn ui-btn-secondary ui-btn-sm"
                   >
                     <Plus size={14} />
@@ -919,8 +1411,12 @@ function EmployeeDetailModal({
                 </div>
 
                 {showRestrForm && (
-                  <form onSubmit={handleAddRestriction} className="ui-card space-y-3" style={{ background: "var(--surface-soft)" }}>
-                    <h4 className="text-sm font-bold">{t("wf.add_restr_btn")}</h4>
+                  <form noValidate onSubmit={handleSaveRestriction} className="ui-card space-y-3" style={{ background: "var(--surface-soft)" }}>
+                    <h4 className="text-sm font-bold">
+                      {editingRestrictionId != null
+                        ? (vi ? "Chỉnh sửa điều kiện bảo vệ" : "Schutzbedingung bearbeiten")
+                        : t("wf.add_restr_btn")}
+                    </h4>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
                         <label htmlFor="rev-r-type" className="ui-field-label">{vi ? "Loại bảo vệ *" : "Schutzart *"}</label>
@@ -968,7 +1464,16 @@ function EmployeeDetailModal({
                       <input id="rev-r-notes" type="text" value={rNotes} onChange={(e) => setRNotes(e.target.value)} className="ui-input w-full" />
                     </div>
                     <div className="flex justify-end gap-2">
-                      <button type="button" onClick={() => setShowRestrForm(false)} className="ui-btn ui-btn-secondary ui-btn-sm">{t("ui.cancel")}</button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowRestrForm(false);
+                          setEditingRestrictionId(null);
+                        }}
+                        className="ui-btn ui-btn-secondary ui-btn-sm"
+                      >
+                        {t("ui.cancel")}
+                      </button>
                       <button type="submit" disabled={subBusy} className="ui-btn ui-btn-primary ui-btn-sm">{t("ui.save")}</button>
                     </div>
                   </form>
@@ -981,14 +1486,40 @@ function EmployeeDetailModal({
                   />
                 ) : (
                   detail.restrictions.map((r) => (
-                    <div key={r.restrictionId} className="ui-card space-y-1.5" style={{ borderColor: "color-mix(in srgb, var(--ops-warn) 35%, var(--line))" }}>
+                    <div key={r.restrictionId} className="ui-card space-y-2.5" style={{ borderColor: "color-mix(in srgb, var(--ops-warn) 35%, var(--line))" }}>
                       <div className="flex flex-wrap justify-between items-center gap-2">
                         <StatusBadge tone="warn" icon={ShieldAlert}>
                           {RESTRICTION_LABELS[r.restrictionType]?.[lang] ?? r.restrictionType}
                         </StatusBadge>
-                        <span className="text-xs font-mono" style={{ color: "var(--muted)" }}>
-                          {r.validFrom} → {r.validTo || t("ui.unlimited", "Unbefristet")}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-mono mr-1" style={{ color: "var(--muted)" }}>
+                            {r.validFrom} → {r.validTo || t("ui.unlimited", "Unbefristet")}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={subBusy}
+                            aria-label={vi ? `Chỉnh sửa điều kiện bảo vệ ${r.restrictionId}` : `Schutzbedingung ${r.restrictionId} bearbeiten`}
+                            onClick={() => openEditRestrictionForm(r)}
+                            className="ui-btn ui-btn-secondary ui-btn-sm"
+                          >
+                            <Pencil size={13} />
+                            {t("ui.edit", "Bearbeiten")}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={subBusy}
+                            aria-label={vi ? `Xóa điều kiện bảo vệ ${r.restrictionId}` : `Schutzbedingung ${r.restrictionId} löschen`}
+                            onClick={() => {
+                              setSubError("");
+                              setConfirmDeleteRestrId((cur) => (cur === r.restrictionId ? null : r.restrictionId));
+                            }}
+                            className="ui-btn ui-btn-secondary ui-btn-sm"
+                            style={{ color: "#b4473a", borderColor: "rgba(180, 71, 58, 0.28)" }}
+                          >
+                            <Trash2 size={14} />
+                            {vi ? "Xóa điều kiện" : "Löschen"}
+                          </button>
+                        </div>
                       </div>
                       <p className="text-sm font-medium">{r.schedulingRuleSummary}</p>
                       <div className="flex flex-wrap gap-4 text-xs pt-1" style={{ color: "var(--muted)" }}>
@@ -1003,6 +1534,39 @@ function EmployeeDetailModal({
                         {r.maxDailyMinutes && <span>Max {(r.maxDailyMinutes / 60).toFixed(1)}h/{vi ? "ngày" : "Tag"}</span>}
                         {r.maxWeeklyMinutes && <span>Max {(r.maxWeeklyMinutes / 60).toFixed(1)}h/{vi ? "tuần" : "Wo."}</span>}
                       </div>
+
+                      {confirmDeleteRestrId === r.restrictionId && (
+                        <div
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs"
+                          style={{ background: "rgba(180, 71, 58, 0.08)", border: "1px solid rgba(180, 71, 58, 0.25)" }}
+                        >
+                          <span style={{ color: "#9c362a", fontWeight: 500 }}>
+                            {vi
+                              ? `Xác nhận xóa điều kiện bảo vệ "${r.schedulingRuleSummary}"?`
+                              : `Schutzbedingung "${r.schedulingRuleSummary}" endgültig löschen?`}
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={subBusy}
+                              onClick={() => setConfirmDeleteRestrId(null)}
+                              className="ui-btn ui-btn-secondary ui-btn-sm"
+                            >
+                              {t("ui.cancel", "Abbrechen")}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={subBusy}
+                              onClick={() => handleDeleteRestriction(r.restrictionId)}
+                              className="ui-btn ui-btn-sm"
+                              style={{ background: "#b4473a", color: "#fff", border: "1px solid #9c362a" }}
+                            >
+                              <Trash2 size={14} />
+                              {vi ? "Xác nhận xóa" : "Endgültig löschen"}
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   ))
                 )}

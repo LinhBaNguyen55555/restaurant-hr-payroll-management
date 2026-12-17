@@ -73,7 +73,7 @@ export function PayrollOpsView({
 }: {
   entities: LegalEntity[];
 }) {
-  const { t, lang } = useI18n();
+  const { lang } = useI18n();
   const vi = lang === "vi";
   const setNotice = useNotice();
 
@@ -330,13 +330,20 @@ export function PayrollOpsView({
     }
   };
 
+  const hasTopActions = Boolean(
+    currentRun &&
+      ((overview?.canWritePayroll &&
+        (!["LOCKED", "EXPORTED"].includes(currentRun.status) ||
+          currentRun.status === "VALIDATED" ||
+          currentRun.status === "APPROVED")) ||
+        (overview?.canExportPayroll && currentRun.status === "LOCKED")),
+  );
+
   return (
     <div className="ui-page">
-      <PageHeroBar
-        title={t("nav.payrollOps")}
-        subtitle={t("sub.payrollOps")}
-        actions={
-          currentRun && (
+      {currentRun && hasTopActions && (
+        <PageHeroBar
+          actions={
             <div className="flex flex-wrap gap-2">
               {overview?.canWritePayroll && !["LOCKED", "EXPORTED"].includes(currentRun.status) && (
                 <button type="button" className="ui-btn ui-btn-secondary" disabled={busy} onClick={handleValidate}>
@@ -375,9 +382,9 @@ export function PayrollOpsView({
                 </button>
               )}
             </div>
-          )
-        }
-      />
+          }
+        />
+      )}
 
       <KpiStrip columns={4}>
         <KpiCard
@@ -523,7 +530,11 @@ export function PayrollOpsView({
                         </td>
                         <td className="text-xs"><code>{`${v.phase} · ${v.ruleCode}`}</code></td>
                         <td className="text-xs">{vi ? v.messageVi : v.messageDe}</td>
-                        <td><StatusBadge tone={v.status === "OPEN" ? "warn" : "success"}>{v.status}</StatusBadge></td>
+                        <td>
+                          <StatusBadge tone={v.status === "OPEN" ? "warn" : "success"}>
+                            {v.status === "OPEN" ? (vi ? "Đang mở" : "Offen") : (vi ? "Đã xử lý" : "Gelöst")}
+                          </StatusBadge>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -575,7 +586,7 @@ export function PayrollOpsView({
                         </td>
                         <td>
                           {(overview.canWritePayroll || overview.canApproveFinance) && a.status === "PENDING_REVIEW" ? (
-                            <div className="flex flex-wrap gap-1">
+                            <div className="flex flex-wrap gap-1 justify-center">
                               <button type="button" className="ui-btn ui-btn-primary ui-btn-sm" disabled={busy} onClick={async () => { await approveRetroAdjustment(a.payrollAdjustmentId); await refreshAll(selectedRunId); }}>
                                 {vi ? "Duyệt" : "Freigeben"}
                               </button>
@@ -641,7 +652,7 @@ export function PayrollOpsView({
                         </td>
                         <td>{batchBadge(b.status)}</td>
                         <td>
-                          <div className="flex flex-wrap gap-1.5">
+                          <div className="flex flex-wrap gap-1.5 justify-center">
                             {overview.canApproveFinance && b.status === "PENDING_FINANCE_APPROVAL" && (
                               confirmApproveBatchId === b.paymentBatchId ? (
                                 <>

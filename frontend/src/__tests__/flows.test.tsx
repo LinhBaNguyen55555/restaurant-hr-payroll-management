@@ -7,11 +7,26 @@ import { Accounts } from "../components/workspace";
 import { WorkforceView } from "../components/workforce";
 import { Login, MfaGate } from "../components/auth";
 import { I18nContext, roleTranslations } from "../lib/i18n-data";
-import { api, deleteContract, type User, type Workspace } from "../lib/api";
+import {
+  api,
+  deleteContract,
+  deleteWageRate,
+  deleteWorkRestriction,
+  updateContract,
+  updateWageRate,
+  updateWorkRestriction,
+  type User,
+  type Workspace,
+} from "../lib/api";
 vi.mock("../lib/api", async (original) => ({
   ...(await original<typeof import("../lib/api")>()),
   api: vi.fn(),
+  updateContract: vi.fn(),
   deleteContract: vi.fn(),
+  updateWageRate: vi.fn(),
+  deleteWageRate: vi.fn(),
+  updateWorkRestriction: vi.fn(),
+  deleteWorkRestriction: vi.fn(),
 }));
 vi.mock("../components/experience", async (original) => ({
   ...(await original<typeof import("../components/experience")>()),
@@ -244,6 +259,21 @@ describe("F00 authentication", () => {
     );
     expect(done).not.toHaveBeenCalled();
   });
+  it("toggles password visibility without losing input value", async () => {
+    render(<Login onLogin={vi.fn()} />);
+    const u = userEvent.setup();
+    const password = screen.getByLabelText<HTMLInputElement>("Passwort");
+    await u.type(password, "Secret12345!");
+    expect(password.type).toBe("password");
+    const showBtn = screen.getByRole("button", { name: "Passwort anzeigen" });
+    await u.click(showBtn);
+    expect(password.type).toBe("text");
+    expect(password.value).toBe("Secret12345!");
+    const hideBtn = screen.getByRole("button", { name: "Passwort verbergen" });
+    await u.click(hideBtn);
+    expect(password.type).toBe("password");
+    expect(password.value).toBe("Secret12345!");
+  });
   it("requires a six digit authenticator code before enrollment", async () => {
     vi.mocked(api)
       .mockResolvedValueOnce({ secret: "TESTSECRET", uri: "otpauth://test" })
@@ -378,5 +408,211 @@ describe("F00 authentication", () => {
     expect(screen.getByText(/Xác nhận xóa hợp đồng CTR-NV-21/)).toBeTruthy();
     await u.click(screen.getByRole("button", { name: "Xác nhận xóa" }));
     await waitFor(() => expect(deleteContract).toHaveBeenCalledWith(77));
+  });
+  it("allows editing and inline deleting wage rates in WorkforceView", async () => {
+    const emp = {
+      employeeId: 22,
+      employeeCode: "E-0008",
+      firstName: "Leonie",
+      lastName: "Becker",
+      displayName: "Leonie Becker",
+      email: "leonie.becker@restaurant.example",
+      hireDate: "2026-01-01",
+      employmentStatus: "ACTIVE",
+      branchId: "branch-1",
+      branchName: "Demo Berlin Mitte",
+      contractType: "UNLIMITED",
+      activeRestrictions: [],
+    };
+    const contract = {
+      contractId: 80,
+      employeeId: 22,
+      contractNumber: "DEMO-CT-008",
+      contractType: "UNLIMITED",
+      payType: "HOURLY",
+      startDate: "2026-01-01",
+      endDate: null,
+      standardWeeklyMinutes: 2400,
+      status: "ACTIVE",
+    };
+    const wage1 = {
+      wageRateId: 88,
+      contractId: 80,
+      validFrom: "2026-12-16",
+      validTo: null,
+      grossHourlyEur: 15.5,
+      grossMonthlyEur: null,
+      sfnApprovedHourlyBaseEur: null,
+      currencyCode: "EUR",
+      approvalStatus: "APPROVED",
+    };
+    const wage2 = {
+      wageRateId: 89,
+      contractId: 80,
+      validFrom: "2026-01-01",
+      validTo: "2026-12-15",
+      grossHourlyEur: 20.0,
+      grossMonthlyEur: null,
+      sfnApprovedHourlyBaseEur: 20.0,
+      currencyCode: "EUR",
+      approvalStatus: "APPROVED",
+    };
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (String(path).startsWith("/workforce/positions")) return [];
+      if (String(path).startsWith("/workforce/employees?")) return [emp];
+      if (path === "/workforce/employees/22") {
+        return { profile: emp, contracts: [contract], wageRates: [wage1, wage2], restrictions: [] };
+      }
+      return undefined;
+    });
+    vi.mocked(updateWageRate).mockResolvedValue(undefined);
+    vi.mocked(deleteWageRate).mockResolvedValue(undefined);
+    render(
+      <I18nContext.Provider
+        value={{
+          lang: "vi",
+          setLang: vi.fn(),
+          toggleLang: vi.fn(),
+          t: (key, fallback) => fallback || key,
+          roleName: (r) => roleTranslations[r]?.vi || r,
+        }}
+      >
+        <WorkforceView branches={[branch as never]} canEdit />
+      </I18nContext.Provider>,
+    );
+    const u = userEvent.setup();
+    await waitFor(() => expect(screen.getByText("Leonie Becker")).toBeTruthy());
+    await u.click(screen.getByText("Leonie Becker"));
+    await waitFor(() => expect(screen.getByRole("tab", { name: /Entgeltstufen/i })).toBeTruthy());
+    await u.click(screen.getByRole("tab", { name: /Entgeltstufen/i }));
+
+    await waitFor(() => expect(screen.getByText("15.50 €/h")).toBeTruthy());
+    const editButtons = screen.getAllByRole("button", { name: /Bearbeiten/i });
+    await u.click(editButtons[0]);
+
+    const hourlyInput = screen.getByLabelText(/Lương giờ mới/i) as HTMLInputElement;
+    await u.clear(hourlyInput);
+    await u.type(hourlyInput, "19.50");
+    await u.click(screen.getByRole("button", { name: /ui\.save/i }));
+    await waitFor(() =>
+      expect(updateWageRate).toHaveBeenCalledWith(
+        88,
+        expect.objectContaining({
+          validFrom: "2026-12-16",
+          grossHourlyEur: 19.5,
+        }),
+      ),
+    );
+
+    const deleteButtons = screen.getAllByRole("button", { name: "Xóa mức lương" });
+    await u.click(deleteButtons[1]);
+    expect(screen.getByText(/Xác nhận xóa mức lương hiệu lực từ 2026-01-01/)).toBeTruthy();
+    await u.click(screen.getByRole("button", { name: "Xác nhận xóa" }));
+    await waitFor(() => expect(deleteWageRate).toHaveBeenCalledWith(89));
+  });
+
+  it("allows editing and inline deleting work restrictions and contracts in WorkforceView", async () => {
+    const emp = {
+      employeeId: 23,
+      employeeCode: "E-0004",
+      firstName: "Sophie",
+      lastName: "Fischer",
+      displayName: "Sophie Fischer",
+      email: "sophie.fischer@restaurant.example",
+      hireDate: "2026-01-01",
+      employmentStatus: "ACTIVE",
+      branchId: "branch-1",
+      branchName: "Demo Stuttgart Mitte",
+      contractType: "UNLIMITED",
+      activeRestrictions: ["dddd"],
+    };
+    const contract = {
+      contractId: 91,
+      employeeId: 23,
+      contractNumber: "DEMO-CT-004",
+      contractType: "UNLIMITED",
+      payType: "HOURLY",
+      startDate: "2026-01-01",
+      endDate: null,
+      standardWeeklyMinutes: 2400,
+      status: "ACTIVE",
+    };
+    const restriction = {
+      restrictionId: 301,
+      employeeId: 23,
+      restrictionType: "MEDICAL_LIMIT",
+      validFrom: "2026-12-16",
+      validTo: null,
+      maxDailyMinutes: 480,
+      maxWeeklyMinutes: 2400,
+      allowNightShift: true,
+      allowSunday: false,
+      schedulingRuleSummary: "dddd",
+      confidentialNotes: null,
+    };
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (String(path).startsWith("/workforce/positions")) return [];
+      if (String(path).startsWith("/workforce/employees?")) return [emp];
+      if (path === "/workforce/employees/23") {
+        return { profile: emp, contracts: [contract], wageRates: [], restrictions: [restriction] };
+      }
+      return undefined;
+    });
+    vi.mocked(updateWorkRestriction).mockResolvedValue(undefined);
+    vi.mocked(deleteWorkRestriction).mockResolvedValue(undefined);
+    vi.mocked(updateContract).mockResolvedValue(undefined);
+
+    render(
+      <I18nContext.Provider
+        value={{
+          lang: "vi",
+          setLang: vi.fn(),
+          toggleLang: vi.fn(),
+          t: (key, fallback) => fallback || key,
+          roleName: (r) => roleTranslations[r]?.vi || r,
+        }}
+      >
+        <WorkforceView branches={[branch as never]} canEdit />
+      </I18nContext.Provider>,
+    );
+    const u = userEvent.setup();
+    await waitFor(() => expect(screen.getByText("Sophie Fischer")).toBeTruthy());
+    await u.click(screen.getByText("Sophie Fischer"));
+
+    // 1. Restrictions tab: edit then inline delete
+    await waitFor(() => expect(screen.getByRole("tab", { name: /Schutzbedingungen/i })).toBeTruthy());
+    await u.click(screen.getByRole("tab", { name: /Schutzbedingungen/i }));
+    await waitFor(() => expect(screen.getAllByText("dddd").length).toBeGreaterThanOrEqual(2));
+
+    await u.click(screen.getByRole("button", { name: "Chỉnh sửa điều kiện bảo vệ 301" }));
+    const summaryInput = screen.getByLabelText(/Quy tắc hiển thị khi xếp lịch/i) as HTMLInputElement;
+    await u.clear(summaryInput);
+    await u.type(summaryInput, "Không ca đêm sau 22h");
+    await u.click(screen.getByRole("button", { name: /ui\.save/i }));
+    await waitFor(() =>
+      expect(updateWorkRestriction).toHaveBeenCalledWith(
+        301,
+        expect.objectContaining({ schedulingRuleSummary: "Không ca đêm sau 22h" }),
+      ),
+    );
+
+    await u.click(screen.getByRole("button", { name: "Xóa điều kiện bảo vệ 301" }));
+    expect(screen.getByText(/Xác nhận xóa điều kiện bảo vệ "dddd"/)).toBeTruthy();
+    await u.click(screen.getByRole("button", { name: "Xác nhận xóa" }));
+    await waitFor(() => expect(deleteWorkRestriction).toHaveBeenCalledWith(301));
+
+    // 2. Contracts tab: edit contract
+    await u.click(screen.getByRole("tab", { name: /Vertragsverlauf/i }));
+    await u.click(screen.getByRole("button", { name: "Chỉnh sửa hợp đồng DEMO-CT-004" }));
+    const hoursInput = screen.getByLabelText(/Giờ chuẩn \/ tuần/i) as HTMLInputElement;
+    await u.clear(hoursInput);
+    await u.type(hoursInput, "32");
+    await u.click(screen.getByRole("button", { name: /ui\.save/i }));
+    await waitFor(() =>
+      expect(updateContract).toHaveBeenCalledWith(
+        91,
+        expect.objectContaining({ standardWeeklyMinutes: 1920 }),
+      ),
+    );
   });
 });

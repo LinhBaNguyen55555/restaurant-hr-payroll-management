@@ -15,6 +15,9 @@ public class ShiftClaimRequestEntity {
   @Column(name = "shift_id", nullable = false)
   public Long shiftId;
 
+  @Column(name = "offered_shift_id")
+  public Long offeredShiftId;
+
   @Column(name = "branch_id", nullable = false)
   public String branchId;
 

@@ -13,7 +13,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 @RequestMapping({"/api/v1/attendance", "/api/attendance"})
-@Transactional
+@Transactional(noRollbackFor = ResponseStatusException.class)
 public class AttendanceController {
 
   private final AttendanceService attendanceService;
@@ -45,7 +45,8 @@ public class AttendanceController {
     List<Double> faceEmbedding,
     Boolean livenessVerified,
     String biometricFallbackReason,
-    String workLocationId
+    String workLocationId,
+    PasskeyService.PasskeyAssertionInput passkeyVerification
   ) {}
 
   private AttendanceService.PunchVerificationInput toVerification(CheckInOutRequest req) {
@@ -57,7 +58,8 @@ public class AttendanceController {
       req.faceEmbedding(),
       req.livenessVerified(),
       req.biometricFallbackReason(),
-      req.workLocationId()
+      req.workLocationId(),
+      req.passkeyVerification()
     );
   }
 

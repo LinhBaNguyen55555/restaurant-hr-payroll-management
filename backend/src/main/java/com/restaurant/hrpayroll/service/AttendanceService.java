@@ -12,7 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 @Service
-@Transactional
+@Transactional(noRollbackFor = ResponseStatusException.class)
 public class AttendanceService {
 
   private static final ZoneId BERLIN_ZONE = ZoneId.of("Europe/Berlin");
@@ -28,11 +28,18 @@ public class AttendanceService {
   private final Access access;
   private final ComplianceService complianceService;
   private final BiometricService biometricService;
+  private final PasskeyService passkeyService;
 
-  public AttendanceService(Access access, ComplianceService complianceService, BiometricService biometricService) {
+  public AttendanceService(
+    Access access,
+    ComplianceService complianceService,
+    BiometricService biometricService,
+    PasskeyService passkeyService
+  ) {
     this.access = access;
     this.complianceService = complianceService;
     this.biometricService = biometricService;
+    this.passkeyService = passkeyService;
   }
 
   public record GeofenceTargetDto(
@@ -53,7 +60,8 @@ public class AttendanceService {
     List<Double> faceEmbedding,
     Boolean livenessVerified,
     String biometricFallbackReason,
-    String workLocationId
+    String workLocationId,
+    PasskeyService.PasskeyAssertionInput passkeyVerification
   ) {}
 
   private record GeofenceOutcome(
@@ -317,13 +325,7 @@ public class AttendanceService {
     }
 
     GeofenceOutcome geo = evaluateGeofence(targetBranchId, targetLocId, verification, offline);
-    boolean liveness = verification != null && Boolean.TRUE.equals(verification.livenessVerified());
-    BiometricService.FaceMatchOutcome face = biometricService.verifyForAttendance(
-      employeeId,
-      verification != null ? verification.faceEmbedding() : null,
-      liveness,
-      verification != null ? verification.biometricFallbackReason() : null
-    );
+    BiometricService.FaceMatchOutcome face = verifyBiometricsForPunch(employeeId, verification);
 
     // 1. Record immutable raw event
     AttendanceEventEntity event = new AttendanceEventEntity();
@@ -469,13 +471,7 @@ public class AttendanceService {
     }
 
     GeofenceOutcome geo = evaluateGeofence(ts.branchId, ts.workLocationId, verification, offline);
-    boolean liveness = verification != null && Boolean.TRUE.equals(verification.livenessVerified());
-    BiometricService.FaceMatchOutcome face = biometricService.verifyForAttendance(
-      employeeId,
-      verification != null ? verification.faceEmbedding() : null,
-      liveness,
-      verification != null ? verification.biometricFallbackReason() : null
-    );
+    BiometricService.FaceMatchOutcome face = verifyBiometricsForPunch(employeeId, verification);
 
     // 1. Record immutable raw event
     AttendanceEventEntity event = new AttendanceEventEntity();
@@ -1170,5 +1166,24 @@ public class AttendanceService {
         phase + " im ArbZG-Fallback-Modus: " + ver.biometricFallbackReason()
       );
     }
+  }
+
+  private BiometricService.FaceMatchOutcome verifyBiometricsForPunch(
+    Long employeeId,
+    PunchVerificationInput verification
+  ) {
+    if (verification != null && verification.passkeyVerification() != null) {
+      return passkeyService.verifyAssertionForAttendance(
+        employeeId,
+        verification.passkeyVerification()
+      );
+    }
+    boolean liveness = verification != null && Boolean.TRUE.equals(verification.livenessVerified());
+    return biometricService.verifyForAttendance(
+      employeeId,
+      verification != null ? verification.faceEmbedding() : null,
+      liveness,
+      verification != null ? verification.biometricFallbackReason() : null
+    );
   }
 }

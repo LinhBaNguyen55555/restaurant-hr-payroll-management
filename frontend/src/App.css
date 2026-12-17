@@ -489,27 +489,36 @@
   gap: 9px;
   padding: 10px 18px;
   border-radius: 8px;
-  background: #3d6a51;
+  background: var(--green);
   color: #fff;
   font-size: 13px;
   font-weight: 550;
-  border: 1px solid #3d6a51;
+  border: 1px solid var(--green);
   min-height: 40px;
   white-space: nowrap;
   transition:
     background 0.2s,
+    border-color 0.2s,
     box-shadow 0.2s;
 }
-.button:hover {
-  background: #2a513b;
-  box-shadow: 0 3px 8px #28483215;
+.button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.button:not(.button-secondary):hover:not(:disabled) {
+  background: var(--green-dark);
+  border-color: var(--green-dark);
+  box-shadow: 0 3px 8px rgba(21, 64, 48, 0.14);
+}
+.dark .button:not(.button-secondary) {
+  color: #0b1611;
 }
 .button-secondary {
   background: var(--surface);
   border: 1px solid var(--line);
   color: var(--ink);
 }
-.button-secondary:hover {
+.button-secondary:hover:not(:disabled) {
   background: var(--mint);
 }
 .text-button {
@@ -1182,14 +1191,27 @@ table:not(.ui-table) td .row-button.table-identity {
   border: 1px solid var(--line);
   border-radius: 7px;
   padding: 10px 12px;
-  min-width: 250px;
+  min-width: min(100%, 350px);
+  width: min(100%, 370px);
+  max-width: 100%;
   color: var(--muted);
+  transition:
+    border-color 0.2s,
+    box-shadow 0.2s;
+}
+.search-field svg {
+  flex-shrink: 0;
+}
+.search-field:focus-within {
+  border-color: var(--green);
+  box-shadow: 0 0 0 3px var(--green-soft);
 }
 .search-field input {
   border: 0 !important;
   background: none !important;
   padding: 0 !important;
   box-shadow: none !important;
+  outline: none !important;
   width: 100%;
   min-width: 0;
   font-size: 14px;
@@ -2061,7 +2083,7 @@ table:not(.ui-table) td .row-button.table-identity {
   margin-bottom: 16px;
 }
 .field,
-.editor-body label:not(.flex) {
+.editor-body label:where(:not(.flex):not(.checkbox-row):not(.check-row):not(.active-checkbox)) {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -2071,13 +2093,12 @@ table:not(.ui-table) td .row-button.table-identity {
   min-width: 0;
 }
 .field > span,
-.editor-body label:not(.flex) > span {
+.field > label,
+.editor-body label:where(:not(.flex):not(.checkbox-row):not(.check-row):not(.active-checkbox)) > span {
   font-weight: 500;
 }
-.field input,
-.field select,
-.field textarea,
-.editor-body label:not(.flex) :is(input, select, textarea) {
+.field :where(input:not([type="checkbox"]):not([type="radio"]), select, textarea),
+.editor-body label:where(:not(.flex):not(.checkbox-row):not(.check-row):not(.active-checkbox)) :where(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
   width: 100%;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -2089,33 +2110,75 @@ table:not(.ui-table) td .row-button.table-identity {
     border-color 0.2s,
     box-shadow 0.2s;
 }
+.field :where(input:not([type="checkbox"]):not([type="radio"]), select, textarea):focus,
+.editor-body label:where(:not(.flex):not(.checkbox-row):not(.check-row):not(.active-checkbox)) :where(input:not([type="checkbox"]):not([type="radio"]), select, textarea):focus {
+  outline: none;
+  border-color: var(--green);
+  box-shadow: 0 0 0 3px var(--green-soft);
+}
 .field select,
-.editor-body label:not(.flex) select {
+.editor-body label:where(:not(.flex):not(.checkbox-row):not(.check-row):not(.active-checkbox)) select {
   height: 44px;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.field input::placeholder,
-.field textarea::placeholder,
-.editor-body label:not(.flex) :is(input, textarea)::placeholder {
+.field :where(input:not([type="checkbox"]):not([type="radio"]), textarea)::placeholder,
+.editor-body label:where(:not(.flex):not(.checkbox-row):not(.check-row):not(.active-checkbox)) :where(input:not([type="checkbox"]):not([type="radio"]), textarea)::placeholder {
   color: #a8afa6;
 }
 .field textarea,
-.editor-body label:not(.flex) textarea {
+.editor-body label:where(:not(.flex):not(.checkbox-row):not(.check-row):not(.active-checkbox)) textarea {
   min-height: 85px;
   resize: vertical;
 }
 .input-with-icon {
   position: relative;
 }
-.input-with-icon svg {
+.input-with-icon > svg {
   position: absolute;
   top: 13px;
   left: 13px;
   color: #98a393;
+  pointer-events: none;
 }
 .input-with-icon input {
   padding-left: 40px;
+}
+.password-input-wrap {
+  position: relative;
+}
+.password-input-wrap > input {
+  padding-right: 44px;
+}
+.password-input-wrap > input::-ms-reveal,
+.password-input-wrap > input::-ms-clear {
+  display: none;
+}
+.password-toggle-btn {
+  position: absolute;
+  top: 50%;
+  right: 7px;
+  transform: translateY(-50%);
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  color: var(--muted);
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+.password-toggle-btn:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--surface-subtle);
+}
+.password-toggle-btn:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 1px;
+}
+.password-toggle-btn > svg {
+  position: static;
+  flex-shrink: 0;
 }
 .form-grid {
   display: grid;
@@ -2180,30 +2243,57 @@ table:not(.ui-table) td .row-button.table-identity {
 }
 .check-fieldset {
   border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 14px 16px;
-  margin: 20px 0;
+  border-radius: 10px;
+  padding: 12px 14px 14px;
+  margin: 18px 0;
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 12px;
 }
 .check-fieldset legend {
   font-size: 12px;
   font-weight: 600;
-  padding: 0 5px;
+  color: var(--muted);
+  padding: 0 6px;
 }
-.checkbox-row {
+.checkbox-row,
+.check-row {
   display: flex;
+  flex-direction: row;
   align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  line-height: 1.6;
+  gap: 10px;
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 7px;
+  min-height: 34px;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  min-width: 0;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
 }
-.checkbox-row input {
-  accent-color: #4a7858;
-  width: 14px;
-  height: 14px;
+.checkbox-row:hover,
+.check-row:hover {
+  background: var(--surface-soft);
+}
+.checkbox-row span,
+.check-row span {
+  min-width: 0;
+  line-height: 1.4;
+}
+.checkbox-row input[type="checkbox"],
+.check-row input[type="checkbox"] {
+  accent-color: #2f5d47;
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  min-height: 16px;
+  padding: 0;
+  margin: 0;
+  border-radius: 4px;
   flex-shrink: 0;
+  cursor: pointer;
 }
 .active-checkbox {
   padding: 12px 0;
@@ -2457,7 +2547,7 @@ table:not(.ui-table) td .row-button.table-identity {
   min-height: 48px;
   font-size: 14px;
 }
-.auth-form .input-with-icon svg {
+.auth-form .input-with-icon > svg {
   top: 15px;
 }
 .auth-form form > .button {
@@ -2966,18 +3056,23 @@ table:not(.ui-table) td .row-button.table-identity {
 .dark .table-identity small {
   color: #94a3b8;
 }
-.dark input,
+.dark input:not([type="checkbox"]):not([type="radio"]),
 .dark select,
 .dark textarea {
   background: var(--field);
   border-color: var(--line);
   color: #f8fafc;
 }
+.dark input[type="checkbox"],
+.dark input[type="radio"] {
+  accent-color: #4e9a6f;
+}
 .dark input::placeholder,
 .dark textarea::placeholder {
   color: #64748b;
 }
-.dark .field > span {
+.dark .field > span,
+.dark .field > label {
   color: #cbd5e1;
 }
 .dark .modal {
@@ -3578,7 +3673,8 @@ table:not(.ui-table) td .row-button.table-identity {
     gap: 12px;
   }
   .search-field {
-    min-width: 200px;
+    min-width: min(100%, 200px);
+    width: 100%;
     flex: 1;
   }
   .employee-welcome {

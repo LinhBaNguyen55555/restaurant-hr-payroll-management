@@ -11,7 +11,9 @@ export function findFormValidationError(formEl: HTMLFormElement, vi: boolean): s
     ) {
       if (!rawEl.disabled && !rawEl.checkValidity()) {
         const containerLabel =
+          rawEl.labels?.[0]?.textContent?.trim() ||
           rawEl.closest("label")?.querySelector("span")?.textContent?.trim() ||
+          rawEl.closest(".field")?.querySelector("span, label")?.textContent?.replace(/\*+$/, "").trim() ||
           rawEl.closest("div")?.querySelector("label")?.textContent?.replace(/\*+$/, "").trim() ||
           rawEl.name ||
           rawEl.id ||

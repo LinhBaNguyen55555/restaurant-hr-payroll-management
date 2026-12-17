@@ -32,6 +32,19 @@ public class SocialInsuranceController {
     return svService.createFund(input);
   }
 
+  @PutMapping("/funds/{fundId}")
+  public HealthInsuranceFundEntity updateFund(
+    @PathVariable Long fundId,
+    @RequestBody SocialInsuranceService.FundInput input
+  ) {
+    return svService.updateFund(fundId, input);
+  }
+
+  @DeleteMapping("/funds/{fundId}")
+  public void deleteFund(@PathVariable Long fundId) {
+    svService.deleteFund(fundId);
+  }
+
   @PostMapping("/rules")
   public SocialInsuranceRuleEntity createRule(@RequestBody SocialInsuranceService.SvRuleInput input) {
     return svService.createRule(input);

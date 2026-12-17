@@ -1252,20 +1252,67 @@ public class GrossPayrollService {
     return buildReconciliation(run, period, entityNameMap(), branchNameMap(), costCenterMap(), employeeMap());
   }
 
+  /** Creates a configurable earning type under a legal entity. */
   public EarningTypeEntity createEarningType(EarningTypeInput in) {
     access.require("payroll.write");
     if (in == null || in.legalEntityId() == null || in.legalEntityId().isBlank()) bad("Rechtseinheit ist erforderlich.");
     access.entity(in.legalEntityId());
+    EarningTypeEntity et = new EarningTypeEntity();
+    et.legalEntityId = in.legalEntityId();
+    applyEarningTypeFields(et, in, null);
+    em.persist(et);
+    em.flush();
+    auth.audit(auth.current(), "EARNING_TYPE_CREATED", et.earningTypeId.toString(), null, et.code);
+    return et;
+  }
+
+  /** Updates metadata and tax/insurance rules of an earning type. */
+  public EarningTypeEntity updateEarningType(Long earningTypeId, EarningTypeInput in) {
+    access.require("payroll.write");
+    EarningTypeEntity et = em.find(EarningTypeEntity.class, earningTypeId);
+    if (et == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy loại thu nhập.");
+    access.entity(et.legalEntityId);
+    if (in == null) bad("Dữ liệu loại thu nhập không hợp lệ.");
+    applyEarningTypeFields(et, in, earningTypeId);
+    em.flush();
+    auth.audit(auth.current(), "EARNING_TYPE_UPDATED", earningTypeId.toString(), null, et.code);
+    return et;
+  }
+
+  /** Safely deletes an earning type when unused by employee earnings or payroll runs. */
+  public void deleteEarningType(Long earningTypeId) {
+    access.require("payroll.write");
+    EarningTypeEntity et = em.find(EarningTypeEntity.class, earningTypeId);
+    if (et == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy loại thu nhập.");
+    access.entity(et.legalEntityId);
+    long empRefs = em.createQuery(
+      "select count(e) from EmployeeEarningEntity e where e.earningTypeId=:eid", Long.class
+    ).setParameter("eid", earningTypeId).getSingleResult();
+    long itemRefs = em.createQuery(
+      "select count(i) from PayrollItemEntity i where i.earningTypeId=:eid", Long.class
+    ).setParameter("eid", earningTypeId).getSingleResult();
+    if (empRefs + itemRefs > 0) {
+      conflict("Không thể xóa loại thu nhập này vì đã được gán cho nhân viên hoặc phát sinh trong bảng lương.");
+    }
+    em.remove(et);
+    em.flush();
+    auth.audit(auth.current(), "EARNING_TYPE_DELETED", earningTypeId.toString(), null, et.code);
+  }
+
+  private void applyEarningTypeFields(EarningTypeEntity et, EarningTypeInput in, Long excludeId) {
     if (in.code() == null || in.code().isBlank()) bad("Vergütungscode ist erforderlich.");
     if (in.nameVi() == null || in.nameVi().isBlank()) bad("Bezeichnung ist erforderlich.");
     String code = in.code().trim().toUpperCase(Locale.ROOT);
     long dup = em.createQuery(
-      "select count(e) from EarningTypeEntity e where e.legalEntityId=:eid and upper(e.code)=:code", Long.class
-    ).setParameter("eid", in.legalEntityId()).setParameter("code", code).getSingleResult();
+      "select count(e) from EarningTypeEntity e where e.legalEntityId=:eid and upper(e.code)=:code and (:excl is null or e.earningTypeId<>:excl)",
+      Long.class
+    )
+      .setParameter("eid", et.legalEntityId)
+      .setParameter("code", code)
+      .setParameter("excl", excludeId)
+      .getSingleResult();
     if (dup > 0) bad("Vergütungscode existiert bereits.");
 
-    EarningTypeEntity et = new EarningTypeEntity();
-    et.legalEntityId = in.legalEntityId();
     et.code = code;
     et.nameVi = in.nameVi().trim();
     et.nameDe = in.nameDe() != null && !in.nameDe().isBlank() ? in.nameDe().trim() : in.nameVi().trim();
@@ -1275,10 +1322,6 @@ public class GrossPayrollService {
     et.socialInsuranceTreatment = validateSvTreatment(in.socialInsuranceTreatment());
     et.countsForMinWage = in.countsForMinWage() == null || in.countsForMinWage();
     et.active = in.active() == null || in.active();
-    em.persist(et);
-    em.flush();
-    auth.audit(auth.current(), "EARNING_TYPE_CREATED", et.earningTypeId.toString(), null, et.code);
-    return et;
   }
 
   public EmployeeEarningView createEmployeeEarning(EmployeeEarningInput in) {
@@ -1368,30 +1411,76 @@ public class GrossPayrollService {
     );
   }
 
+  /** Creates a cost center under a legal entity. */
   public CostCenterEntity createCostCenter(CostCenterInput in) {
     access.require("payroll.write");
     if (in == null || in.legalEntityId() == null || in.legalEntityId().isBlank()) bad("Rechtseinheit ist erforderlich.");
     access.entity(in.legalEntityId());
+    CostCenterEntity cc = new CostCenterEntity();
+    cc.legalEntityId = in.legalEntityId();
+    applyCostCenterFields(cc, in, null);
+    em.persist(cc);
+    em.flush();
+    auth.audit(auth.current(), "COST_CENTER_CREATED", cc.costCenterId.toString(), cc.branchId, cc.code);
+    return cc;
+  }
+
+  /** Updates cost center details and active status. */
+  public CostCenterEntity updateCostCenter(Long costCenterId, CostCenterInput in) {
+    access.require("payroll.write");
+    CostCenterEntity cc = em.find(CostCenterEntity.class, costCenterId);
+    if (cc == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy trung tâm chi phí.");
+    access.entity(cc.legalEntityId);
+    if (in == null) bad("Dữ liệu trung tâm chi phí không hợp lệ.");
+    applyCostCenterFields(cc, in, costCenterId);
+    em.flush();
+    auth.audit(auth.current(), "COST_CENTER_UPDATED", costCenterId.toString(), cc.branchId, cc.code);
+    return cc;
+  }
+
+  /** Safely deletes a cost center when unused in payroll items, allocations, or SV records. */
+  public void deleteCostCenter(Long costCenterId) {
+    access.require("payroll.write");
+    CostCenterEntity cc = em.find(CostCenterEntity.class, costCenterId);
+    if (cc == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy trung tâm chi phí.");
+    access.entity(cc.legalEntityId);
+    long itemRefs = em.createQuery(
+      "select count(i) from PayrollItemEntity i where i.costCenterId=:cid", Long.class
+    ).setParameter("cid", costCenterId).getSingleResult();
+    long allocRefs = em.createQuery(
+      "select count(a) from PayrollCostAllocationEntity a where a.costCenterId=:cid", Long.class
+    ).setParameter("cid", costCenterId).getSingleResult();
+    long empContribRefs = em.createQuery(
+      "select count(e) from EmployerContributionDetailEntity e where e.accountingCostCenterId=:cid", Long.class
+    ).setParameter("cid", costCenterId).getSingleResult();
+    if (itemRefs + allocRefs + empContribRefs > 0) {
+      conflict("Không thể xóa trung tâm chi phí này vì đã có dữ liệu tính lương hoặc phân bổ chi phí tham chiếu.");
+    }
+    em.remove(cc);
+    em.flush();
+    auth.audit(auth.current(), "COST_CENTER_DELETED", costCenterId.toString(), cc.branchId, cc.code);
+  }
+
+  private void applyCostCenterFields(CostCenterEntity cc, CostCenterInput in, Long excludeId) {
     if (in.code() == null || in.code().isBlank()) bad("Kostenstellencode ist erforderlich.");
     if (in.nameVi() == null || in.nameVi().isBlank()) bad("Bezeichnung ist erforderlich.");
     String code = in.code().trim().toUpperCase(Locale.ROOT);
     long dup = em.createQuery(
-      "select count(c) from CostCenterEntity c where c.legalEntityId=:eid and upper(c.code)=:code", Long.class
-    ).setParameter("eid", in.legalEntityId()).setParameter("code", code).getSingleResult();
+      "select count(c) from CostCenterEntity c where c.legalEntityId=:eid and upper(c.code)=:code and (:excl is null or c.costCenterId<>:excl)",
+      Long.class
+    )
+      .setParameter("eid", cc.legalEntityId)
+      .setParameter("code", code)
+      .setParameter("excl", excludeId)
+      .getSingleResult();
     if (dup > 0) bad("Kostenstellencode existiert bereits.");
 
-    CostCenterEntity cc = new CostCenterEntity();
-    cc.legalEntityId = in.legalEntityId();
     cc.branchId = (in.branchId() != null && !in.branchId().isBlank()) ? in.branchId() : null;
     cc.code = code;
     cc.nameVi = in.nameVi().trim();
     cc.nameDe = in.nameDe() != null && !in.nameDe().isBlank() ? in.nameDe().trim() : in.nameVi().trim();
     cc.departmentCode = in.departmentCode();
     cc.active = in.active() == null || in.active();
-    em.persist(cc);
-    em.flush();
-    auth.audit(auth.current(), "COST_CENTER_CREATED", cc.costCenterId.toString(), cc.branchId, cc.code);
-    return cc;
   }
 
   public RunDto lockRun(Long payrollRunId) {

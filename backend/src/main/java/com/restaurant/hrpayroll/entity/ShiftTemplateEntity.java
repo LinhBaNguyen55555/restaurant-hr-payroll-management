@@ -2,6 +2,8 @@ package com.restaurant.hrpayroll.entity;
 
 import jakarta.persistence.*;
 import java.time.LocalTime;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 @Entity
 @Table(name = "shift_templates")
@@ -21,9 +23,11 @@ public class ShiftTemplateEntity {
   @Column(name = "template_name", nullable = false, length = 100)
   public String templateName;
 
+  @JdbcTypeCode(SqlTypes.LOCAL_TIME)
   @Column(name = "local_start_time", nullable = false)
   public LocalTime localStartTime;
 
+  @JdbcTypeCode(SqlTypes.LOCAL_TIME)
   @Column(name = "local_end_time", nullable = false)
   public LocalTime localEndTime;
 

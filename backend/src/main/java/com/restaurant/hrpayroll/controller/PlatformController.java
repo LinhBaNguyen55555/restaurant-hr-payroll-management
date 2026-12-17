@@ -27,7 +27,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 @RequestMapping("/api/v1")
-@Transactional
+@Transactional(noRollbackFor = ResponseStatusException.class)
 public class PlatformController {
 
   final Store db;
@@ -392,6 +392,7 @@ public class PlatformController {
   }
 
   @PostMapping("/auth/reset")
+  @Transactional(noRollbackFor = ResponseStatusException.class)
   public Map<String, Boolean> reset(
     @Valid @RequestBody Reset input,
     HttpServletRequest req
@@ -1141,6 +1142,11 @@ public class PlatformController {
       while (cause != null) {
         if (cause.getMessage() != null) msg += " " + cause.getMessage().toLowerCase(Locale.ROOT);
         cause = cause.getCause();
+      }
+      if (msg.contains("foreign key") || msg.contains("referential integrity") || msg.contains("cannot delete or update a parent row")) {
+        return ResponseEntity.status(409).body(
+          Map.of("message", "Không thể xóa hoặc thay đổi vì dữ liệu này đang được tham chiếu bởi hồ sơ khác.")
+        );
       }
       if (msg.contains("data truncation") || msg.contains("data too long") || msg.contains("cannot be null")) {
         return ResponseEntity.badRequest().body(

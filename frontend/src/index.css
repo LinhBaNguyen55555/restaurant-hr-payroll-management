@@ -131,7 +131,17 @@
     background: #bedec5;
     color: #172721;
   }
-  input,
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: #2f5d47;
+    width: 16px;
+    height: 16px;
+    min-width: 16px;
+    min-height: 16px;
+    flex-shrink: 0;
+    cursor: pointer;
+  }
+  input:not([type="checkbox"]):not([type="radio"]),
   select,
   textarea {
     color: var(--ink);

@@ -496,4 +496,118 @@ class PayrollTaxIntegrationTests {
     assertTrue(retroRun.get("run").get("isRetroRecalculation").asBoolean());
     assertEquals("PAP_2025", retroRun.get("run").get("papVersion").asString());
   }
+
+  @Test
+  void catalogEarningTypeCostCenterAndFundCrudFlow() throws Exception {
+    MockHttpSession hrSession = hr();
+    LegalEntity entity = db.all(LegalEntity.class).stream().findFirst().orElseThrow();
+
+    // EarningType create -> update -> delete
+    JsonNode et = okJson(submit("/api/v1/payroll/earning-types", hrSession, Map.of(
+      "legalEntityId", entity.id,
+      "code", "CRUD_BONUS_01",
+      "nameVi", "Thưởng tạm",
+      "nameDe", "Bonus Temp",
+      "frequency", "ONE_TIME",
+      "defaultAmountEur", 50,
+      "incomeTaxTreatment", "TAXABLE",
+      "socialInsuranceTreatment", "SV_SUBJECT",
+      "countsForMinWage", true
+    )));
+    long etId = et.get("earningTypeId").asLong();
+    mvc.perform(
+      put("/api/v1/payroll/earning-types/" + etId)
+        .session(hrSession)
+        .with(csrf())
+        .contentType("application/json")
+        .content(body(Map.of(
+          "legalEntityId", entity.id,
+          "code", "CRUD_BONUS_02",
+          "nameVi", "Thưởng đã sửa",
+          "nameDe", "Bonus Updated",
+          "frequency", "RECURRING",
+          "defaultAmountEur", 75,
+          "incomeTaxTreatment", "TAXABLE",
+          "socialInsuranceTreatment", "SV_SUBJECT",
+          "countsForMinWage", false
+        )))
+    ).andExpect(status().isOk()).andExpect(jsonPath("$.nameVi").value("Thưởng đã sửa"));
+    mvc.perform(delete("/api/v1/payroll/earning-types/" + etId).session(hrSession).with(csrf()))
+      .andExpect(status().isOk());
+
+    // CostCenter create -> update -> delete
+    JsonNode cc = okJson(submit("/api/v1/payroll/cost-centers", hrSession, Map.of(
+      "legalEntityId", entity.id,
+      "code", "CC-CRUD-01",
+      "nameVi", "Quầy tạm",
+      "departmentCode", "BAR"
+    )));
+    long ccId = cc.get("costCenterId").asLong();
+    mvc.perform(
+      put("/api/v1/payroll/cost-centers/" + ccId)
+        .session(hrSession)
+        .with(csrf())
+        .contentType("application/json")
+        .content(body(Map.of(
+          "legalEntityId", entity.id,
+          "code", "CC-CRUD-02",
+          "nameVi", "Quầy bar đã sửa",
+          "departmentCode", "SERVICE"
+        )))
+    ).andExpect(status().isOk()).andExpect(jsonPath("$.nameVi").value("Quầy bar đã sửa"));
+    mvc.perform(delete("/api/v1/payroll/cost-centers/" + ccId).session(hrSession).with(csrf()))
+      .andExpect(status().isOk());
+
+    // HealthInsuranceFund create -> update -> delete
+    JsonNode fund = okJson(submit("/api/v1/social-insurance/funds", hrSession, Map.of(
+      "fundCode", "KK-TMP-01",
+      "fundDisplayName", "BKK Test",
+      "fundType", "STATUTORY",
+      "additionalContributionRate", 0.025
+    )));
+    long fundId = fund.get("fundId").asLong();
+    mvc.perform(
+      put("/api/v1/social-insurance/funds/" + fundId)
+        .session(hrSession)
+        .with(csrf())
+        .contentType("application/json")
+        .content(body(Map.of(
+          "fundCode", "KK-TMP-02",
+          "fundDisplayName", "BKK Test Geaendert",
+          "fundType", "STATUTORY",
+          "additionalContributionRate", 0.031
+        )))
+    ).andExpect(status().isOk()).andExpect(jsonPath("$.fundDisplayName").value("BKK Test Geaendert"));
+    mvc.perform(delete("/api/v1/social-insurance/funds/" + fundId).session(hrSession).with(csrf()))
+      .andExpect(status().isOk());
+  }
+
+  @Test
+  void upsertingTaxProfileWithSameValidFromUpdatesExistingVersionCleanly() throws Exception {
+    MockHttpSession hrSession = hr();
+    EmployeeEntity emp = db.all(EmployeeEntity.class).stream().findFirst().orElseThrow();
+
+    okJson(submit("/api/v1/tax/profiles", hrSession, Map.of(
+      "employeeId", emp.employeeId,
+      "validFrom", "2026-01-01",
+      "taxClass", 1,
+      "churchTaxIndicator", "NONE",
+      "federalStateCode", "BW",
+      "taxIdNr", "23424243245",
+      "verificationStatus", "PENDING_REVIEW"
+    )));
+
+    JsonNode updated = okJson(submit("/api/v1/tax/profiles", hrSession, Map.of(
+      "employeeId", emp.employeeId,
+      "validFrom", "2026-01-01",
+      "taxClass", 2,
+      "churchTaxIndicator", "NONE",
+      "federalStateCode", "BW",
+      "taxIdNr", "23424243245",
+      "singleParentRelief", true,
+      "verificationStatus", "VERIFIED"
+    )));
+    assertEquals(2, updated.get("taxClass").asInt());
+    assertTrue(updated.get("singleParentRelief").asBoolean());
+  }
 }

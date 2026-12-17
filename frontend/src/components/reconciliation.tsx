@@ -9,6 +9,7 @@ import {
   Clock,
   FileCheck,
   Filter,
+  Fingerprint,
   Lock,
   MapPin,
   RefreshCw,
@@ -18,6 +19,7 @@ import {
 } from "lucide-react";
 import { useNotice } from "../lib/notice";
 import { useI18n } from "../lib/i18n-data";
+import { formatFaceVerificationBadge } from "../lib/pwa";
 import { berlinDate, berlinTime, formatDurationMinutes } from "../lib/work-time";
 import {
   api,
@@ -451,12 +453,16 @@ export function ReconciliationView({
                                           {item.checkinDistanceMeters != null ? `${Math.round(item.checkinDistanceMeters)}m` : item.checkinGeofenceStatus}
                                         </StatusBadge>
                                       )}
-                                      {item.checkinFaceStatus && item.checkinFaceStatus !== "NOT_ENROLLED" && (
-                                        <StatusBadge tone={item.checkinFaceStatus === "MATCHED" ? "success" : "warn"} icon={Camera}>
-                                          {item.checkinFaceStatus}
-                                          {item.checkinFaceScore != null ? ` ${Math.round(item.checkinFaceScore * 100)}%` : ""}
-                                        </StatusBadge>
-                                      )}
+                                      {item.checkinFaceStatus && item.checkinFaceStatus !== "NOT_ENROLLED" && (() => {
+                                        const badge = formatFaceVerificationBadge(item.checkinFaceStatus, vi);
+                                        const isPasskey = item.checkinFaceStatus === "PASSKEY_VERIFIED";
+                                        return (
+                                          <StatusBadge tone={badge.tone} icon={isPasskey ? Fingerprint : Camera}>
+                                            {badge.label}
+                                            {!isPasskey && item.checkinFaceScore != null ? ` ${Math.round(item.checkinFaceScore * 100)}%` : ""}
+                                          </StatusBadge>
+                                        );
+                                      })()}
                                     </div>
                                   )}
                                 </div>

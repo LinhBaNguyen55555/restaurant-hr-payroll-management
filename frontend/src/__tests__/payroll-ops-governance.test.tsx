@@ -546,7 +546,8 @@ describe("Payroll Operations, Attendance Dashboard & Governance Views", () => {
 
     // Restricted Employee view renders only personal privacy requests without admin audit tabs
     renderVi(<GovernanceView entities={[entity]} selfEmployeeId={2} hasAdminAccess={false} />);
-    await waitFor(() => expect(screen.getByRole("heading", { name: "Quyền dữ liệu cá nhân" })).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole("button", { name: /Gửi yêu cầu quyền dữ liệu/i })).toBeTruthy());
+    expect(screen.getByText(/Đề nghị xóa hồ sơ bảng lương/i)).toBeTruthy();
     expect(screen.queryByRole("tab", { name: /Nhật ký kiểm toán/i })).toBeNull();
     expect(document.body.textContent).not.toMatch(/\b(F1[0-4]|F0[0-9]|US-\d{2,3})\b/);
   });

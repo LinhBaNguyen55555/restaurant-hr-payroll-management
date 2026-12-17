@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
+import { findFormValidationError } from "../lib/form-validation";
 import {
   AlertTriangle,
   Calculator,
@@ -121,8 +122,13 @@ export function AllowancesView({
     };
   }, [policyQueryKey, effectivePolicyEntityId, notify]);
 
-  const handleSavePolicy = async (e: { preventDefault: () => void }) => {
+  const handleSavePolicy = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    const validationErr = findFormValidationError(e.currentTarget, vi);
+    if (validationErr) {
+      notify(validationErr);
+      return;
+    }
     if (!effectivePolicyEntityId) {
       notify(vi ? "Vui lòng chọn pháp nhân." : "Bitte eine Rechtseinheit wählen.");
       return;
@@ -652,7 +658,7 @@ export function AllowancesView({
           </div>
 
           {canManagePolicy && (
-            <form onSubmit={handleSavePolicy} className="ui-card space-y-4">
+            <form noValidate onSubmit={handleSavePolicy} className="ui-card space-y-4">
               <h3 className="font-bold text-sm">
                 {vi ? "Ban hành phiên bản chính sách mới" : "Neue Richtlinienversion anlegen"}
               </h3>

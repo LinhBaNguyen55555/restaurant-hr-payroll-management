@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useId, useRef, useState, type FormEvent } from "react";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -14,6 +14,7 @@ import {
 import { api, type User } from "../lib/api";
 import { findFormValidationError } from "../lib/form-validation";
 import { Press, Scene } from "./experience";
+import { PasswordInput } from "./ui/password-input";
 import { useI18n } from "../lib/i18n-data";
 import { LanguageSwitcher } from "../lib/i18n";
 
@@ -64,6 +65,8 @@ export function Login({
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const passwordInput = useRef<HTMLInputElement>(null);
+  const passwordId = useId();
+  const confirmId = useId();
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -150,31 +153,31 @@ export function Login({
                   </div>
                 </label>
               )}
-              <label className="field">
-                <span>{reset ? (lang === "vi" ? "Mật khẩu mới" : "Neues Passwort") : (lang === "vi" ? "Mật khẩu" : "Passwort")}</span>
-                <div className="input-with-icon">
-                  <LockKeyhole size={17} />
-                  <input
-                    type="password"
-                    name="password"
-                    ref={passwordInput}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder={
-                      reset ? (lang === "vi" ? "Ít nhất 12 ký tự" : "Mindestens 12 Zeichen") : (lang === "vi" ? "Nhập mật khẩu" : "Ihr Passwort")
-                    }
-                    minLength={reset ? 12 : undefined}
-                    maxLength={72}
-                    autoComplete={reset ? "new-password" : "current-password"}
-                    required
-                  />
-                </div>
-              </label>
+              <div className="field">
+                <label htmlFor={passwordId}>
+                  {reset ? (lang === "vi" ? "Mật khẩu mới" : "Neues Passwort") : (lang === "vi" ? "Mật khẩu" : "Passwort")}
+                </label>
+                <PasswordInput
+                  id={passwordId}
+                  name="password"
+                  ref={passwordInput}
+                  leadingIcon={<LockKeyhole size={17} />}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={
+                    reset ? (lang === "vi" ? "Ít nhất 12 ký tự" : "Mindestens 12 Zeichen") : (lang === "vi" ? "Nhập mật khẩu" : "Ihr Passwort")
+                  }
+                  minLength={reset ? 12 : undefined}
+                  maxLength={72}
+                  autoComplete={reset ? "new-password" : "current-password"}
+                  required
+                />
+              </div>
               {reset && (
-                <label className="field">
-                  <span>{lang === "vi" ? "Xác nhận mật khẩu" : "Passwort bestätigen"}</span>
-                  <input
-                    type="password"
+                <div className="field">
+                  <label htmlFor={confirmId}>{lang === "vi" ? "Xác nhận mật khẩu" : "Passwort bestätigen"}</label>
+                  <PasswordInput
+                    id={confirmId}
                     value={confirm}
                     onChange={(e) => setConfirm(e.target.value)}
                     minLength={12}
@@ -182,7 +185,7 @@ export function Login({
                     autoComplete="new-password"
                     required
                   />
-                </label>
+                </div>
               )}
               {!reset && (
                 <div className="auth-form-note">

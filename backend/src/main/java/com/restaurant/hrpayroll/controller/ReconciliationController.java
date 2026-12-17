@@ -14,7 +14,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 @RequestMapping({"/api/v1/reconciliation", "/api/reconciliation"})
-@Transactional
+@Transactional(noRollbackFor = ResponseStatusException.class)
 public class ReconciliationController {
 
   @PersistenceContext

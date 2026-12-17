@@ -45,3 +45,12 @@ it("preserves HTTP status to support expired-session handling", async () => {
     message: "Bitte anmelden.",
   });
 });
+it("translates backend German payroll and MFA error messages to Vietnamese", async () => {
+  localStorage.setItem("atelier_language", "vi");
+  const { translateErrorMessage } = await import("../lib/api");
+  expect(translateErrorMessage("Entgeltlauf ist erforderlich.")).toBe("Vui lòng chọn đợt chạy bảng lương.");
+  expect(translateErrorMessage("Bitte zuerst einen Authenticator einrichten.")).toBe("Vui lòng thiết lập ứng dụng xác thực (MFA) trước.");
+  expect(translateErrorMessage("Ungültige steuerliche Behandlung.")).toBe("Chế độ xử lý thuế thu nhập không hợp lệ.");
+  expect(translateErrorMessage("Ungültige SV-Behandlung.")).toBe("Chế độ xử lý bảo hiểm xã hội không hợp lệ.");
+  localStorage.removeItem("atelier_language");
+});

@@ -130,6 +130,15 @@ public class LaborLawChecker {
   }
 
   public void validateAdditionalShift(ShiftScheduleEntity candidate, EmployeeEntity emp, List<Violation> violations) {
+    validateAdditionalShift(candidate, emp, violations, null);
+  }
+
+  public void validateAdditionalShift(
+    ShiftScheduleEntity candidate,
+    EmployeeEntity emp,
+    List<Violation> violations,
+    Long excludedShiftId
+  ) {
     LocalDate shiftDay = candidate.plannedStartUtc.atZone(BERLIN).toLocalDate();
     LocalDate weekStart = shiftDay.with(DayOfWeek.MONDAY);
     Instant ctxStart = weekStart.minusDays(1).atStartOfDay(BERLIN).toInstant();
@@ -146,7 +155,9 @@ public class LaborLawChecker {
 
     List<ShiftScheduleEntity> combined = new ArrayList<>();
     for (ShiftScheduleEntity s : existing) {
-      if (candidate.shiftId == null || !candidate.shiftId.equals(s.shiftId)) {
+      boolean sameCandidate = candidate.shiftId != null && candidate.shiftId.equals(s.shiftId);
+      boolean excluded = excludedShiftId != null && excludedShiftId.equals(s.shiftId);
+      if (!sameCandidate && !excluded) {
         combined.add(s);
       }
     }
@@ -326,12 +337,12 @@ public class LaborLawChecker {
       ));
     }
 
-    // JArbSchG §11 / ArbZG §4: Mandatory rest breaks
+    // JArbSchG §11 / ArbZG §4: Mandatory rest breaks (hard blocker)
     if (isYouth) {
       if (netWorkMinutes > 360 && breakMinutes < 60) {
         violations.add(new Violation(
           "JARBSCHG_BREAK_INSUFFICIENT_60",
-          "WARNING",
+          "BLOCKER",
           "Lao động vị thành niên làm việc trên 6 giờ phải có thời gian nghỉ tối thiểu 60 phút (hiện tại: " + breakMinutes + " phút).",
           "Jugendliche benötigen bei einer Arbeitszeit von mehr als 6 Stunden mindestens 60 Minuten Ruhepause.",
           "JArbSchG §11",
@@ -341,7 +352,7 @@ public class LaborLawChecker {
       } else if (netWorkMinutes > 270 && breakMinutes < 30) {
         violations.add(new Violation(
           "JARBSCHG_BREAK_INSUFFICIENT_30",
-          "WARNING",
+          "BLOCKER",
           "Lao động vị thành niên làm việc trên 4.5 giờ phải có thời gian nghỉ tối thiểu 30 phút (hiện tại: " + breakMinutes + " phút).",
           "Jugendliche benötigen bei einer Arbeitszeit von mehr als 4,5 Stunden mindestens 30 Minuten Ruhepause.",
           "JArbSchG §11",
@@ -352,7 +363,7 @@ public class LaborLawChecker {
     } else if (netWorkMinutes > 360 && netWorkMinutes <= 540 && breakMinutes < 30) {
       violations.add(new Violation(
         "ARBZG_BREAK_INSUFFICIENT_30",
-        "WARNING",
+        "BLOCKER",
         "Ca làm việc trên 6 đến 9 giờ phải có thời gian nghỉ tối thiểu 30 phút (hiện tại: " + breakMinutes + " phút).",
         "Bei einer Arbeitszeit von mehr als 6 bis 9 Stunden ist eine Ruhepause von mindestens 30 Minuten vorgeschrieben.",
         "ArbZG §4",
@@ -362,7 +373,7 @@ public class LaborLawChecker {
     } else if (netWorkMinutes > 540 && breakMinutes < 45) {
       violations.add(new Violation(
         "ARBZG_BREAK_INSUFFICIENT_45",
-        "WARNING",
+        "BLOCKER",
         "Ca làm việc trên 9 giờ phải có thời gian nghỉ tối thiểu 45 phút (hiện tại: " + breakMinutes + " phút).",
         "Bei einer Arbeitszeit von mehr als 9 Stunden ist eine Ruhepause von mindestens 45 Minuten vorgeschrieben.",
         "ArbZG §4",

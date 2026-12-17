@@ -8,8 +8,19 @@ const apiProxy: ProxyOptions = {
   target: "http://127.0.0.1:8080",
   changeOrigin: true,
   configure: (proxy) => {
-    proxy.on("proxyReq", (proxyReq) => {
-      if (proxyReq.getHeader("origin")) {
+    proxy.on("proxyReq", (proxyReq, req) => {
+      const realOrigin = req.headers.origin;
+      const fwdProto = (req.headers["x-forwarded-proto"] as string | undefined)?.split(",")[0]?.trim();
+      const fwdHost =
+        (req.headers["x-forwarded-host"] as string | undefined)?.split(",")[0]?.trim() ||
+        req.headers.host;
+      if (typeof realOrigin === "string" && realOrigin.length > 0) {
+        proxyReq.setHeader("x-forwarded-origin", realOrigin);
+      } else if (fwdHost) {
+        const proto = fwdProto || (fwdHost.includes("trycloudflare.com") ? "https" : "http");
+        proxyReq.setHeader("x-forwarded-origin", `${proto}://${fwdHost}`);
+      }
+      if (realOrigin) {
         proxyReq.setHeader("origin", "http://127.0.0.1:5173");
       }
     });

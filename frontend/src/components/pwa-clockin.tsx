@@ -4,6 +4,8 @@ import {
   Camera,
   CheckCircle2,
   Download,
+  Fingerprint,
+  KeyRound,
   MapPin,
   RefreshCw,
   ShieldCheck,
@@ -12,12 +14,23 @@ import {
   UserCheck,
 } from "lucide-react";
 import {
+  deleteMyPasskey,
   enrollFaceSamples,
   eraseMyBiometrics,
+  eraseMyPasskeys,
   getMyBiometricProfile,
+  getMyPasskeyStatus,
+  getPasskeyAssertionOptions,
+  getPasskeyRegistrationOptions,
   updateBiometricConsent,
+  updatePasskeyConsent,
+  verifyPasskeyRegistration,
   type AttendanceStatus,
   type FaceProfile,
+  type PasskeyAssertionOptions,
+  type PasskeyAssertionPayload,
+  type PasskeyCreationOptions,
+  type PasskeyStatus,
 } from "../lib/api";
 import {
   detectSingleFaceFrame,
@@ -26,6 +39,19 @@ import {
   type FaceCaptureFrame,
 } from "../lib/face-biometrics";
 import { captureGpsPosition, formatFaceProfileStatus, haversineMeters, usePwaInstall, type GpsCaptureResult } from "../lib/pwa";
+import {
+  assertPlatformPasskey,
+  checkPlatformAuthenticatorAvailable,
+  createPlatformPasskey,
+  isIpHostname,
+  isPlatformPasskeySupported,
+  isWebAuthnDomainCompatible,
+} from "../lib/webauthn";
+
+const safeGetPasskeyStatus = (): Promise<PasskeyStatus | null> =>
+  typeof getMyPasskeyStatus === "function"
+    ? Promise.resolve(getMyPasskeyStatus()).catch(() => null)
+    : Promise.resolve(null);
 import { useI18n } from "../lib/i18n-data";
 import { useNotice } from "../lib/notice";
 import { Modal } from "./experience";
@@ -83,6 +109,7 @@ export type ClockVerificationPayload = {
   faceEmbedding?: number[];
   livenessVerified?: boolean;
   biometricFallbackReason?: string;
+  passkeyVerification?: PasskeyAssertionPayload;
   workLocationId?: string | null;
   source?: string;
 };
@@ -116,9 +143,38 @@ export function PwaFaceGpsModal({
   const [modelReady, setModelReady] = useState(false);
   const [frames, setFrames] = useState<FaceCaptureFrame[]>([]);
   const [livenessOk, setLivenessOk] = useState(false);
-  const [fallbackMode, setFallbackMode] = useState(false);
+  const [verifyMode, setVerifyMode] = useState<"PASSKEY" | "CAMERA" | "FALLBACK">("FALLBACK");
   const [fallbackReason, setFallbackReason] = useState("");
   const [submitError, setSubmitError] = useState("");
+
+  const [passkeyStatus, setPasskeyStatus] = useState<PasskeyStatus | null>(null);
+  const [platformBioAvailable, setPlatformBioAvailable] = useState(false);
+  const [passkeyAssertion, setPasskeyAssertion] = useState<PasskeyAssertionPayload | null>(null);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const [inlineOptInDismissed, setInlineOptInDismissed] = useState(false);
+  const preloadedRegOptsRef = useRef<{ options: PasskeyCreationOptions; fetchedAt: number } | null>(null);
+  const preloadedAssertOptsRef = useRef<{ options: PasskeyAssertionOptions; fetchedAt: number } | null>(null);
+
+  const prefetchModalPasskeyOptions = useCallback((pk: PasskeyStatus | null) => {
+    if (!pk?.optInConsentGranted || !isWebAuthnDomainCompatible()) {
+      preloadedRegOptsRef.current = null;
+      preloadedAssertOptsRef.current = null;
+      return;
+    }
+    if ((pk.currentDomainCredentialCount ?? 0) > 0 && typeof getPasskeyAssertionOptions === "function") {
+      Promise.resolve(getPasskeyAssertionOptions())
+        .then((opts) => {
+          preloadedAssertOptsRef.current = { options: opts, fetchedAt: Date.now() };
+        })
+        .catch(() => {});
+    } else if (typeof getPasskeyRegistrationOptions === "function") {
+      Promise.resolve(getPasskeyRegistrationOptions())
+        .then((opts) => {
+          preloadedRegOptsRef.current = { options: opts, fetchedAt: Date.now() };
+        })
+        .catch(() => {});
+    }
+  }, []);
 
   const stopCamera = useCallback(() => {
     if (streamRef.current) {
@@ -143,20 +199,39 @@ export function PwaFaceGpsModal({
     captureGpsPosition(8000).then((res) => {
       if (active) setGps(res);
     });
-    getMyBiometricProfile()
-      .then((p) => {
-        if (active) {
-          setProfile(p);
-          setProfileLoaded(true);
-          if (!p.consentGranted || p.status !== "ACTIVE") {
-            setFallbackMode(true);
-          }
+    Promise.all([
+      Promise.resolve(getMyBiometricProfile()).catch(() => null),
+      safeGetPasskeyStatus(),
+      checkPlatformAuthenticatorAvailable(),
+    ])
+      .then(([p, pk, platformOk]) => {
+        if (!active) return;
+        setPasskeyAssertion(null);
+        setPasskeyBusy(false);
+        setInlineOptInDismissed(false);
+        setSubmitError("");
+        setProfile(p);
+        setPasskeyStatus(pk);
+        setPlatformBioAvailable(platformOk);
+        setProfileLoaded(true);
+        prefetchModalPasskeyOptions(pk);
+        const canUsePasskey =
+          Boolean(pk?.optInConsentGranted) &&
+          (pk?.currentDomainCredentialCount ?? 0) > 0 &&
+          isWebAuthnDomainCompatible();
+        const canUseCamera = Boolean(p?.consentGranted && p?.status === "ACTIVE");
+        if (canUsePasskey) {
+          setVerifyMode("PASSKEY");
+        } else if (canUseCamera) {
+          setVerifyMode("CAMERA");
+        } else {
+          setVerifyMode("FALLBACK");
         }
       })
       .catch(() => {
         if (active) {
           setProfileLoaded(true);
-          setFallbackMode(true);
+          setVerifyMode("FALLBACK");
         }
       });
 
@@ -164,10 +239,10 @@ export function PwaFaceGpsModal({
       active = false;
       stopCamera();
     };
-  }, [open, stopCamera]);
+  }, [open, stopCamera, prefetchModalPasskeyOptions]);
 
   useEffect(() => {
-    if (!open || !profileLoaded || fallbackMode) {
+    if (!open || !profileLoaded || verifyMode !== "CAMERA") {
       stopCamera();
       return;
     }
@@ -227,7 +302,7 @@ export function PwaFaceGpsModal({
       } catch (err) {
         if (!cancelled) {
           setCameraError((err as Error).message || (vi ? "Không mở được camera." : "Kamera-Fehler."));
-          setFallbackMode(true);
+          setVerifyMode("FALLBACK");
         }
       }
     };
@@ -239,7 +314,7 @@ export function PwaFaceGpsModal({
       if (timerId !== undefined) window.clearTimeout(timerId);
       stopCamera();
     };
-  }, [open, profileLoaded, fallbackMode, profile?.consentGranted, profile?.status, vi, stopCamera]);
+  }, [open, profileLoaded, verifyMode, profile?.consentGranted, profile?.status, vi, stopCamera]);
 
   if (!open) return null;
 
@@ -256,24 +331,92 @@ export function PwaFaceGpsModal({
     ((gps && !gps.ok) || (inRange === false));
 
   const latestDescriptor = frames.length > 0 ? frames[frames.length - 1].descriptor : undefined;
+  const domainCompatible = isWebAuthnDomainCompatible();
+  const canUsePasskeyMode =
+    Boolean(passkeyStatus?.optInConsentGranted) &&
+    (passkeyStatus?.currentDomainCredentialCount ?? 0) > 0 &&
+    domainCompatible;
+  const canUseCameraMode = Boolean(profile?.status === "ACTIVE" && profile.consentGranted);
+
+  const runPasskeyVerification = async (): Promise<PasskeyAssertionPayload> => {
+    setPasskeyBusy(true);
+    setSubmitError("");
+    try {
+      const cached = preloadedAssertOptsRef.current;
+      preloadedAssertOptsRef.current = null;
+      const options =
+        cached && Date.now() - cached.fetchedAt < 210_000
+          ? cached.options
+          : await getPasskeyAssertionOptions();
+      const assertion = await assertPlatformPasskey(options, vi);
+      setPasskeyAssertion(assertion);
+      return assertion;
+    } catch (e) {
+      prefetchModalPasskeyOptions(passkeyStatus);
+      throw e;
+    } finally {
+      setPasskeyBusy(false);
+    }
+  };
+
+  const handleEnableAndEnrollPasskey = async () => {
+    setPasskeyBusy(true);
+    setSubmitError("");
+    try {
+      if (!passkeyStatus?.optInConsentGranted) {
+        const consentUpdated = await updatePasskeyConsent(true);
+        setPasskeyStatus(consentUpdated);
+        prefetchModalPasskeyOptions(consentUpdated);
+      }
+      const cached = preloadedRegOptsRef.current;
+      preloadedRegOptsRef.current = null;
+      const regOpts =
+        cached && Date.now() - cached.fetchedAt < 210_000
+          ? cached.options
+          : await getPasskeyRegistrationOptions();
+      const regPayload = await createPlatformPasskey(regOpts, vi);
+      const updated = await verifyPasskeyRegistration(regPayload);
+      setPasskeyStatus(updated);
+      setVerifyMode("PASSKEY");
+      setPasskeyAssertion(null);
+      prefetchModalPasskeyOptions(updated);
+    } catch (e) {
+      setSubmitError((e as Error).message);
+      const latest = await safeGetPasskeyStatus();
+      if (latest) {
+        setPasskeyStatus(latest);
+        prefetchModalPasskeyOptions(latest);
+      }
+    } finally {
+      setPasskeyBusy(false);
+    }
+  };
 
   const handleConfirm = async () => {
     setSubmitError("");
     try {
+      let verifiedPasskey = passkeyAssertion;
+      if (verifyMode === "PASSKEY" && !verifiedPasskey) {
+        verifiedPasskey = await runPasskeyVerification();
+      }
       await onConfirm({
         latitude: gps?.ok ? gps.latitude : undefined,
         longitude: gps?.ok ? gps.longitude : undefined,
         accuracyMeters: gps?.ok ? gps.accuracyMeters : undefined,
-        faceEmbedding: !fallbackMode && livenessOk ? latestDescriptor : undefined,
-        livenessVerified: !fallbackMode && livenessOk,
-        biometricFallbackReason: fallbackMode
-          ? (fallbackReason.trim() ||
+        faceEmbedding: verifyMode === "CAMERA" && livenessOk ? latestDescriptor : undefined,
+        livenessVerified: verifyMode === "CAMERA" && livenessOk,
+        passkeyVerification: verifyMode === "PASSKEY" ? (verifiedPasskey ?? undefined) : undefined,
+        biometricFallbackReason:
+          verifyMode === "FALLBACK"
+            ? fallbackReason.trim() ||
               (!profile?.consentGranted
-                ? (vi ? "Từ chối xác thực sinh trắc học" : "Keine Biometrie-Einwilligung")
+                ? vi
+                  ? "Từ chối xác thực sinh trắc học"
+                  : "Keine Biometrie-Einwilligung"
                 : profile?.status !== "ACTIVE"
                   ? `${vi ? "Hồ sơ khuôn mặt" : "Gesichtsprofil"}: ${formatFaceProfileStatus(profile?.status, vi)}`
-                  : cameraError || "Fallback camera"))
-          : undefined,
+                  : cameraError || "Fallback camera")
+            : undefined,
         workLocationId: target?.workLocationId ?? null,
         source: "PWA_MOBILE",
       });
@@ -361,27 +504,108 @@ export function PwaFaceGpsModal({
           )}
         </div>
 
-        {/* 2. Face Biometric Verification Panel */}
+        {/* 2. Face & Device Biometric Verification Panel */}
         <div className="ui-card space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 font-bold text-xs uppercase tracking-wide" style={{ color: "var(--muted)" }}>
-              <Camera size={14} />
-              {vi ? "Xác thực khuôn mặt & thực thể sống" : "Gesichts- & Liveness-Prüfung"}
+              {verifyMode === "PASSKEY" ? <Fingerprint size={14} /> : <Camera size={14} />}
+              {vi ? "Xác thực sinh trắc học" : "Biometrische Prüfung"}
             </div>
-            {profile?.status === "ACTIVE" && profile.consentGranted && (
-              <button
-                type="button"
-                onClick={() => setFallbackMode((v) => !v)}
-                className="ui-btn ui-btn-secondary ui-btn-sm"
-              >
-                {fallbackMode
-                  ? (vi ? "Mở lại Camera" : "Kamera nutzen")
-                  : (vi ? "Dùng dự phòng (Camera hỏng)" : "Fallback nutzen")}
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {canUsePasskeyMode && (
+                <button
+                  type="button"
+                  disabled={busy || passkeyBusy}
+                  onClick={() => setVerifyMode("PASSKEY")}
+                  className={`ui-btn ui-btn-sm ${verifyMode === "PASSKEY" ? "ui-btn-primary" : "ui-btn-secondary"}`}
+                >
+                  <Fingerprint size={13} />
+                  {vi ? "Face ID / Vân tay" : "Face ID / Touch ID"}
+                </button>
+              )}
+              {canUseCameraMode && (
+                <button
+                  type="button"
+                  disabled={busy || passkeyBusy}
+                  onClick={() => setVerifyMode("CAMERA")}
+                  className={`ui-btn ui-btn-sm ${verifyMode === "CAMERA" ? "ui-btn-primary" : "ui-btn-secondary"}`}
+                >
+                  <Camera size={13} />
+                  {vi ? "Camera 128D" : "Kamera 128D"}
+                </button>
+              )}
+              {(canUsePasskeyMode || canUseCameraMode) && (
+                <button
+                  type="button"
+                  disabled={busy || passkeyBusy}
+                  onClick={() => setVerifyMode("FALLBACK")}
+                  className={`ui-btn ui-btn-sm ${verifyMode === "FALLBACK" ? "ui-btn-primary" : "ui-btn-secondary"}`}
+                >
+                  {vi ? "Dự phòng" : "Fallback"}
+                </button>
+              )}
+            </div>
           </div>
 
-          {!fallbackMode && profile?.status === "ACTIVE" && profile.consentGranted ? (
+          {verifyMode === "PASSKEY" && canUsePasskeyMode ? (
+            <div className="space-y-2.5 text-xs">
+              <div
+                className="rounded-xl border p-3.5 flex flex-col items-center text-center gap-2.5"
+                style={{
+                  borderColor: passkeyAssertion ? "var(--ops-accent)" : "var(--line)",
+                  background: "var(--surface-soft)",
+                }}
+              >
+                <div
+                  className="w-12 h-12 rounded-full flex items-center justify-center"
+                  style={{
+                    background: passkeyAssertion ? "rgba(16, 185, 129, 0.14)" : "rgba(15, 118, 110, 0.1)",
+                    color: passkeyAssertion ? "#059669" : "var(--ops-accent)",
+                  }}
+                >
+                  {passkeyAssertion ? <CheckCircle2 size={24} /> : <Fingerprint size={24} />}
+                </div>
+                {passkeyAssertion ? (
+                  <>
+                    <StatusBadge tone="success" icon={CheckCircle2}>
+                      {vi ? "Đã xác thực Face ID / Vân tay thành công" : "Face ID / Fingerabdruck bestätigt"}
+                    </StatusBadge>
+                    <p style={{ color: "var(--muted)" }}>
+                      {vi
+                        ? "Nhấn nút xác nhận bên dưới để hoàn tất ghi công ngay."
+                        : "Unten bestätigen, um die Stempelung abzuschließen."}
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p className="font-semibold text-[var(--ink)]">
+                      {vi
+                        ? "Xác thực bằng Face ID / Touch ID hoặc vân tay của thiết bị"
+                        : "Mit Face ID / Touch ID oder Fingerabdruck verifizieren"}
+                    </p>
+                    <p style={{ color: "var(--muted)" }}>
+                      {vi
+                        ? "Nhấn nút bên dưới để mở hộp thoại sinh trắc học trên thiết bị hoặc bấm thẳng nút Xác nhận."
+                        : "Tippen Sie unten auf Prüfen oder direkt auf Bestätigen."}
+                    </p>
+                    <button
+                      type="button"
+                      disabled={busy || passkeyBusy}
+                      onClick={() => {
+                        void runPasskeyVerification().catch((e) => setSubmitError((e as Error).message));
+                      }}
+                      className="ui-btn ui-btn-secondary ui-btn-sm"
+                    >
+                      <Fingerprint size={14} />
+                      {passkeyBusy
+                        ? (vi ? "Đang chờ xác thực..." : "Warte auf Gerät...")
+                        : (vi ? "Quét Face ID / Vân tay ngay" : "Jetzt mit Face ID / Touch ID prüfen")}
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          ) : verifyMode === "CAMERA" && canUseCameraMode ? (
             <div className="space-y-2.5">
               <div className="relative mx-auto w-full max-w-[280px] aspect-square rounded-2xl overflow-hidden border bg-black/90 flex items-center justify-center" style={{ borderColor: livenessOk ? "var(--ops-accent)" : "var(--line)" }}>
                 <video ref={videoRef} playsInline muted className="w-full h-full object-cover" />
@@ -415,12 +639,12 @@ export function PwaFaceGpsModal({
                 <span>
                   {!profile?.consentGranted
                     ? (vi
-                        ? "Bạn chưa đồng ý hoặc đã thu hồi xác thực khuôn mặt. Hệ thống sẽ ghi nhận công ở chế độ dự phòng kèm đối soát."
+                        ? "Bạn chưa bật Face ID / Vân tay hoặc chưa đồng ý xác thực khuôn mặt. Hệ thống sẽ ghi nhận công ở chế độ dự phòng kèm đối soát."
                         : "Keine Biometrie-Einwilligung vorhanden. Stempelung erfolgt im Fallback-Modus.")
                     : profile?.status !== "ACTIVE"
                       ? (vi
-                          ? `Hồ sơ khuôn mặt đang ở trạng thái ${profile?.status}. Có thể chấm công dự phòng trong lúc chờ HR/Quản lý kích hoạt.`
-                          : `Gesichtsprofil hat Status ${profile?.status}. Fallback-Buchung aktiv.`)
+                          ? `Hồ sơ khuôn mặt đang ở trạng thái ${formatFaceProfileStatus(profile?.status, vi)}. Có thể chấm công dự phòng hoặc bật Face ID / Vân tay nếu muốn.`
+                          : `Gesichtsprofil hat Status ${formatFaceProfileStatus(profile?.status, vi)}. Fallback-Buchung aktiv.`)
                       : (cameraError || (vi ? "Đang dùng chế độ dự phòng (không camera)." : "Fallback ohne Kamera aktiv."))}
                 </span>
               </div>
@@ -437,22 +661,80 @@ export function PwaFaceGpsModal({
               </div>
             </div>
           )}
+
+          {profileLoaded &&
+            !canUsePasskeyMode &&
+            domainCompatible &&
+            platformBioAvailable &&
+            !inlineOptInDismissed && (
+              <div
+                className="rounded-lg border p-2.5 text-xs flex flex-wrap items-center justify-between gap-2"
+                style={{ borderColor: "var(--line)", background: "var(--surface-soft)" }}
+              >
+                <div className="flex items-start gap-2 min-w-0 flex-1">
+                  <Fingerprint size={15} className="shrink-0 mt-0.5" style={{ color: "var(--ops-accent)" }} />
+                  <div>
+                    <div className="font-semibold text-[var(--ink)]">
+                      {passkeyStatus?.optInConsentGranted
+                        ? (vi ? "Đăng ký Face ID / Vân tay cho thiết bị này?" : "Passkey auf diesem Gerät registrieren?")
+                        : (vi ? "Dùng Face ID / Vân tay cho lần chấm công nhanh hơn?" : "Face ID / Touch ID für schnelles Stempeln aktivieren?")}
+                    </div>
+                    <div style={{ color: "var(--muted)" }}>
+                      {passkeyStatus?.optInConsentGranted
+                        ? (vi
+                            ? "Bạn đã bật tùy chọn này nhưng chưa gắn khóa trên thiết bị/tên miền hiện tại."
+                            : "Option ist aktiv, aber für diese URL ist noch kein Gerät registriert.")
+                        : (vi
+                            ? "Hoàn toàn tùy chọn — chỉ bật nếu bạn đồng ý. Dữ liệu sinh trắc giữ nguyên trong máy."
+                            : "Vollständig optional — biometrische Daten bleiben lokal im Gerät.")}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={busy || passkeyBusy}
+                    onClick={() => void handleEnableAndEnrollPasskey()}
+                    className="ui-btn ui-btn-secondary ui-btn-sm"
+                  >
+                    {passkeyBusy
+                      ? (vi ? "Đang bật..." : "Aktiviert...")
+                      : passkeyStatus?.optInConsentGranted
+                        ? (vi ? "Đăng ký ngay" : "Registrieren")
+                        : (vi ? "Đồng ý & bật" : "Zustimmen")}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || passkeyBusy}
+                    onClick={() => setInlineOptInDismissed(true)}
+                    className="ui-btn ui-btn-secondary ui-btn-sm"
+                  >
+                    {vi ? "Không" : "Später"}
+                  </button>
+                </div>
+              </div>
+            )}
         </div>
       </div>
 
       <div className="modal-footer flex-wrap gap-2">
-        <button type="button" onClick={onClose} disabled={busy} className="ui-btn ui-btn-secondary">
+        <button type="button" onClick={onClose} disabled={busy || passkeyBusy} className="ui-btn ui-btn-secondary">
           {vi ? "Hủy" : "Abbrechen"}
         </button>
         <button
           type="button"
-          disabled={busy || isStrictBlocked || (!fallbackMode && profile?.status === "ACTIVE" && !livenessOk)}
+          disabled={
+            busy ||
+            passkeyBusy ||
+            isStrictBlocked ||
+            (verifyMode === "CAMERA" && canUseCameraMode && !livenessOk)
+          }
           onClick={() => void handleConfirm()}
           className={mode === "CHECK_IN" ? "ui-btn ui-btn-primary" : "ui-btn ui-btn-danger"}
         >
-          <ShieldCheck size={15} />
-          {busy
-            ? (vi ? "Đang gửi..." : "Sendet...")
+          {verifyMode === "PASSKEY" ? <Fingerprint size={15} /> : <ShieldCheck size={15} />}
+          {busy || passkeyBusy
+            ? (vi ? "Đang xử lý..." : "Sendet...")
             : mode === "CHECK_IN"
               ? (vi ? "Xác nhận vào ca" : "Einstempeln bestätigen")
               : (vi ? "Xác nhận ra ca" : "Ausstempeln bestätigen")}
@@ -470,11 +752,29 @@ export function BiometricConsentAndEnrollCard() {
   const streamRef = useRef<MediaStream | null>(null);
 
   const [profile, setProfile] = useState<FaceProfile | null>(null);
+  const [passkeyStatus, setPasskeyStatus] = useState<PasskeyStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [enrolling, setEnrolling] = useState(false);
   const [enrollProgress, setEnrollProgress] = useState(0);
   const [error, setError] = useState("");
+  const [passkeyError, setPasskeyError] = useState("");
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const [passkeyAgree, setPasskeyAgree] = useState(false);
+  const [confirmErasePasskeys, setConfirmErasePasskeys] = useState(false);
+  const preloadedRegOptsRef = useRef<{ options: PasskeyCreationOptions; fetchedAt: number } | null>(null);
+
+  const prefetchRegistrationOptions = useCallback((pk: PasskeyStatus | null) => {
+    if (!pk?.optInConsentGranted || !isWebAuthnDomainCompatible() || typeof getPasskeyRegistrationOptions !== "function") {
+      preloadedRegOptsRef.current = null;
+      return;
+    }
+    Promise.resolve(getPasskeyRegistrationOptions())
+      .then((opts) => {
+        preloadedRegOptsRef.current = { options: opts, fetchedAt: Date.now() };
+      })
+      .catch(() => {});
+  }, []);
 
   const stopCam = useCallback(() => {
     if (streamRef.current) {
@@ -485,11 +785,14 @@ export function BiometricConsentAndEnrollCard() {
 
   useEffect(() => {
     let active = true;
-    getMyBiometricProfile()
-      .then((p) => {
-        if (active) setProfile(p);
+    Promise.all([getMyBiometricProfile().catch(() => null), safeGetPasskeyStatus()])
+      .then(([p, pk]) => {
+        if (active) {
+          setProfile(p);
+          setPasskeyStatus(pk);
+          prefetchRegistrationOptions(pk);
+        }
       })
-      .catch(() => {})
       .finally(() => {
         if (active) setLoading(false);
       });
@@ -497,7 +800,7 @@ export function BiometricConsentAndEnrollCard() {
       active = false;
       stopCam();
     };
-  }, [stopCam]);
+  }, [stopCam, prefetchRegistrationOptions]);
 
   const handleConsent = async (granted: boolean) => {
     setBusy(true);
@@ -587,6 +890,86 @@ export function BiometricConsentAndEnrollCard() {
       setEnrolling(false);
     }
   };
+
+  const handlePasskeyConsent = async (granted: boolean) => {
+    setPasskeyBusy(true);
+    setPasskeyError("");
+    setConfirmErasePasskeys(false);
+    try {
+      const updated = await updatePasskeyConsent(granted);
+      setPasskeyStatus(updated);
+      setPasskeyAgree(granted);
+      prefetchRegistrationOptions(updated);
+      notify(
+        granted
+          ? (vi ? "Đã bật tùy chọn Face ID / Vân tay trên thiết bị." : "Gerätebiometrie-Option aktiviert.")
+          : (vi ? "Đã tắt tùy chọn và xóa khóa thiết bị." : "Gerätebiometrie deaktiviert und Passkeys gelöscht."),
+      );
+    } catch (e) {
+      setPasskeyError((e as Error).message);
+    } finally {
+      setPasskeyBusy(false);
+    }
+  };
+
+  const handleEnrollPasskey = async () => {
+    setPasskeyBusy(true);
+    setPasskeyError("");
+    try {
+      const cached = preloadedRegOptsRef.current;
+      preloadedRegOptsRef.current = null;
+      const options =
+        cached && Date.now() - cached.fetchedAt < 210_000
+          ? cached.options
+          : await getPasskeyRegistrationOptions();
+      const payload = await createPlatformPasskey(options, vi);
+      const updated = await verifyPasskeyRegistration(payload);
+      setPasskeyStatus(updated);
+      prefetchRegistrationOptions(updated);
+      notify(vi ? "Đã đăng ký khóa Face ID / Vân tay cho thiết bị này." : "Passkey erfolgreich registriert.");
+    } catch (e) {
+      setPasskeyError((e as Error).message);
+      prefetchRegistrationOptions(passkeyStatus);
+    } finally {
+      setPasskeyBusy(false);
+    }
+  };
+
+  const handleDeleteCredential = async (id: number) => {
+    setPasskeyBusy(true);
+    setPasskeyError("");
+    try {
+      const updated = await deleteMyPasskey(id);
+      setPasskeyStatus(updated);
+      prefetchRegistrationOptions(updated);
+      notify(vi ? "Đã xóa khóa khỏi thiết bị." : "Passkey entfernt.");
+    } catch (e) {
+      setPasskeyError((e as Error).message);
+    } finally {
+      setPasskeyBusy(false);
+    }
+  };
+
+  const handleErasePasskeys = async () => {
+    setPasskeyBusy(true);
+    setPasskeyError("");
+    try {
+      const updated = await eraseMyPasskeys();
+      setPasskeyStatus(updated);
+      setPasskeyAgree(false);
+      setConfirmErasePasskeys(false);
+      notify(vi ? "Đã tắt tùy chọn và xóa toàn bộ khóa thiết bị." : "Alle Passkeys entfernt.");
+    } catch (e) {
+      setPasskeyError((e as Error).message);
+    } finally {
+      setPasskeyBusy(false);
+    }
+  };
+
+  const passkeySupported = isPlatformPasskeySupported();
+  const domainCompatible = isWebAuthnDomainCompatible();
+  const currentHost = typeof window !== "undefined" ? window.location.hostname : "";
+  const isIpHost = isIpHostname(currentHost);
 
   if (loading) {
     return (
@@ -684,6 +1067,185 @@ export function BiometricConsentAndEnrollCard() {
           <strong>{vi ? "Ghi chú xét duyệt:" : "Prüfnotiz:"}</strong> {profile.reviewNotes}
         </div>
       )}
+
+      {/* Optional Device Passkey (Face ID / Touch ID / Fingerprint via WebAuthn) */}
+      <div className="pt-3 border-t space-y-3" style={{ borderColor: "var(--line)" }}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="space-y-0.5">
+            <h4 className="font-bold text-sm flex items-center gap-2">
+              <Fingerprint size={16} style={{ color: "var(--ops-accent)" }} />
+              {vi ? "Xác thực nhanh bằng Face ID / Vân tay (Tùy chọn)" : "Geräte-Biometrie · Face ID / Fingerabdruck (Optional)"}
+            </h4>
+            <p className="text-xs" style={{ color: "var(--muted)" }}>
+              {vi
+                ? "Dữ liệu Face ID hoặc vân tay nằm hoàn toàn trong chip bảo mật của thiết bị. Hệ thống chỉ hỏi và sử dụng nếu bạn chủ động đồng ý."
+                : "Face ID- und Fingerabdruck-Daten bleiben vollständig im Sicherheitschip Ihres Geräts und werden nur nach ausdrücklicher Zustimmung genutzt."}
+            </p>
+          </div>
+          <StatusBadge
+            tone={
+              passkeyStatus?.optInConsentGranted && passkeyStatus.credentialCount > 0
+                ? "success"
+                : passkeyStatus?.optInConsentGranted
+                  ? "warn"
+                  : "neutral"
+            }
+          >
+            {passkeyStatus?.optInConsentGranted && passkeyStatus.credentialCount > 0
+              ? (vi ? `Đang bật · ${passkeyStatus.credentialCount} thiết bị` : `Aktiv · ${passkeyStatus.credentialCount} Gerät(e)`)
+              : passkeyStatus?.optInConsentGranted
+                ? (vi ? "Đã đồng ý · Chưa gắn thiết bị" : "Zugestimmt · Kein Gerät")
+                : (vi ? "Tùy chọn (Chưa bật)" : "Optional (Aus)")}
+          </StatusBadge>
+        </div>
+
+        <ModalAlert tone="danger" message={passkeyError} onDismiss={() => setPasskeyError("")} />
+
+        {!passkeySupported ? (
+          <div className="ui-alert ui-alert-warn text-xs">
+            <AlertTriangle size={15} className="shrink-0" />
+            <span>
+              {vi
+                ? "Trình duyệt hoặc thiết bị hiện tại chưa hỗ trợ chuẩn khóa sinh trắc học WebAuthn."
+                : "Dieser Browser unterstützt WebAuthn Passkeys nicht."}
+            </span>
+          </div>
+        ) : isIpHost ? (
+          <div className="ui-alert ui-alert-warn text-xs flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <AlertTriangle size={15} className="shrink-0" />
+              <span>
+                {vi
+                  ? `Đang truy cập qua IP (${currentHost}). Face ID / Vân tay yêu cầu mở qua tên miền localhost hoặc liên kết HTTPS.`
+                  : `Aufruf über IP (${currentHost}). WebAuthn erfordert localhost oder HTTPS.`}
+              </span>
+            </div>
+            {currentHost === "127.0.0.1" && typeof window !== "undefined" && (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = new URL(window.location.href);
+                  next.hostname = "localhost";
+                  window.location.href = next.toString();
+                }}
+                className="ui-btn ui-btn-secondary ui-btn-sm"
+              >
+                {vi ? "Chuyển sang localhost" : "Auf localhost wechseln"}
+              </button>
+            )}
+          </div>
+        ) : null}
+
+        {!passkeyStatus?.optInConsentGranted ? (
+          <div className="space-y-2.5 text-xs">
+            <label className="flex items-start gap-2 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={passkeyAgree}
+                onChange={(e) => setPasskeyAgree(e.target.checked)}
+                className="mt-0.5"
+              />
+              <span>
+                {vi
+                  ? "Tôi đồng ý bật tùy chọn dùng Face ID / Touch ID hoặc vân tay thiết bị để xác thực nhanh khi chấm công vào ca và ra ca."
+                  : "Ich stimme zu, Face ID / Touch ID oder den Fingerabdruck meines Geräts optional zum Stempeln zu verwenden."}
+              </span>
+            </label>
+            <button
+              type="button"
+              disabled={!passkeyAgree || passkeyBusy}
+              onClick={() => void handlePasskeyConsent(true)}
+              className="ui-btn ui-btn-primary ui-btn-sm"
+            >
+              <Fingerprint size={14} />
+              {vi ? "Tôi đồng ý bật Face ID / Vân tay" : "Face ID / Fingerabdruck aktivieren"}
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={passkeyBusy || !domainCompatible}
+                onClick={() => void handleEnrollPasskey()}
+                className="ui-btn ui-btn-primary ui-btn-sm"
+              >
+                <KeyRound size={14} />
+                {passkeyBusy
+                  ? (vi ? "Đang xử lý..." : "Verarbeite...")
+                  : (vi ? "Đăng ký Face ID / Vân tay cho thiết bị này" : "Dieses Gerät jetzt registrieren")}
+              </button>
+
+              {!confirmErasePasskeys ? (
+                <button
+                  type="button"
+                  disabled={passkeyBusy}
+                  onClick={() => setConfirmErasePasskeys(true)}
+                  className="ui-btn ui-btn-danger ui-btn-sm"
+                >
+                  <Trash2 size={14} />
+                  {vi ? "Tắt & xóa khóa thiết bị" : "Deaktivieren & löschen"}
+                </button>
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={passkeyBusy}
+                    onClick={() => void handleErasePasskeys()}
+                    className="ui-btn ui-btn-danger ui-btn-sm"
+                  >
+                    {vi ? "Xác nhận tắt & xóa" : "Wirklich löschen"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={passkeyBusy}
+                    onClick={() => setConfirmErasePasskeys(false)}
+                    className="ui-btn ui-btn-secondary ui-btn-sm"
+                  >
+                    {vi ? "Hủy" : "Abbrechen"}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {passkeyStatus.activeCredentials.length > 0 && (
+              <div className="space-y-1.5">
+                {passkeyStatus.activeCredentials.map((cred) => (
+                  <div
+                    key={cred.id}
+                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border"
+                    style={{ borderColor: "var(--line)", background: "var(--surface-soft)" }}
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Fingerprint size={14} style={{ color: "var(--ops-accent)" }} />
+                      <span className="font-semibold text-[var(--ink)]">
+                        {cred.deviceLabel || (vi ? "Thiết bị cá nhân" : "Persönliches Gerät")}
+                      </span>
+                      <span className="font-mono text-[11px]" style={{ color: "var(--muted)" }}>
+                        {cred.rpId}
+                      </span>
+                      {passkeyStatus.currentRpId && cred.rpId !== passkeyStatus.currentRpId && (
+                        <StatusBadge tone="warn">
+                          {vi ? "Khác tên miền hiện tại" : "Andere Domain"}
+                        </StatusBadge>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={passkeyBusy}
+                      onClick={() => void handleDeleteCredential(cred.id)}
+                      className="ui-btn ui-btn-secondary ui-btn-sm"
+                    >
+                      <Trash2 size={12} />
+                      {vi ? "Gỡ" : "Entfernen"}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

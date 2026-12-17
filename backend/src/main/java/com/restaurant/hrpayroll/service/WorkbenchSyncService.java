@@ -483,6 +483,12 @@ public class WorkbenchSyncService implements CommandLineRunner {
     }
   }
 
+  /** Detaches any mirrored Workbench account referencing a deleted employee profile. */
+  public void unlinkEmployee(Long employeeId) {
+    if (employeeId == null || !hasWorkbenchAuthSchema()) return;
+    jdbc.update("UPDATE app_users SET employee_id = NULL WHERE employee_id = ?", employeeId);
+  }
+
   public Map<String, String> loadStatesFromDb() {
     if (!hasTable("federal_states")) return null;
     List<Map<String, Object>> rows = jdbc.queryForList(

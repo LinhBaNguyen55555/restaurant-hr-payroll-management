@@ -14,7 +14,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 @RequestMapping({"/api/v1/leaves", "/api/leaves"})
-@Transactional
+@Transactional(noRollbackFor = ResponseStatusException.class)
 public class LeaveController {
 
   @PersistenceContext
@@ -85,7 +85,7 @@ public class LeaveController {
 
   @PostMapping("/requests")
   public LeaveRequestEntity createLeaveRequest(@RequestBody CreateLeaveRequestInput in) {
-    if (in == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+    if (in == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Vui lòng nhập đầy đủ thông tin đơn xin nghỉ.");
     Long empId = access.requireSelf(in.employeeId());
     LocalDate start = parseDate(in.startDate());
     LocalDate end = parseDate(in.endDate());
@@ -186,7 +186,7 @@ public class LeaveController {
 
   @PostMapping("/sickness")
   public SicknessAbsenceEntity recordSickness(@RequestBody RecordSicknessInput in) {
-    if (in == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+    if (in == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Vui lòng nhập đầy đủ thông tin nghỉ ốm.");
     access.require("workforce.write");
     access.requireManagedEmployee(in.employeeId());
     LocalDate start = parseDate(in.startDate());
@@ -206,6 +206,44 @@ public class LeaveController {
     );
     auth.audit(auth.current(), "SICKNESS_RECORDED", in.employeeId().toString(), null, "");
     return absence;
+  }
+
+  @PutMapping("/sickness/{id}")
+  public SicknessAbsenceEntity updateSickness(
+    @PathVariable Long id,
+    @RequestBody RecordSicknessInput in
+  ) {
+    if (in == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Vui lòng nhập đầy đủ thông tin nghỉ ốm.");
+    access.require("workforce.write");
+    var existing = em.find(SicknessAbsenceEntity.class, id);
+    if (existing == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy hồ sơ nghỉ ốm cần cập nhật.");
+    access.requireManagedEmployee(existing.employeeId);
+    LocalDate start = parseDate(in.startDate());
+    LocalDate end = parseDate(in.endDate());
+    LocalDate certDate = (in.certificateDate() != null && !in.certificateDate().isBlank()) ? parseDate(in.certificateDate()) : null;
+
+    var updated = leaveService.updateSickness(
+      id,
+      start,
+      end,
+      Boolean.TRUE.equals(in.hasMedicalCertificate()),
+      Boolean.TRUE.equals(in.isChildSickLeave()),
+      certDate,
+      in.documentRef(),
+      in.notes()
+    );
+    auth.audit(auth.current(), "SICKNESS_UPDATED", id.toString(), null, updated.startDate + ".." + updated.endDate);
+    return updated;
+  }
+
+  @DeleteMapping("/sickness/{id}")
+  public void deleteSickness(@PathVariable Long id) {
+    access.require("workforce.write");
+    var existing = em.find(SicknessAbsenceEntity.class, id);
+    if (existing == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy hồ sơ nghỉ ốm cần xóa.");
+    access.requireManagedEmployee(existing.employeeId);
+    leaveService.deleteSickness(id);
+    auth.audit(auth.current(), "SICKNESS_DELETED", id.toString(), null, existing.startDate + ".." + existing.endDate);
   }
 
   @GetMapping("/sickness")

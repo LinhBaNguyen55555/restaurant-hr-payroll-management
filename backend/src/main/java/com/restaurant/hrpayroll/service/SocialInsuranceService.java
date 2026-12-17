@@ -347,28 +347,67 @@ public class SocialInsuranceService {
     );
   }
 
+  /** Creates a health insurance fund entry. */
   public HealthInsuranceFundEntity createFund(FundInput in) {
     access.require("payroll.write");
-    if (in == null || in.fundCode() == null || in.fundCode().isBlank()) bad("Krankenkassen-Code ist erforderlich.");
-    if (in.fundDisplayName() == null || in.fundDisplayName().isBlank()) bad("Name der Krankenkasse ist erforderlich.");
-    String code = in.fundCode().trim().toUpperCase(Locale.ROOT);
-    long dup = em.createQuery(
-      "select count(f) from HealthInsuranceFundEntity f where upper(f.fundCode)=:c", Long.class
-    ).setParameter("c", code).getSingleResult();
-    if (dup > 0) bad("Krankenkasse existiert bereits.");
-
     HealthInsuranceFundEntity f = new HealthInsuranceFundEntity();
-    f.fundCode = code;
-    f.fundDisplayName = in.fundDisplayName().trim();
-    f.fundType = List.of("STATUTORY", "PRIVATE", "MINIJOB_CENTRAL").contains(in.fundType()) ? in.fundType() : "STATUTORY";
+    applyFundFields(f, in, null);
     f.approvalStatus = "APPROVED";
-    f.additionalContributionRate = in.additionalContributionRate() != null
-      ? in.additionalContributionRate().setScale(4, RoundingMode.HALF_UP)
-      : new BigDecimal("0.0250");
     em.persist(f);
     em.flush();
     auth.audit(auth.current(), "SV_FUND_CREATED", f.fundId.toString(), null, f.fundCode);
     return f;
+  }
+
+  /** Updates a health insurance fund metadata and additional contribution rate. */
+  public HealthInsuranceFundEntity updateFund(Long fundId, FundInput in) {
+    access.require("payroll.write");
+    HealthInsuranceFundEntity f = em.find(HealthInsuranceFundEntity.class, fundId);
+    if (f == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy quỹ bảo hiểm y tế.");
+    applyFundFields(f, in, fundId);
+    em.flush();
+    auth.audit(auth.current(), "SV_FUND_UPDATED", fundId.toString(), null, f.fundCode);
+    return f;
+  }
+
+  /** Safely deletes a health insurance fund when unused by employee SV profiles. */
+  public void deleteFund(Long fundId) {
+    access.require("payroll.write");
+    HealthInsuranceFundEntity f = em.find(HealthInsuranceFundEntity.class, fundId);
+    if (f == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy quỹ bảo hiểm y tế.");
+    long profileRefs = em.createQuery(
+      "select count(p) from EmployeeInsuranceProfileEntity p where p.fundId=:fid", Long.class
+    ).setParameter("fid", fundId).getSingleResult();
+    if (profileRefs > 0) {
+      throw new ResponseStatusException(
+        HttpStatus.CONFLICT,
+        "Không thể xóa quỹ bảo hiểm y tế này vì đang có hồ sơ bảo hiểm nhân viên tham chiếu."
+      );
+    }
+    em.remove(f);
+    em.flush();
+    auth.audit(auth.current(), "SV_FUND_DELETED", fundId.toString(), null, f.fundCode);
+  }
+
+  private void applyFundFields(HealthInsuranceFundEntity f, FundInput in, Long excludeId) {
+    if (in == null || in.fundCode() == null || in.fundCode().isBlank()) bad("Krankenkassen-Code ist erforderlich.");
+    if (in.fundDisplayName() == null || in.fundDisplayName().isBlank()) bad("Name der Krankenkasse ist erforderlich.");
+    String code = in.fundCode().trim().toUpperCase(Locale.ROOT);
+    long dup = em.createQuery(
+      "select count(f) from HealthInsuranceFundEntity f where upper(f.fundCode)=:c and (:excl is null or f.fundId<>:excl)",
+      Long.class
+    )
+      .setParameter("c", code)
+      .setParameter("excl", excludeId)
+      .getSingleResult();
+    if (dup > 0) bad("Krankenkasse existiert bereits.");
+
+    f.fundCode = code;
+    f.fundDisplayName = in.fundDisplayName().trim();
+    f.fundType = List.of("STATUTORY", "PRIVATE", "MINIJOB_CENTRAL").contains(in.fundType()) ? in.fundType() : "STATUTORY";
+    f.additionalContributionRate = in.additionalContributionRate() != null
+      ? in.additionalContributionRate().setScale(4, RoundingMode.HALF_UP)
+      : new BigDecimal("0.0250");
   }
 
   public SocialInsuranceRuleEntity createRule(SvRuleInput in) {

@@ -62,7 +62,7 @@ export function PayslipsView({
   canManage: boolean;
   canWrite: boolean;
 }) {
-  const { t, lang } = useI18n();
+  const { lang } = useI18n();
   const vi = lang === "vi";
   const setNotice = useNotice();
 
@@ -228,7 +228,6 @@ export function PayslipsView({
   if (!canManage) {
     return (
       <div className="ui-page">
-        <PageHeroBar title={t("nav.myPayslips")} subtitle={t("sub.myPayslips")} />
         <div className="ui-card space-y-4">
           {loading ? (
             <p className="text-sm text-[var(--muted)]">{vi ? "Đang tải phiếu lương..." : "Lade Entgeltabrechnungen..."}</p>
@@ -263,7 +262,7 @@ export function PayslipsView({
                       <td><strong className="text-emerald-700">{eurFmt(ps.netPayEur, vi)}</strong></td>
                       <td>{issueStatusBadge(ps.issueStatus)}</td>
                       <td>
-                        <div className="flex flex-wrap gap-1.5">
+                        <div className="flex flex-wrap gap-1.5 justify-center">
                           <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" disabled={busy} onClick={() => handleInspectPayslip(ps)}>
                             <Eye size={12} />
                             {vi ? "Xem chi tiết" : "Ansehen"}
@@ -289,11 +288,9 @@ export function PayslipsView({
 
   return (
     <div className="ui-page">
-      <PageHeroBar
-        title={t("nav.payslips")}
-        subtitle={t("sub.payslips")}
-        actions={
-          canWrite && (
+      {canWrite && (
+        <PageHeroBar
+          actions={
             <div className="flex flex-wrap gap-2">
               <button type="button" className="ui-btn ui-btn-secondary" disabled={busy || !selectedRunId} onClick={handleCalculateNet}>
                 <Calculator size={15} />
@@ -316,9 +313,9 @@ export function PayslipsView({
                 </div>
               )}
             </div>
-          )
-        }
-      />
+          }
+        />
+      )}
 
       <KpiStrip columns={4}>
         <KpiCard
@@ -483,7 +480,7 @@ export function PayslipsView({
                         ))}
                       </td>
                       <td>
-                        <div className="flex flex-wrap gap-1.5">
+                        <div className="flex flex-wrap gap-1.5 justify-center">
                           <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" disabled={busy} onClick={() => handleInspectPayslip(ps)}>
                             <Eye size={12} />
                             {vi ? "Xem" : "Ansehen"}

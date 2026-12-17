@@ -256,7 +256,18 @@ public class GermanTaxService {
       "select coalesce(max(p.versionNumber), 0) from EmployeeTaxProfileEntity p where p.employeeId=:eid", Integer.class
     ).setParameter("eid", emp.employeeId).getSingleResult();
 
-    EmployeeTaxProfileEntity p = new EmployeeTaxProfileEntity();
+    EmployeeTaxProfileEntity existingSameStart = em.createQuery(
+      "select p from EmployeeTaxProfileEntity p where p.employeeId=:eid and p.validFrom=:vf",
+      EmployeeTaxProfileEntity.class
+    )
+      .setParameter("eid", emp.employeeId)
+      .setParameter("vf", in.validFrom())
+      .setMaxResults(1)
+      .getResultStream()
+      .findFirst()
+      .orElse(null);
+
+    EmployeeTaxProfileEntity p = existingSameStart != null ? existingSameStart : new EmployeeTaxProfileEntity();
     p.employeeId = emp.employeeId;
     p.validFrom = in.validFrom();
     p.validTo = in.validTo();
@@ -276,7 +287,9 @@ public class GermanTaxService {
       : "VERIFIED";
     p.versionNumber = (maxVersion == null ? 0 : maxVersion) + 1;
     p.notes = in.notes();
-    em.persist(p);
+    if (existingSameStart == null) {
+      em.persist(p);
+    }
     em.flush();
 
     recordElstamEvent(
@@ -309,18 +322,21 @@ public class GermanTaxService {
       "select p from EmployeeTaxProfileEntity p where p.employeeId=:eid and (p.validTo is null or p.validTo>=:effFrom)",
       EmployeeTaxProfileEntity.class
     ).setParameter("eid", emp.employeeId).setParameter("effFrom", effFrom).getResultList();
+    EmployeeTaxProfileEntity sameStart = null;
     int maxVer = 0;
     for (EmployeeTaxProfileEntity old : priorOpen) {
       maxVer = Math.max(maxVer, old.versionNumber == null ? 1 : old.versionNumber);
       if (old.validFrom.isBefore(effFrom)) {
         old.validTo = effFrom.minusDays(1);
+      } else if (old.validFrom.equals(effFrom)) {
+        sameStart = old;
       } else if (old.taxClass == null) {
         old.verificationStatus = "REJECTED";
         old.validTo = effFrom.minusDays(1);
       }
     }
 
-    EmployeeTaxProfileEntity next = new EmployeeTaxProfileEntity();
+    EmployeeTaxProfileEntity next = sameStart != null ? sameStart : new EmployeeTaxProfileEntity();
     next.employeeId = emp.employeeId;
     next.validFrom = effFrom;
     next.validTo = null;
@@ -334,7 +350,9 @@ public class GermanTaxService {
     next.verificationStatus = "VERIFIED";
     next.versionNumber = maxVer + 1;
     next.notes = sim.referenceCode();
-    em.persist(next);
+    if (sameStart == null) {
+      em.persist(next);
+    }
     em.flush();
 
     recordElstamEvent(

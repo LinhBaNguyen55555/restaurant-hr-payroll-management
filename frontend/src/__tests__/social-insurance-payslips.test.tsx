@@ -483,6 +483,6 @@ describe("SocialInsuranceView & PayslipsView", () => {
     // Also test Private Employee Portal mode (canManage = false)
     renderVi(<PayslipsView entities={[sampleEntity]} canManage={false} canWrite={false} />);
     await waitFor(() => expect(apiModule.getMyIssuedPayslips).toHaveBeenCalled());
-    expect(screen.getByRole("heading", { name: "Phiếu lương của tôi" })).toBeTruthy();
+    expect(screen.getByText(/Số chứng từ & Phiên bản/i)).toBeTruthy();
   });
 });

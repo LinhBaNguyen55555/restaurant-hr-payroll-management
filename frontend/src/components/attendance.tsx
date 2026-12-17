@@ -14,6 +14,7 @@ import {
   FileText,
   Users,
   Camera,
+  Fingerprint,
   MapPin,
   ShieldCheck,
 } from "lucide-react";
@@ -38,7 +39,7 @@ import {
   PwaInstallBanner,
   type ClockVerificationPayload,
 } from "./pwa-clockin";
-import { formatFaceProfileStatus, formatGeofenceMode } from "../lib/pwa";
+import { formatFaceProfileStatus, formatFaceVerificationBadge, formatGeofenceMode } from "../lib/pwa";
 import {
   addCalendarDays,
   berlinDate,
@@ -66,6 +67,14 @@ const TS_STATUS_LABELS: Record<string, { vi: string; de: string }> = {
   APPROVED: { vi: "Đã duyệt", de: "Genehmigt" },
   REJECTED: { vi: "Từ chối", de: "Abgelehnt" },
   LOCKED: { vi: "Đã khóa", de: "Gesperrt" },
+};
+
+const FACE_STATUS_LABELS: Record<string, { vi: string; de: string }> = {
+  ACTIVE: { vi: "Đang hoạt động", de: "Aktiv" },
+  PENDING_APPROVAL: { vi: "Chờ duyệt", de: "Prüfung offen" },
+  REJECTED: { vi: "Từ chối", de: "Abgelehnt" },
+  REVOKED: { vi: "Đã thu hồi", de: "Widerrufen" },
+  NOT_ENROLLED: { vi: "Chưa đăng ký", de: "Nicht registriert" },
 };
 
 const EXCEPTION_LABELS: Record<string, { vi: string; de: string }> = {
@@ -357,7 +366,7 @@ export function AttendanceView({
       const res = await scanMissingCheckouts(selectedBranchId);
       notify(
         vi
-          ? `Đã quét thiếu Check-out: phát hiện ${res.flaggedCount} phiên bất thường (>4h sau ca / >12h mở).`
+          ? `Đã quét thiếu chấm công ra ca: phát hiện ${res.flaggedCount} phiên bất thường (>4h sau ca / >12h mở).`
           : `Check-out-Prüfung abgeschlossen: ${res.flaggedCount} Auffälligkeit(en) markiert.`,
       );
       reloadAll();
@@ -519,7 +528,8 @@ export function AttendanceView({
                                       : "neutral"
                               }
                             >
-                              {p.status} {p.sampleCount > 0 ? `(${p.sampleCount})` : ""}
+                              {FACE_STATUS_LABELS[p.status]?.[lang] ?? p.status}
+                              {p.sampleCount > 0 ? ` (${p.sampleCount})` : ""}
                             </StatusBadge>
                           </td>
                           <td>
@@ -859,12 +869,16 @@ export function AttendanceView({
                               {ts.checkinDistanceMeters != null ? `${Math.round(ts.checkinDistanceMeters)}m` : ts.checkinGeofenceStatus}
                             </StatusBadge>
                           )}
-                          {ts.checkinFaceStatus && ts.checkinFaceStatus !== "NOT_ENROLLED" && (
-                            <StatusBadge tone={ts.checkinFaceStatus === "MATCHED" ? "success" : "warn"} icon={Camera}>
-                              {ts.checkinFaceStatus}
-                              {ts.checkinFaceScore != null ? ` (${Math.round(ts.checkinFaceScore * 100)}%)` : ""}
-                            </StatusBadge>
-                          )}
+                          {ts.checkinFaceStatus && ts.checkinFaceStatus !== "NOT_ENROLLED" && (() => {
+                            const badge = formatFaceVerificationBadge(ts.checkinFaceStatus, vi);
+                            const isPasskey = ts.checkinFaceStatus === "PASSKEY_VERIFIED";
+                            return (
+                              <StatusBadge tone={badge.tone} icon={isPasskey ? Fingerprint : Camera}>
+                                {badge.label}
+                                {!isPasskey && ts.checkinFaceScore != null ? ` (${Math.round(ts.checkinFaceScore * 100)}%)` : ""}
+                              </StatusBadge>
+                            );
+                          })()}
                           {ts.exceptions?.map((exc) => (
                             <StatusBadge key={exc.exceptionId} tone={exc.status === "OPEN" ? "danger" : "neutral"}>
                               {EXCEPTION_LABELS[exc.exceptionType]?.[lang] ?? exc.exceptionType}

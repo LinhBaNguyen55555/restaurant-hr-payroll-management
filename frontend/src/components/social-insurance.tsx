@@ -4,11 +4,13 @@ import {
   Calculator,
   CheckCircle2,
   HeartPulse,
+  Pencil,
   Percent,
   Plus,
   Scale,
   ShieldCheck,
   Sliders,
+  Trash2,
   XCircle,
 } from "lucide-react";
 import {
@@ -17,12 +19,15 @@ import {
   createEmployeeDeduction,
   createHealthInsuranceFund,
   createSocialInsuranceRule,
+  deleteHealthInsuranceFund,
   getPayrollOverview,
   getSocialInsuranceOverview,
   rejectEmployeeDeduction,
   saveInsuranceProfile,
+  updateHealthInsuranceFund,
   type EmployeeDeduction,
   type EmployeeInsuranceProfile,
+  type HealthInsuranceFund,
   type LegalEntity,
   type PayrollEmployeeOption,
   type PayrollRun,
@@ -63,7 +68,7 @@ export function SocialInsuranceView({
   entities: LegalEntity[];
   canWrite: boolean;
 }) {
-  const { t, lang } = useI18n();
+  const { lang } = useI18n();
   const vi = lang === "vi";
   const setNotice = useNotice();
 
@@ -102,6 +107,8 @@ export function SocialInsuranceView({
   const [pfVerifStatus, setPfVerifStatus] = useState("VERIFIED");
 
   // Fund modal state
+  const [editingFundId, setEditingFundId] = useState<number | null>(null);
+  const [confirmDeleteFundId, setConfirmDeleteFundId] = useState<number | null>(null);
   const [fundCode, setFundCode] = useState("");
   const [fundName, setFundName] = useState("");
   const [fundType, setFundType] = useState("STATUTORY");
@@ -246,26 +253,69 @@ export function SocialInsuranceView({
     }
   }
 
+  function openAddFundModal() {
+    setEditingFundId(null);
+    setFundCode("");
+    setFundName("");
+    setFundType("STATUTORY");
+    setFundAddRate("0.0250");
+    setFormError(null);
+    setShowFundModal(true);
+  }
+
+  function openEditFundModal(f: HealthInsuranceFund) {
+    setEditingFundId(f.fundId);
+    setFundCode(f.fundCode);
+    setFundName(f.fundDisplayName);
+    setFundType(f.fundType);
+    setFundAddRate(String(f.additionalContributionRate));
+    setFormError(null);
+    setConfirmDeleteFundId(null);
+    setShowFundModal(true);
+  }
+
   async function handleSaveFund(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const err = findFormValidationError(e.currentTarget, vi);
     if (err) return setFormError(err);
     setBusy(true);
     setFormError(null);
+    const body = {
+      fundCode: fundCode.trim().toUpperCase(),
+      fundDisplayName: fundName.trim(),
+      fundType,
+      additionalContributionRate: Number(fundAddRate || 0),
+    };
     try {
-      await createHealthInsuranceFund({
-        fundCode: fundCode.trim().toUpperCase(),
-        fundDisplayName: fundName.trim(),
-        fundType,
-        additionalContributionRate: Number(fundAddRate || 0),
-      });
+      if (editingFundId != null) {
+        await updateHealthInsuranceFund(editingFundId, body);
+        setNotice(vi ? "Đã cập nhật quỹ bảo hiểm y tế." : "Krankenkasse aktualisiert.");
+      } else {
+        await createHealthInsuranceFund(body);
+        setNotice(vi ? "Đã thêm quỹ bảo hiểm y tế mới." : "Krankenkasse angelegt.");
+      }
       setShowFundModal(false);
+      setEditingFundId(null);
       setFundCode("");
       setFundName("");
-      setNotice(vi ? "Đã thêm quỹ bảo hiểm y tế mới." : "Krankenkasse angelegt.");
       await refreshAll(selectedRunId);
     } catch (err2) {
       setFormError((err2 as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteFund(fundId: number) {
+    setBusy(true);
+    try {
+      await deleteHealthInsuranceFund(fundId);
+      setConfirmDeleteFundId(null);
+      setNotice(vi ? "Đã xóa quỹ bảo hiểm y tế." : "Krankenkasse gelöscht.");
+      await refreshAll(selectedRunId);
+    } catch (e) {
+      setConfirmDeleteFundId(null);
+      setNotice((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -402,11 +452,9 @@ export function SocialInsuranceView({
 
   return (
     <div className="ui-page">
-      <PageHeroBar
-        title={t("nav.socialInsurance")}
-        subtitle={t("sub.socialInsurance")}
-        actions={
-          canWrite && (
+      {canWrite && (
+        <PageHeroBar
+          actions={
             <div className="flex flex-wrap gap-2">
               <button type="button" className="ui-btn ui-btn-secondary" onClick={() => openEditProfile(employees[0]?.employeeId ?? 0)}>
                 {vi ? "Phân loại bảo hiểm" : "SV-Status zuweisen"}
@@ -416,9 +464,9 @@ export function SocialInsuranceView({
                 {vi ? "Tính bảo hiểm xã hội" : "SV-Beiträge berechnen"}
               </button>
             </div>
-          )
-        }
-      />
+          }
+        />
+      )}
 
       <KpiStrip columns={4}>
         <KpiCard
@@ -754,7 +802,7 @@ export function SocialInsuranceView({
           <div className="space-y-4">
             {canWrite && (
               <div className="flex flex-wrap gap-2">
-                <button type="button" className="ui-btn ui-btn-secondary" onClick={() => { setFormError(null); setShowFundModal(true); }}>
+                <button type="button" className="ui-btn ui-btn-secondary" onClick={openAddFundModal}>
                   <Plus size={14} />
                   {vi ? "Thêm quỹ bảo hiểm y tế" : "Krankenkasse hinzufügen"}
                 </button>
@@ -810,6 +858,7 @@ export function SocialInsuranceView({
                       <th>{vi ? "Tên quỹ bảo hiểm" : "Name"}</th>
                       <th>{vi ? "Phân loại" : "Typ"}</th>
                       <th>{vi ? "Tỷ lệ phụ thu riêng (Zusatzbeitrag)" : "Zusatzbeitrag"}</th>
+                      {canWrite && <th>{vi ? "Thao tác" : "Aktionen"}</th>}
                     </tr>
                   </thead>
                   <tbody>
@@ -819,6 +868,52 @@ export function SocialInsuranceView({
                         <td><strong>{f.fundDisplayName}</strong></td>
                         <td>{f.fundType}</td>
                         <td><strong>{pctFmt(f.additionalContributionRate)}</strong></td>
+                        {canWrite && (
+                          <td>
+                            {confirmDeleteFundId === f.fundId ? (
+                              <div className="flex flex-wrap gap-1 justify-center">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void handleDeleteFund(f.fundId)}
+                                  className="ui-btn ui-btn-sm"
+                                  style={{ background: "#b4473a", color: "#fff", border: "1px solid #9c362a" }}
+                                >
+                                  <Trash2 size={13} />
+                                  {vi ? "Xác nhận xóa" : "Löschen"}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => setConfirmDeleteFundId(null)}
+                                  className="ui-btn ui-btn-secondary ui-btn-sm"
+                                >
+                                  {vi ? "Hủy" : "Nein"}
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="flex flex-wrap gap-1.5 justify-center">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditFundModal(f)}
+                                  className="ui-btn ui-btn-secondary ui-btn-sm"
+                                >
+                                  <Pencil size={13} />
+                                  {vi ? "Chỉnh sửa" : "Bearbeiten"}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteFundId(f.fundId)}
+                                  className="ui-btn ui-btn-secondary ui-btn-sm"
+                                  style={{ color: "#b4473a", borderColor: "rgba(180, 71, 58, 0.28)" }}
+                                >
+                                  <Trash2 size={13} />
+                                  {vi ? "Xóa" : "Löschen"}
+                                </button>
+                              </div>
+                            )}
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>
@@ -882,7 +977,7 @@ export function SocialInsuranceView({
                       <td>
                         {canWrite && d.approvalStatus === "PENDING_REVIEW" ? (
                           confirmApproveId === d.deductionId ? (
-                            <div className="flex flex-wrap gap-1">
+                            <div className="flex flex-wrap gap-1 justify-center">
                               <button type="button" className="ui-btn ui-btn-primary ui-btn-sm" disabled={busy} onClick={() => handleApproveDeduction(d.deductionId)}>
                                 {vi ? "Xác nhận duyệt" : "Bestätigen"}
                               </button>
@@ -891,7 +986,7 @@ export function SocialInsuranceView({
                               </button>
                             </div>
                           ) : (
-                            <div className="flex flex-wrap gap-1">
+                            <div className="flex flex-wrap gap-1 justify-center">
                               <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" onClick={() => setConfirmApproveId(d.deductionId)}>
                                 <CheckCircle2 size={12} />
                                 {vi ? "Duyệt" : "Freigeben"}
@@ -1024,8 +1119,19 @@ export function SocialInsuranceView({
         </form>
       </Modal>
 
-      {/* Modal: Add Health Insurance Fund */}
-      <Modal open={showFundModal} title={vi ? "Thêm quỹ bảo hiểm y tế" : "Neue Krankenkasse"} onClose={() => setShowFundModal(false)}>
+      {/* Modal: Add / Edit Health Insurance Fund */}
+      <Modal
+        open={showFundModal}
+        title={
+          editingFundId != null
+            ? (vi ? "Chỉnh sửa quỹ bảo hiểm y tế" : "Krankenkasse bearbeiten")
+            : (vi ? "Thêm quỹ bảo hiểm y tế" : "Neue Krankenkasse")
+        }
+        onClose={() => {
+          setShowFundModal(false);
+          setEditingFundId(null);
+        }}
+      >
         <form onSubmit={handleSaveFund} noValidate>
           <div className="modal-body">
             <ModalAlert message={formError} />

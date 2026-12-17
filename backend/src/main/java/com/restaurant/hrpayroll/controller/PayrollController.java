@@ -60,6 +60,19 @@ public class PayrollController {
     return payrollService.createEarningType(input);
   }
 
+  @PutMapping("/earning-types/{id}")
+  public EarningTypeEntity updateEarningType(
+    @PathVariable Long id,
+    @RequestBody GrossPayrollService.EarningTypeInput input
+  ) {
+    return payrollService.updateEarningType(id, input);
+  }
+
+  @DeleteMapping("/earning-types/{id}")
+  public void deleteEarningType(@PathVariable Long id) {
+    payrollService.deleteEarningType(id);
+  }
+
   @PostMapping("/employee-earnings")
   public GrossPayrollService.EmployeeEarningView createEmployeeEarning(
     @RequestBody GrossPayrollService.EmployeeEarningInput input
@@ -84,6 +97,19 @@ public class PayrollController {
   @PostMapping("/cost-centers")
   public CostCenterEntity createCostCenter(@RequestBody GrossPayrollService.CostCenterInput input) {
     return payrollService.createCostCenter(input);
+  }
+
+  @PutMapping("/cost-centers/{id}")
+  public CostCenterEntity updateCostCenter(
+    @PathVariable Long id,
+    @RequestBody GrossPayrollService.CostCenterInput input
+  ) {
+    return payrollService.updateCostCenter(id, input);
+  }
+
+  @DeleteMapping("/cost-centers/{id}")
+  public void deleteCostCenter(@PathVariable Long id) {
+    payrollService.deleteCostCenter(id);
   }
 
   @GetMapping("/my")

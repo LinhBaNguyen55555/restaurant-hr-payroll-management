@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Scale,
   ScrollText,
+  Search,
   Shield,
   ShieldAlert,
   Unlock,
@@ -62,7 +63,7 @@ export function GovernanceView({
   selfEmployeeId?: number | null;
   hasAdminAccess: boolean;
 }) {
-  const { t, lang } = useI18n();
+  const { lang } = useI18n();
   const vi = lang === "vi";
   const setNotice = useNotice();
 
@@ -210,18 +211,16 @@ export function GovernanceView({
   if (!hasAdminAccess) {
     return (
       <div className="ui-page">
-        <PageHeroBar
-          title={t("nav.myPrivacy")}
-          subtitle={t("sub.myPrivacy")}
-          actions={
-            selfEmployeeId != null && (
+        {selfEmployeeId != null && (
+          <PageHeroBar
+            actions={
               <button type="button" className="ui-btn ui-btn-primary" onClick={() => { setFormError(null); setShowPrivacyModal(true); }}>
                 <Plus size={14} />
                 {vi ? "Gửi yêu cầu quyền dữ liệu" : "DSGVO-Anfrage stellen"}
               </button>
-            )
-          }
-        />
+            }
+          />
+        )}
         <div className="ui-card space-y-4">
           {overview && overview.privacyRequests.length > 0 ? (
             <div className="ui-table-card">
@@ -312,8 +311,6 @@ export function GovernanceView({
 
   return (
     <div className="ui-page">
-      <PageHeroBar title={t("nav.governance")} subtitle={t("sub.governance")} />
-
       <KpiStrip columns={4}>
         <KpiCard
           label={vi ? "Phiên bản bộ quy tắc" : "Regelwerk-Versionen"}
@@ -366,14 +363,24 @@ export function GovernanceView({
           <p className="text-sm text-[var(--muted)]">{vi ? "Đang tải dữ liệu quản trị..." : "Lade Daten..."}</p>
         ) : activeTab === "rules" ? (
           <div className="space-y-4">
-            {overview?.canManageConfig && (
-              <div className="flex justify-end">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-[var(--ink)]">
+                  {vi ? "Danh mục phiên bản bộ quy tắc" : "Konfigurierte Regelwerk-Versionen"}
+                </h3>
+                <p className="text-xs text-[var(--muted)] mt-0.5">
+                  {vi
+                    ? "Quản lý hiệu lực và phê duyệt áp dụng cho bộ quy tắc tính lương, thuế thu nhập và bảo hiểm xã hội."
+                    : "Gültigkeit und Freigabe für Entgelt-, Steuer- und SV-Regelwerke verwalten."}
+                </p>
+              </div>
+              {overview?.canManageConfig && (
                 <button type="button" className="ui-btn ui-btn-primary" onClick={() => { setFormError(null); setShowRuleModal(true); }}>
                   <Plus size={14} />
                   {vi ? "Tạo phiên bản bộ quy tắc" : "Neue Regelversion"}
                 </button>
-              </div>
-            )}
+              )}
+            </div>
             <div className="ui-table-card">
               <div className="ui-table-scroll">
                 <table className="ui-table">
@@ -415,8 +422,8 @@ export function GovernanceView({
           </div>
         ) : activeTab === "audit" ? (
           <div className="space-y-3">
-            <div className="flex flex-wrap gap-2">
-              <select value={auditCat} onChange={(e) => setAuditCat(e.target.value)}>
+            <div className="flex flex-wrap items-center gap-2">
+              <select value={auditCat} onChange={(e) => setAuditCat(e.target.value)} className="ui-select">
                 <option value="">{vi ? "Tất cả phân nhóm" : "Alle Kategorien"}</option>
                 <option value="PAYROLL">{vi ? "Bảng lương & SEPA & Khai báo" : "Entgelt & SEPA"}</option>
                 <option value="CONFIGURATION">{vi ? "Cấu hình quy tắc & Ngôn ngữ" : "Konfiguration"}</option>
@@ -424,7 +431,17 @@ export function GovernanceView({
                 <option value="RETENTION">{vi ? "Lưu trữ & Xóa dữ liệu" : "Aufbewahrung"}</option>
                 <option value="INTEGRATION">{vi ? "Tích hợp" : "Schnittstellen"}</option>
               </select>
-              <input type="text" placeholder={vi ? "Tìm theo người dùng, hành động..." : "Suchen..."} value={auditQuery} onChange={(e) => setAuditQuery(e.target.value)} />
+              <div className="relative flex items-center">
+                <Search size={15} className="absolute left-3 pointer-events-none" style={{ color: "var(--muted)" }} aria-hidden="true" />
+                <input
+                  type="search"
+                  className="ui-input pl-9 w-80 max-w-full"
+                  placeholder={vi ? "Tìm theo người dùng, hành động..." : "Suchen..."}
+                  aria-label={vi ? "Tìm theo người dùng, hành động" : "Audit-Protokoll suchen"}
+                  value={auditQuery}
+                  onChange={(e) => setAuditQuery(e.target.value)}
+                />
+              </div>
               <button type="button" className="ui-btn ui-btn-secondary" disabled={busy} onClick={refreshAudit}>
                 {vi ? "Lọc nhật ký" : "Filtern"}
               </button>
@@ -552,7 +569,7 @@ export function GovernanceView({
                       </td>
                       <td>
                         {overview?.canManageRetention && (
-                          <div className="flex flex-wrap gap-1.5">
+                          <div className="flex flex-wrap gap-1.5 justify-center">
                             <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" onClick={() => { setRetEditTarget(p); setRetMonths(String(p.retentionMonths ?? 24)); setRetMethod(p.deletionMethod); }}>
                               {vi ? "Sửa hạn" : "Frist"}
                             </button>
@@ -787,6 +804,8 @@ export function GovernanceView({
         <form onSubmit={async (e) => {
           e.preventDefault();
           if (!retEditTarget) return;
+          const validationErr = findFormValidationError(e.currentTarget, vi);
+          if (validationErr) return setFormError(validationErr);
           setBusy(true);
           try {
             await updateRetentionPolicy(retEditTarget.retentionPolicyId, { retentionMonths: Number(retMonths), deletionMethod: retMethod, approvalStatus: "APPROVED" });
@@ -817,6 +836,8 @@ export function GovernanceView({
         <form onSubmit={async (e) => {
           e.preventDefault();
           if (!holdTarget) return;
+          const validationErr = findFormValidationError(e.currentTarget, vi);
+          if (validationErr) return setFormError(validationErr);
           setBusy(true);
           try {
             await toggleLegalHold(holdTarget.retentionPolicyId, true, holdReason);
@@ -846,6 +867,8 @@ export function GovernanceView({
         <form onSubmit={async (e) => {
           e.preventDefault();
           if (!locTarget) return;
+          const validationErr = findFormValidationError(e.currentTarget, vi);
+          if (validationErr) return setFormError(validationErr);
           setBusy(true);
           try {
             await saveLocalizationResource({

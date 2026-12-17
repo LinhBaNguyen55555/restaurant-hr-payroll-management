@@ -7,11 +7,18 @@ import { BiometricConsentAndEnrollCard } from "../components/pwa-clockin";
 import {
   api,
   approveBiometricProfile,
+  deleteMyPasskey,
   enrollFaceSamples,
+  eraseMyPasskeys,
   getMyBiometricProfile,
   getMyChangeRequests,
+  getMyPasskeyStatus,
+  getPasskeyAssertionOptions,
+  getPasskeyRegistrationOptions,
   listBiometricProfiles,
   updateBiometricConsent,
+  updatePasskeyConsent,
+  verifyPasskeyRegistration,
   type Branch,
 } from "../lib/api";
 import { detectSingleFaceFrame, hasLivenessMotion, loadFaceModels } from "../lib/face-biometrics";
@@ -26,6 +33,13 @@ vi.mock("../lib/api", async (original) => ({
   enrollFaceSamples: vi.fn(),
   listBiometricProfiles: vi.fn(),
   approveBiometricProfile: vi.fn(),
+  getMyPasskeyStatus: vi.fn(),
+  updatePasskeyConsent: vi.fn(),
+  getPasskeyRegistrationOptions: vi.fn(),
+  verifyPasskeyRegistration: vi.fn(),
+  getPasskeyAssertionOptions: vi.fn(),
+  deleteMyPasskey: vi.fn(),
+  eraseMyPasskeys: vi.fn(),
 }));
 
 vi.mock("../lib/face-biometrics", () => ({
@@ -361,6 +375,7 @@ describe("Employee PWA Face Recognition & GPS Geofencing", () => {
       reviewedAtUtc: null,
       reviewNotes: null,
     });
+    vi.mocked(getMyChangeRequests).mockResolvedValue([]);
     vi.mocked(captureGpsPosition).mockResolvedValue({
       ok: true,
       latitude: 48.7785,
@@ -395,5 +410,243 @@ describe("Employee PWA Face Recognition & GPS Geofencing", () => {
         expect.objectContaining({ isOfflineSync: true, latitude: 48.7785 }),
       );
     });
+  });
+
+  it("handles optional Device Passkey (Face ID / Fingerprint) consent, enrollment, assertion clock-in, and erasure", async () => {
+    const createMock = vi.fn().mockResolvedValue({
+      rawId: new Uint8Array([1, 2, 3, 4]).buffer,
+      response: {
+        clientDataJSON: new TextEncoder().encode('{"type":"webauthn.create"}').buffer,
+        attestationObject: new Uint8Array([9, 8, 7]).buffer,
+        getPublicKey: () => new Uint8Array([5, 6]).buffer,
+        getPublicKeyAlgorithm: () => -7,
+        getTransports: () => ["internal"],
+      },
+    });
+    const getMock = vi.fn().mockResolvedValue({
+      rawId: new Uint8Array([1, 2, 3, 4]).buffer,
+      response: {
+        clientDataJSON: new TextEncoder().encode('{"type":"webauthn.get"}').buffer,
+        authenticatorData: new Uint8Array(37).buffer,
+        signature: new Uint8Array([42, 43]).buffer,
+      },
+    });
+    Object.defineProperty(window, "PublicKeyCredential", {
+      configurable: true,
+      value: { isUserVerifyingPlatformAuthenticatorAvailable: vi.fn().mockResolvedValue(true) },
+    });
+    Object.defineProperty(navigator, "credentials", {
+      configurable: true,
+      value: { create: createMock, get: getMock },
+    });
+
+    vi.mocked(getMyBiometricProfile).mockResolvedValue({
+      employeeId: 10,
+      employeeName: "Emma Schneider",
+      employeeCode: "AT-001",
+      branchId: "branch-1",
+      branchName: "Atelier Stuttgart",
+      status: "NOT_ENROLLED",
+      consentGranted: false,
+      consentVersion: null,
+      consentGrantedAtUtc: null,
+      consentRevokedAtUtc: null,
+      sampleCount: 0,
+      enrolledAtUtc: null,
+      reviewedByUserId: null,
+      reviewedAtUtc: null,
+      reviewNotes: null,
+    });
+    vi.mocked(getMyPasskeyStatus).mockResolvedValue({
+      employeeId: 10,
+      optInConsentGranted: false,
+      consentVersion: null,
+      consentGrantedAtUtc: null,
+      consentRevokedAtUtc: null,
+      credentialCount: 0,
+      currentDomainCredentialCount: 0,
+      currentRpId: "localhost",
+      rpIdCompatible: true,
+      activeCredentials: [],
+    });
+    vi.mocked(updatePasskeyConsent).mockResolvedValue({
+      employeeId: 10,
+      optInConsentGranted: true,
+      consentVersion: "WEBAUTHN_DEVICE_OPTIN_2026_V1",
+      consentGrantedAtUtc: "2026-12-16T10:00:00Z",
+      consentRevokedAtUtc: null,
+      credentialCount: 0,
+      currentDomainCredentialCount: 0,
+      currentRpId: "localhost",
+      rpIdCompatible: true,
+      activeCredentials: [],
+    });
+    vi.mocked(getPasskeyRegistrationOptions).mockResolvedValue({
+      challengeId: "reg-ch-1",
+      challenge: "AQIDBA",
+      rpId: "localhost",
+      rpName: "Atelier HR & Payroll",
+      origin: "http://localhost:3000",
+      user: { id: "ZW1wOjEw", name: "employee@atelier.local", displayName: "Emma Schneider" },
+      excludeCredentials: [],
+      timeoutMs: 60000,
+    });
+    vi.mocked(verifyPasskeyRegistration).mockResolvedValue({
+      employeeId: 10,
+      optInConsentGranted: true,
+      consentVersion: "WEBAUTHN_DEVICE_OPTIN_2026_V1",
+      consentGrantedAtUtc: "2026-12-16T10:00:00Z",
+      consentRevokedAtUtc: null,
+      credentialCount: 1,
+      currentDomainCredentialCount: 1,
+      currentRpId: "localhost",
+      rpIdCompatible: true,
+      activeCredentials: [
+        {
+          id: 99,
+          credentialId: "AQIDBA",
+          rpId: "localhost",
+          deviceLabel: "iPhone · Face ID / Touch ID",
+          createdAtUtc: "2026-12-16T10:01:00Z",
+          lastUsedAtUtc: null,
+        },
+      ],
+    });
+    vi.mocked(eraseMyPasskeys).mockResolvedValue({
+      employeeId: 10,
+      optInConsentGranted: false,
+      consentVersion: "WEBAUTHN_DEVICE_OPTIN_2026_V1",
+      consentGrantedAtUtc: "2026-12-16T10:00:00Z",
+      consentRevokedAtUtc: "2026-12-16T10:05:00Z",
+      credentialCount: 0,
+      currentDomainCredentialCount: 0,
+      currentRpId: "localhost",
+      rpIdCompatible: true,
+      activeCredentials: [],
+    });
+
+    const u = userEvent.setup();
+    const { unmount } = render(<BiometricConsentAndEnrollCard />);
+
+    // Must never auto-prompt WebAuthn before explicit opt-in consent
+    const consentCheckbox = await screen.findByRole("checkbox");
+    expect(createMock).not.toHaveBeenCalled();
+
+    await u.click(consentCheckbox);
+    const optInBtn = await screen.findByRole("button", { name: /Tôi đồng ý bật Face ID|Face ID \/ Fingerabdruck aktivieren/i });
+    await u.click(optInBtn);
+    await waitFor(() => expect(updatePasskeyConsent).toHaveBeenCalledWith(true));
+
+    const registerBtn = await screen.findByRole("button", { name: /Đăng ký Face ID \/ Vân tay cho thiết bị|Dieses Gerät jetzt registrieren/i });
+    await u.click(registerBtn);
+    await waitFor(() => expect(verifyPasskeyRegistration).toHaveBeenCalledWith(expect.objectContaining({
+      challengeId: "reg-ch-1",
+      credentialId: "AQIDBA",
+    })));
+    expect(await screen.findByText("iPhone · Face ID / Touch ID")).toBeTruthy();
+
+    // Two-step inline erase (no window.confirm)
+    const eraseBtn = await screen.findByRole("button", { name: /Tắt & xóa khóa thiết bị|Deaktivieren & löschen/i });
+    await u.click(eraseBtn);
+    const confirmEraseBtn = await screen.findByRole("button", { name: /Xác nhận tắt & xóa|Wirklich löschen/i });
+    await u.click(confirmEraseBtn);
+    await waitFor(() => expect(eraseMyPasskeys).toHaveBeenCalledTimes(1));
+    unmount();
+
+    // Now test Passkey clock-in inside AttendanceView modal
+    vi.mocked(getMyPasskeyStatus).mockResolvedValue({
+      employeeId: 10,
+      optInConsentGranted: true,
+      consentVersion: "WEBAUTHN_DEVICE_OPTIN_2026_V1",
+      consentGrantedAtUtc: "2026-12-16T10:00:00Z",
+      consentRevokedAtUtc: null,
+      credentialCount: 1,
+      currentDomainCredentialCount: 1,
+      currentRpId: "localhost",
+      rpIdCompatible: true,
+      activeCredentials: [
+        {
+          id: 99,
+          credentialId: "AQIDBA",
+          rpId: "localhost",
+          deviceLabel: "iPhone · Face ID / Touch ID",
+          createdAtUtc: "2026-12-16T10:01:00Z",
+          lastUsedAtUtc: null,
+        },
+      ],
+    });
+    vi.mocked(getPasskeyAssertionOptions).mockResolvedValue({
+      challengeId: "assert-ch-1",
+      challenge: "AQIDBA",
+      rpId: "localhost",
+      origin: "http://localhost:3000",
+      allowCredentials: [{ id: "AQIDBA", type: "public-key", transports: ["internal"] }],
+      userVerification: "required",
+      timeoutMs: 60000,
+    });
+    vi.mocked(getMyChangeRequests).mockResolvedValue([]);
+    vi.mocked(captureGpsPosition).mockResolvedValue({
+      ok: true,
+      latitude: 48.7785,
+      longitude: 9.1801,
+      accuracyMeters: 10,
+    });
+    vi.mocked(api).mockImplementation(async (path: string) => {
+      if (path.startsWith("/attendance/status")) {
+        return {
+          isCheckedIn: false,
+          isOnBreak: false,
+          timesheetId: null,
+          employeeId: 10,
+          employeeName: "Emma Schneider",
+          actualStartUtc: null,
+          breakStartUtc: null,
+          currentBreakMinutes: 0,
+          workedMinutes: 0,
+          currentShiftId: null,
+          shiftInfo: null,
+          faceProfileStatus: "NOT_ENROLLED",
+          geofenceTarget: {
+            branchId: "branch-1",
+            branchName: "Atelier Stuttgart",
+            workLocationId: null,
+            locationName: null,
+            latitude: 48.7784,
+            longitude: 9.18,
+            radiusMeters: 150,
+            mode: "WARN_ONLY",
+          },
+        };
+      }
+      if (path === "/attendance/check-in") return { timesheetId: 501 };
+      return [];
+    });
+
+    render(<AttendanceView branches={[branch]} canManage={false} selfEmployeeId={10} />);
+    const checkInBtn = await screen.findByRole("button", { name: /Gesichts- & GPS-Check-in|Vào ca \(khuôn mặt & GPS\)/i });
+    await u.click(checkInBtn);
+
+    // Wait for modal to detect Passkey mode, confirm OS prompt not triggered until user clicks
+    await screen.findByRole("button", { name: /Quét Face ID \/ Vân tay ngay|Jetzt mit Face ID/i });
+    expect(getMock).not.toHaveBeenCalled();
+
+    const confirmBtn = await screen.findByRole("button", { name: /Einstempeln bestätigen|Xác nhận vào ca/ });
+    await u.click(confirmBtn);
+
+    await waitFor(() =>
+      expect(api).toHaveBeenCalledWith(
+        "/attendance/check-in",
+        "POST",
+        expect.objectContaining({
+          latitude: 48.7785,
+          longitude: 9.1801,
+          passkeyVerification: expect.objectContaining({
+            challengeId: "assert-ch-1",
+            credentialId: "AQIDBA",
+          }),
+        }),
+      ),
+    );
+    expect(deleteMyPasskey).not.toHaveBeenCalled();
   });
 });
