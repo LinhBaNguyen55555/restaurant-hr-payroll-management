@@ -2054,6 +2054,41 @@ class PlatformIntegrationTests {
         )))
     ).andExpect(status().isOk());
 
+    // WorkLocations inherited branch geofence (100m, STRICT) cleanly
+    mvc.perform(get("/api/v1/attendance/status").session(empSession))
+      .andExpect(status().isOk())
+      .andExpect(jsonPath("$.geofenceTarget.radiusMeters").value(100))
+      .andExpect(jsonPath("$.geofenceTarget.mode").value("STRICT"));
+
+    // Explicit syncLocationsGeofence=true syncs even drifted WorkLocations to 500m STRICT, then 100m STRICT
+    stuttgart = db.get(Branch.class, stuttgart.id);
+    mvc.perform(
+      put("/api/v1/org/branches/" + stuttgart.id)
+        .session(adminSession)
+        .with(csrf())
+        .contentType("application/json")
+        .content(body(Map.ofEntries(
+          Map.entry("code", stuttgart.code),
+          Map.entry("name", stuttgart.name),
+          Map.entry("legalEntityId", stuttgart.legalEntityId),
+          Map.entry("city", stuttgart.city),
+          Map.entry("address", stuttgart.address),
+          Map.entry("stateCode", stuttgart.stateCode),
+          Map.entry("timezone", stuttgart.timezone),
+          Map.entry("active", true),
+          Map.entry("version", stuttgart.version),
+          Map.entry("latitude", 48.7784),
+          Map.entry("longitude", 9.1800),
+          Map.entry("geofenceRadiusMeters", 500),
+          Map.entry("geofenceMode", "STRICT"),
+          Map.entry("syncLocationsGeofence", true)
+        )))
+    ).andExpect(status().isOk());
+    mvc.perform(get("/api/v1/attendance/status").session(empSession))
+      .andExpect(status().isOk())
+      .andExpect(jsonPath("$.geofenceTarget.radiusMeters").value(500))
+      .andExpect(jsonPath("$.geofenceTarget.mode").value("STRICT"));
+
     mvc.perform(submit("/api/v1/attendance/check-in", kitchenSession, Map.of(
       "source", "PWA_MOBILE",
       "clientRequestId", "pwa-strict-" + UUID.randomUUID(),
@@ -2915,5 +2950,305 @@ class PlatformIntegrationTests {
     assertEquals(1, createdRec.size());
     assertTrue(Instant.parse(createdRec.get(0).get("plannedEndUtc").asString())
       .isAfter(Instant.parse(createdRec.get(0).get("plannedStartUtc").asString())));
+  }
+
+  @Test
+  void busyScheduleCrudRoleConstraintsAndSchedulingIntegration() throws Exception {
+    MockHttpSession empSession = login("employee@atelier.local");
+    MockHttpSession kitchenSession = login("kitchen@atelier.local");
+    MockHttpSession managerSession = login("manager@atelier.local");
+    MockHttpSession hrSession = login("hr@atelier.local");
+    enroll(hrSession);
+
+    var stuttgart = demoBranch("STR-01");
+    var munich = demoBranch("MUC-05");
+    long empId = db.all(EmployeeEntity.class).stream()
+      .filter(e -> "employee@atelier.local".equals(e.email)).findFirst().orElseThrow().employeeId;
+    long kitchenId = db.all(EmployeeEntity.class).stream()
+      .filter(e -> "kitchen@atelier.local".equals(e.email)).findFirst().orElseThrow().employeeId;
+
+    LocalDate futureMonday = LocalDate.now(ZoneId.of("Europe/Berlin"))
+      .with(java.time.temporal.TemporalAdjusters.next(DayOfWeek.MONDAY)).plusWeeks(7);
+    LocalDate yesterday = LocalDate.now(ZoneId.of("Europe/Berlin")).minusDays(1);
+
+    // 1. Employee cannot register past dates or view another employee's busy list
+    mvc.perform(submit("/api/v1/scheduling/busy-schedules", empSession, Map.of(
+      "employeeId", empId,
+      "scheduleKind", "ONE_TIME",
+      "startDate", yesterday.toString(),
+      "isAllDay", true,
+      "priorityLevel", "HARD",
+      "reason", "Quá khứ không hợp lệ"
+    ))).andExpect(status().isBadRequest());
+
+    mvc.perform(get("/api/v1/scheduling/busy-schedules/my").session(empSession).param("employeeId", String.valueOf(kitchenId)))
+      .andExpect(status().isForbidden());
+
+    // 2. Employee cannot create a busy schedule under another employee's ID; Manager cannot create under employee's ID either
+    mvc.perform(submit("/api/v1/scheduling/busy-schedules", managerSession, Map.of(
+      "employeeId", empId,
+      "scheduleKind", "ONE_TIME",
+      "startDate", futureMonday.toString(),
+      "isAllDay", false,
+      "localStartTime", "09:00",
+      "localEndTime", "15:00",
+      "priorityLevel", "HARD",
+      "reason", "Quản lý không được tạo thay"
+    ))).andExpect(status().isForbidden());
+
+    // 3. Employee creates ONE_TIME HARD + RECURRING_WEEKDAY PREFERRED busy schedules
+    var hardBusy = okJson(submit("/api/v1/scheduling/busy-schedules", empSession, Map.of(
+      "employeeId", empId,
+      "scheduleKind", "ONE_TIME",
+      "startDate", futureMonday.toString(),
+      "endDate", futureMonday.toString(),
+      "isAllDay", false,
+      "localStartTime", "09:00",
+      "localEndTime", "15:00",
+      "priorityLevel", "HARD",
+      "reason", "Lịch thi học kỳ buổi sáng"
+    )));
+    long hardBusyId = hardBusy.get("busyId").asLong();
+    assertEquals("PENDING_REVIEW", hardBusy.get("reviewStatus").asString());
+
+    var prefBusy = okJson(submit("/api/v1/scheduling/busy-schedules", empSession, Map.of(
+      "scheduleKind", "RECURRING_WEEKDAY",
+      "startDate", futureMonday.toString(),
+      "dayOfWeek", 3,
+      "isAllDay", false,
+      "localStartTime", "18:00",
+      "localEndTime", "22:00",
+      "priorityLevel", "PREFERRED",
+      "reason", "Ưu tiên học ngoại ngữ tối thứ 4"
+    )));
+    long prefBusyId = prefBusy.get("busyId").asLong();
+
+    // Overlapping self busy registration must fail with 409 Conflict
+    mvc.perform(submit("/api/v1/scheduling/busy-schedules", empSession, Map.of(
+      "scheduleKind", "ONE_TIME",
+      "startDate", futureMonday.toString(),
+      "isAllDay", false,
+      "localStartTime", "11:00",
+      "localEndTime", "16:00",
+      "priorityLevel", "PREFERRED",
+      "reason", "Trùng lịch cũ"
+    ))).andExpect(status().isConflict());
+
+    // 4. Manager cannot alter or delete an employee's busy declaration
+    mvc.perform(
+      put("/api/v1/scheduling/busy-schedules/" + hardBusyId)
+        .session(managerSession)
+        .with(csrf())
+        .contentType("application/json")
+        .content(body(Map.of(
+          "scheduleKind", "ONE_TIME",
+          "startDate", futureMonday.toString(),
+          "isAllDay", false,
+          "localStartTime", "09:00",
+          "localEndTime", "12:00",
+          "priorityLevel", "PREFERRED",
+          "reason", "Sửa trái phép"
+        )))
+    ).andExpect(status().isForbidden());
+    mvc.perform(delete("/api/v1/scheduling/busy-schedules/" + hardBusyId).session(managerSession).with(csrf()))
+      .andExpect(status().isForbidden());
+
+    // 5. Branch scope enforcement: Employee blocked from /branch; Manager of STR-01 blocked from MUC-05
+    mvc.perform(get("/api/v1/scheduling/busy-schedules/branch").session(empSession).param("branchId", stuttgart.id))
+      .andExpect(status().isForbidden());
+    mvc.perform(get("/api/v1/scheduling/busy-schedules/branch").session(managerSession).param("branchId", munich.id))
+      .andExpect(status().isForbidden());
+
+    var branchBusy = okJson(
+      get("/api/v1/scheduling/busy-schedules/branch")
+        .session(managerSession)
+        .param("branchId", stuttgart.id)
+        .param("from", futureMonday.toString())
+        .param("to", futureMonday.plusDays(6).toString())
+    );
+    assertEquals(2, branchBusy.size());
+
+    // 6. Availability endpoint ranks free staff first and marks HARD busy staff
+    Instant monStart = futureMonday.atTime(10, 0).atZone(ZoneId.of("Europe/Berlin")).toInstant();
+    Instant monEnd = futureMonday.atTime(14, 0).atZone(ZoneId.of("Europe/Berlin")).toInstant();
+    var availability = okJson(
+      get("/api/v1/scheduling/busy-schedules/availability")
+        .session(managerSession)
+        .param("branchId", stuttgart.id)
+        .param("start", monStart.toString())
+        .param("end", monEnd.toString())
+    );
+    assertTrue(availability.size() >= 2);
+    String empStatus = "";
+    String kitchenStatus = "";
+    for (int i = 0; i < availability.size(); i++) {
+      long id = availability.get(i).get("employeeId").asLong();
+      if (id == empId) empStatus = availability.get(i).get("availabilityStatus").asString();
+      if (id == kitchenId) kitchenStatus = availability.get(i).get("availabilityStatus").asString();
+    }
+    assertEquals("BUSY_HARD", empStatus);
+    assertEquals("AVAILABLE", kitchenStatus);
+
+    // 7. Shift creation & open-shift claim blocked for employee during HARD busy slot, succeeds for free kitchen colleague
+    mvc.perform(submit("/api/v1/scheduling/shifts", managerSession, Map.of(
+      "branchId", stuttgart.id,
+      "employeeId", empId,
+      "start", monStart.toString(),
+      "end", monEnd.toString(),
+      "breakMinutes", 0
+    ))).andExpect(status().isBadRequest());
+
+    var openMonShift = okJson(submit("/api/v1/scheduling/shifts", managerSession, Map.of(
+      "branchId", stuttgart.id,
+      "start", monStart.toString(),
+      "end", monEnd.toString(),
+      "breakMinutes", 0
+    )));
+    long monOpenId = openMonShift.get("shiftId").asLong();
+    mvc.perform(submit("/api/v1/scheduling/open-shifts/" + monOpenId + "/claim", empSession, Map.of("note", "Xin nhận")))
+      .andExpect(status().isConflict());
+    mvc.perform(submit("/api/v1/scheduling/open-shifts/" + monOpenId + "/claim", kitchenSession, Map.of("note", "Tôi nhận ca")))
+      .andExpect(status().isOk());
+
+    // 8. Scheduling against PREFERRED busy slot succeeds with a WARNING visible on /scheduling/check
+    Instant wedStart = futureMonday.plusDays(2).atTime(17, 0).atZone(ZoneId.of("Europe/Berlin")).toInstant();
+    Instant wedEnd = futureMonday.plusDays(2).atTime(21, 0).atZone(ZoneId.of("Europe/Berlin")).toInstant();
+    mvc.perform(submit("/api/v1/scheduling/shifts", managerSession, Map.of(
+      "branchId", stuttgart.id,
+      "employeeId", empId,
+      "start", wedStart.toString(),
+      "end", wedEnd.toString(),
+      "breakMinutes", 0
+    ))).andExpect(status().isOk());
+    var checkWed = okJson(submit("/api/v1/scheduling/check", managerSession, Map.of(
+      "branchId", stuttgart.id,
+      "start", futureMonday.plusDays(2).atStartOfDay(ZoneId.of("Europe/Berlin")).toInstant().toString(),
+      "end", futureMonday.plusDays(3).atStartOfDay(ZoneId.of("Europe/Berlin")).toInstant().toString()
+    )));
+    assertTrue(checkWed.get("warningCount").asInt() >= 1);
+
+    // 9. Role hierarchy constraint on Review: Manager CANNOT decline HARD (403), CAN decline PREFERRED (with note >=5 chars) & CAN acknowledge HARD
+    mvc.perform(submit("/api/v1/scheduling/busy-schedules/" + hardBusyId + "/review", managerSession, Map.of(
+      "decision", "DECLINED",
+      "reviewNote", "Quản lý thử từ chối mức bắt buộc"
+    ))).andExpect(status().isForbidden());
+
+    var ackRes = okJson(submit("/api/v1/scheduling/busy-schedules/" + hardBusyId + "/review", managerSession, Map.of(
+      "decision", "ACKNOWLEDGED",
+      "reviewNote", "Đã ghi nhận lịch thi"
+    )));
+    assertEquals("ACKNOWLEDGED", ackRes.get("reviewStatus").asString());
+
+    mvc.perform(submit("/api/v1/scheduling/busy-schedules/" + prefBusyId + "/review", managerSession, Map.of(
+      "decision", "DECLINED",
+      "reviewNote", "ngắn"
+    ))).andExpect(status().isBadRequest());
+
+    mvc.perform(submit("/api/v1/scheduling/busy-schedules/" + prefBusyId + "/review", managerSession, Map.of(
+      "decision", "DECLINED",
+      "reviewNote", "Thiếu nhân sự tối thứ 4 nên không đáp ứng được"
+    ))).andExpect(status().isOk());
+
+    // HR_OFFICER (has compliance.signoff) CAN decline HARD with mandatory reason >= 5 chars
+    mvc.perform(submit("/api/v1/scheduling/busy-schedules/" + hardBusyId + "/review", hrSession, Map.of(
+      "decision", "DECLINED",
+      "reviewNote", "Đã thỏa thuận điều chỉnh khung thi trực tuyến"
+    ))).andExpect(status().isOk());
+
+    // Employee cancels their own preference busy schedule cleanly (and cannot cancel twice -> 409)
+    mvc.perform(delete("/api/v1/scheduling/busy-schedules/" + prefBusyId).session(empSession).with(csrf()))
+      .andExpect(status().isOk());
+    mvc.perform(delete("/api/v1/scheduling/busy-schedules/" + prefBusyId).session(empSession).with(csrf()))
+      .andExpect(status().isConflict());
+  }
+
+  @Test
+  void busyScheduleRoleBoundariesAndSelfReviewSodAndPublishedGuardWork() throws Exception {
+    MockHttpSession adminSession = admin();
+    MockHttpSession managerSession = login("manager@atelier.local");
+    MockHttpSession empSession = login("employee@atelier.local");
+    var stuttgart = demoBranch("STR-01");
+
+    // 1. Unrelated roles (AUDITOR, PAYROLL_OFFICER) must get 403 on all busy schedule endpoints
+    mvc.perform(submit("/api/v1/iam/users", adminSession, Map.of(
+      "name", "Kiểm toán viên",
+      "email", "auditor.busytest@atelier.local",
+      "password", "Atelier!2026Demo",
+      "roles", List.of("AUDITOR"),
+      "legalEntityIds", List.of(stuttgart.legalEntityId),
+      "branchIds", List.of(stuttgart.id),
+      "active", true,
+      "version", 0
+    ))).andExpect(status().isOk());
+    MockHttpSession auditorSession = login("auditor.busytest@atelier.local");
+    enroll(auditorSession);
+    mvc.perform(get("/api/v1/scheduling/busy-schedules/my").session(auditorSession)).andExpect(status().isForbidden());
+    mvc.perform(get("/api/v1/scheduling/busy-schedules/branch").session(auditorSession).param("branchId", stuttgart.id))
+      .andExpect(status().isForbidden());
+
+    // 2. Published shift protection: employee cannot register HARD busy colliding with an already PUBLISHED shift
+    long empId = db.all(EmployeeEntity.class).stream()
+      .filter(e -> "employee@atelier.local".equals(e.email)).findFirst().orElseThrow().employeeId;
+    LocalDate nextFri = LocalDate.now(ZoneId.of("Europe/Berlin"))
+      .with(java.time.temporal.TemporalAdjusters.next(DayOfWeek.FRIDAY)).plusWeeks(8);
+    mvc.perform(submit("/api/v1/scheduling/shifts", managerSession, Map.of(
+      "branchId", stuttgart.id,
+      "employeeId", empId,
+      "start", nextFri.atTime(12, 0).atZone(ZoneId.of("Europe/Berlin")).toInstant().toString(),
+      "end", nextFri.atTime(19, 0).atZone(ZoneId.of("Europe/Berlin")).toInstant().toString(),
+      "breakMinutes", 30
+    ))).andExpect(status().isOk());
+    mvc.perform(submit("/api/v1/scheduling/publish", managerSession, Map.of(
+      "branchId", stuttgart.id,
+      "start", nextFri.atStartOfDay(ZoneId.of("Europe/Berlin")).toInstant().toString(),
+      "end", nextFri.plusDays(1).atStartOfDay(ZoneId.of("Europe/Berlin")).toInstant().toString()
+    ))).andExpect(status().isOk());
+
+    mvc.perform(submit("/api/v1/scheduling/busy-schedules", empSession, Map.of(
+      "scheduleKind", "ONE_TIME",
+      "startDate", nextFri.toString(),
+      "isAllDay", false,
+      "localStartTime", "14:00",
+      "localEndTime", "18:00",
+      "priorityLevel", "HARD",
+      "reason", "Trùng ca đã công bố"
+    ))).andExpect(status().isConflict());
+
+    // 3. SoD self-review prevention: a HR Officer who also has an active Employee profile cannot self-review their own busy schedule
+    EmployeeEntity hrEmp = new EmployeeEntity();
+    hrEmp.employeeCode = "HR-SOD-99";
+    hrEmp.legalEntityId = stuttgart.legalEntityId;
+    hrEmp.firstName = "Hanna";
+    hrEmp.lastName = "Richter";
+    hrEmp.displayName = "Hanna Richter";
+    hrEmp.email = "hr@atelier.local";
+    hrEmp.hireDate = LocalDate.of(2025, 1, 1);
+    hrEmp.employmentStatus = "ACTIVE";
+    db.save(hrEmp);
+    db.flush();
+
+    var hrAssign = new EmployeeAssignment();
+    hrAssign.employeeId = hrEmp.employeeId.toString();
+    hrAssign.branchId = stuttgart.id;
+    hrAssign.validFrom = LocalDate.of(2025, 1, 1);
+    hrAssign.kind = "HOME";
+    db.save(hrAssign);
+    db.flush();
+
+    MockHttpSession hrSession = login("hr@atelier.local");
+    enroll(hrSession);
+    var hrBusy = okJson(submit("/api/v1/scheduling/busy-schedules", hrSession, Map.of(
+      "scheduleKind", "ONE_TIME",
+      "startDate", nextFri.plusDays(3).toString(),
+      "isAllDay", true,
+      "priorityLevel", "PREFERRED",
+      "reason", "Lịch cá nhân của HR"
+    )));
+    long hrBusyId = hrBusy.get("busyId").asLong();
+
+    mvc.perform(submit("/api/v1/scheduling/busy-schedules/" + hrBusyId + "/review", hrSession, Map.of(
+      "decision", "ACKNOWLEDGED",
+      "reviewNote", "Tự duyệt trái quy định SoD"
+    ))).andExpect(status().isForbidden());
   }
 }

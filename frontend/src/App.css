@@ -2682,44 +2682,6 @@ table:not(.ui-table) td .row-button.table-identity {
   color: var(--muted);
   margin-top: 10px;
 }
-.demo-access {
-  border: 1px solid var(--line);
-  padding: 14px;
-  border-radius: 8px;
-  background: var(--surface-soft);
-  margin-top: 23px;
-}
-.demo-access > span {
-  font-size: 11px;
-  letter-spacing: 0.8px;
-  font-weight: 600;
-  color: var(--muted);
-  text-transform: uppercase;
-}
-.demo-access > div {
-  display: flex;
-  gap: 7px;
-  flex-wrap: wrap;
-  margin-top: 12px;
-}
-.demo-access button {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--surface);
-  padding: 8px 12px;
-  font-size: 12px;
-  font-weight: 500;
-}
-.demo-access small {
-  font-size: 12px;
-  color: var(--muted);
-  line-height: 1.5;
-  margin-top: 10px;
-  display: block;
-}
 .mfa-page {
   min-height: 100dvh;
   background: radial-gradient(ellipse at 50% 15%, var(--mint), var(--bg) 60%);

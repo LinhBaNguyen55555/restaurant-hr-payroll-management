@@ -43,19 +43,155 @@ import {
   assertPlatformPasskey,
   checkPlatformAuthenticatorAvailable,
   createPlatformPasskey,
+  detectInAppBrowser,
   isIpHostname,
   isPlatformPasskeySupported,
   isWebAuthnDomainCompatible,
 } from "../lib/webauthn";
+import { useI18n } from "../lib/i18n-data";
+import { useNotice } from "../lib/notice";
+import { Modal } from "./experience";
+import { ModalAlert, StatusBadge } from "./ui/ops-primitives";
 
 const safeGetPasskeyStatus = (): Promise<PasskeyStatus | null> =>
   typeof getMyPasskeyStatus === "function"
     ? Promise.resolve(getMyPasskeyStatus()).catch(() => null)
     : Promise.resolve(null);
-import { useI18n } from "../lib/i18n-data";
-import { useNotice } from "../lib/notice";
-import { Modal } from "./experience";
-import { ModalAlert, StatusBadge } from "./ui/ops-primitives";
+
+function IpWebAuthnAlert({ host, vi }: { host: string; vi: boolean }) {
+  return (
+    <div className="ui-alert ui-alert-warn text-xs flex flex-wrap items-center justify-between gap-2">
+      <div className="flex items-center gap-2">
+        <AlertTriangle size={15} className="shrink-0" />
+        <span>
+          {vi
+            ? `Đang truy cập qua IP (${host}). Face ID / Vân tay yêu cầu mở qua localhost hoặc liên kết HTTPS (đăng nhập lại 1 lần nếu vừa đổi địa chỉ).`
+            : `Aufruf über IP (${host}). WebAuthn erfordert localhost oder HTTPS.`}
+        </span>
+      </div>
+      {host === "127.0.0.1" && typeof window !== "undefined" && (
+        <button
+          type="button"
+          onClick={() => {
+            const next = new URL(window.location.href);
+            next.hostname = "localhost";
+            window.location.href = next.toString();
+          }}
+          className="ui-btn ui-btn-secondary ui-btn-sm"
+        >
+          {vi ? "Chuyển sang localhost" : "Auf localhost wechseln"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+const PASSKEY_PREFETCH_TTL_MS = 240_000;
+const PASSKEY_REFRESH_INTERVAL_MS = 210_000;
+
+function usePasskeyPrefetch(enabled: boolean, status: PasskeyStatus | null, allowAssert: boolean) {
+  const regRef = useRef<{ options: PasskeyCreationOptions; fetchedAt: number } | null>(null);
+  const assertRef = useRef<{ options: PasskeyAssertionOptions; fetchedAt: number } | null>(null);
+  const regInFlightRef = useRef(false);
+  const assertInFlightRef = useRef(false);
+  const mountedRef = useRef(true);
+  const [preparingReg, setPreparingReg] = useState(false);
+  const [preparingAssert, setPreparingAssert] = useState(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const prefetchFor = useCallback(
+    (pk: PasskeyStatus | null, force = false) => {
+      if (!enabled || !pk?.optInConsentGranted || !isWebAuthnDomainCompatible()) {
+        regRef.current = null;
+        assertRef.current = null;
+        if (mountedRef.current) {
+          setPreparingReg(false);
+          setPreparingAssert(false);
+        }
+        return;
+      }
+      if (allowAssert && (pk.currentDomainCredentialCount ?? 0) > 0) {
+        regRef.current = null;
+        if (typeof getPasskeyAssertionOptions !== "function") return;
+        const fresh = assertRef.current && Date.now() - assertRef.current.fetchedAt < PASSKEY_PREFETCH_TTL_MS;
+        if ((fresh && !force) || assertInFlightRef.current) return;
+        assertInFlightRef.current = true;
+        if (mountedRef.current) setPreparingAssert(true);
+        Promise.resolve(getPasskeyAssertionOptions())
+          .then((opts) => {
+            assertRef.current = { options: opts, fetchedAt: Date.now() };
+          })
+          .catch(() => {})
+          .finally(() => {
+            assertInFlightRef.current = false;
+            if (mountedRef.current) setPreparingAssert(false);
+          });
+      } else {
+        assertRef.current = null;
+        if (typeof getPasskeyRegistrationOptions !== "function") return;
+        const fresh = regRef.current && Date.now() - regRef.current.fetchedAt < PASSKEY_PREFETCH_TTL_MS;
+        if ((fresh && !force) || regInFlightRef.current) return;
+        regInFlightRef.current = true;
+        if (mountedRef.current) setPreparingReg(true);
+        Promise.resolve(getPasskeyRegistrationOptions())
+          .then((opts) => {
+            regRef.current = { options: opts, fetchedAt: Date.now() };
+          })
+          .catch(() => {})
+          .finally(() => {
+            regInFlightRef.current = false;
+            if (mountedRef.current) setPreparingReg(false);
+          });
+      }
+    },
+    [enabled, allowAssert],
+  );
+
+  const canPrefetch = enabled && Boolean(status?.optInConsentGranted) && isWebAuthnDomainCompatible();
+
+  useEffect(() => {
+    if (!canPrefetch || !status) {
+      regRef.current = null;
+      assertRef.current = null;
+      return;
+    }
+    prefetchFor(status);
+    const id = window.setInterval(() => prefetchFor(status, true), PASSKEY_REFRESH_INTERVAL_MS);
+    return () => window.clearInterval(id);
+  }, [canPrefetch, status, prefetchFor]);
+
+  const takeCachedRegOptions = useCallback((): PasskeyCreationOptions | null => {
+    const cached = regRef.current;
+    regRef.current = null;
+    if (cached && Date.now() - cached.fetchedAt < PASSKEY_PREFETCH_TTL_MS) {
+      return cached.options;
+    }
+    return null;
+  }, []);
+
+  const takeCachedAssertOptions = useCallback((): PasskeyAssertionOptions | null => {
+    const cached = assertRef.current;
+    assertRef.current = null;
+    if (cached && Date.now() - cached.fetchedAt < PASSKEY_PREFETCH_TTL_MS) {
+      return cached.options;
+    }
+    return null;
+  }, []);
+
+  return {
+    preparingReg: canPrefetch && preparingReg,
+    preparingAssert: canPrefetch && preparingAssert,
+    prefetchFor,
+    takeCachedRegOptions,
+    takeCachedAssertOptions,
+  };
+}
 
 export function PwaInstallBanner() {
   const { lang } = useI18n();
@@ -151,30 +287,16 @@ export function PwaFaceGpsModal({
   const [platformBioAvailable, setPlatformBioAvailable] = useState(false);
   const [passkeyAssertion, setPasskeyAssertion] = useState<PasskeyAssertionPayload | null>(null);
   const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const [passkeyModalError, setPasskeyModalError] = useState("");
   const [inlineOptInDismissed, setInlineOptInDismissed] = useState(false);
-  const preloadedRegOptsRef = useRef<{ options: PasskeyCreationOptions; fetchedAt: number } | null>(null);
-  const preloadedAssertOptsRef = useRef<{ options: PasskeyAssertionOptions; fetchedAt: number } | null>(null);
 
-  const prefetchModalPasskeyOptions = useCallback((pk: PasskeyStatus | null) => {
-    if (!pk?.optInConsentGranted || !isWebAuthnDomainCompatible()) {
-      preloadedRegOptsRef.current = null;
-      preloadedAssertOptsRef.current = null;
-      return;
-    }
-    if ((pk.currentDomainCredentialCount ?? 0) > 0 && typeof getPasskeyAssertionOptions === "function") {
-      Promise.resolve(getPasskeyAssertionOptions())
-        .then((opts) => {
-          preloadedAssertOptsRef.current = { options: opts, fetchedAt: Date.now() };
-        })
-        .catch(() => {});
-    } else if (typeof getPasskeyRegistrationOptions === "function") {
-      Promise.resolve(getPasskeyRegistrationOptions())
-        .then((opts) => {
-          preloadedRegOptsRef.current = { options: opts, fetchedAt: Date.now() };
-        })
-        .catch(() => {});
-    }
-  }, []);
+  const {
+    preparingReg,
+    preparingAssert,
+    prefetchFor: prefetchModalPasskeyOptions,
+    takeCachedRegOptions,
+    takeCachedAssertOptions,
+  } = usePasskeyPrefetch(open, passkeyStatus, true);
 
   const stopCamera = useCallback(() => {
     if (streamRef.current) {
@@ -208,13 +330,14 @@ export function PwaFaceGpsModal({
         if (!active) return;
         setPasskeyAssertion(null);
         setPasskeyBusy(false);
+        setPasskeyModalError("");
         setInlineOptInDismissed(false);
         setSubmitError("");
         setProfile(p);
         setPasskeyStatus(pk);
         setPlatformBioAvailable(platformOk);
         setProfileLoaded(true);
-        prefetchModalPasskeyOptions(pk);
+        prefetchModalPasskeyOptions(pk, true);
         const canUsePasskey =
           Boolean(pk?.optInConsentGranted) &&
           (pk?.currentDomainCredentialCount ?? 0) > 0 &&
@@ -332,6 +455,9 @@ export function PwaFaceGpsModal({
 
   const latestDescriptor = frames.length > 0 ? frames[frames.length - 1].descriptor : undefined;
   const domainCompatible = isWebAuthnDomainCompatible();
+  const currentHost = typeof window !== "undefined" ? window.location.hostname : "";
+  const isIpHost = isIpHostname(currentHost);
+  const inAppBrowser = detectInAppBrowser();
   const canUsePasskeyMode =
     Boolean(passkeyStatus?.optInConsentGranted) &&
     (passkeyStatus?.currentDomainCredentialCount ?? 0) > 0 &&
@@ -341,52 +467,57 @@ export function PwaFaceGpsModal({
   const runPasskeyVerification = async (): Promise<PasskeyAssertionPayload> => {
     setPasskeyBusy(true);
     setSubmitError("");
+    setPasskeyModalError("");
     try {
-      const cached = preloadedAssertOptsRef.current;
-      preloadedAssertOptsRef.current = null;
-      const options =
-        cached && Date.now() - cached.fetchedAt < 210_000
-          ? cached.options
-          : await getPasskeyAssertionOptions();
-      const assertion = await assertPlatformPasskey(options, vi);
+      const cached = takeCachedAssertOptions();
+      const assertion = cached
+        ? await assertPlatformPasskey(cached, vi)
+        : await assertPlatformPasskey(await getPasskeyAssertionOptions(), vi);
       setPasskeyAssertion(assertion);
       return assertion;
     } catch (e) {
-      prefetchModalPasskeyOptions(passkeyStatus);
+      prefetchModalPasskeyOptions(passkeyStatus, true);
       throw e;
     } finally {
       setPasskeyBusy(false);
     }
   };
 
-  const handleEnableAndEnrollPasskey = async () => {
+  const handleConsentPasskeyInModal = async () => {
     setPasskeyBusy(true);
     setSubmitError("");
+    setPasskeyModalError("");
     try {
-      if (!passkeyStatus?.optInConsentGranted) {
-        const consentUpdated = await updatePasskeyConsent(true);
-        setPasskeyStatus(consentUpdated);
-        prefetchModalPasskeyOptions(consentUpdated);
-      }
-      const cached = preloadedRegOptsRef.current;
-      preloadedRegOptsRef.current = null;
-      const regOpts =
-        cached && Date.now() - cached.fetchedAt < 210_000
-          ? cached.options
-          : await getPasskeyRegistrationOptions();
-      const regPayload = await createPlatformPasskey(regOpts, vi);
+      const consentUpdated = await updatePasskeyConsent(true);
+      setPasskeyStatus(consentUpdated);
+      prefetchModalPasskeyOptions(consentUpdated, true);
+    } catch (e) {
+      setPasskeyModalError((e as Error).message);
+    } finally {
+      setPasskeyBusy(false);
+    }
+  };
+
+  const handleEnrollModalPasskey = async () => {
+    setPasskeyBusy(true);
+    setSubmitError("");
+    setPasskeyModalError("");
+    try {
+      const cached = takeCachedRegOptions();
+      const regPayload = cached
+        ? await createPlatformPasskey(cached, vi, undefined, !platformBioAvailable)
+        : await createPlatformPasskey(await getPasskeyRegistrationOptions(), vi, undefined, !platformBioAvailable);
       const updated = await verifyPasskeyRegistration(regPayload);
       setPasskeyStatus(updated);
       setVerifyMode("PASSKEY");
       setPasskeyAssertion(null);
-      prefetchModalPasskeyOptions(updated);
+      prefetchModalPasskeyOptions(updated, true);
     } catch (e) {
-      setSubmitError((e as Error).message);
+      setPasskeyModalError((e as Error).message);
       const latest = await safeGetPasskeyStatus();
-      if (latest) {
-        setPasskeyStatus(latest);
-        prefetchModalPasskeyOptions(latest);
-      }
+      const nextStatus = latest ?? passkeyStatus;
+      if (latest) setPasskeyStatus(latest);
+      prefetchModalPasskeyOptions(nextStatus, true);
     } finally {
       setPasskeyBusy(false);
     }
@@ -394,6 +525,7 @@ export function PwaFaceGpsModal({
 
   const handleConfirm = async () => {
     setSubmitError("");
+    setPasskeyModalError("");
     try {
       let verifiedPasskey = passkeyAssertion;
       if (verifyMode === "PASSKEY" && !verifiedPasskey) {
@@ -421,7 +553,9 @@ export function PwaFaceGpsModal({
         source: "PWA_MOBILE",
       });
     } catch (e) {
-      setSubmitError((e as Error).message);
+      const msg = (e as Error).message;
+      if (verifyMode === "PASSKEY") setPasskeyModalError(msg);
+      setSubmitError(msg);
     }
   };
 
@@ -549,6 +683,7 @@ export function PwaFaceGpsModal({
 
           {verifyMode === "PASSKEY" && canUsePasskeyMode ? (
             <div className="space-y-2.5 text-xs">
+              <ModalAlert tone="danger" message={passkeyModalError} onDismiss={() => setPasskeyModalError("")} />
               <div
                 className="rounded-xl border p-3.5 flex flex-col items-center text-center gap-2.5"
                 style={{
@@ -590,16 +725,18 @@ export function PwaFaceGpsModal({
                     </p>
                     <button
                       type="button"
-                      disabled={busy || passkeyBusy}
+                      disabled={busy || passkeyBusy || preparingAssert}
                       onClick={() => {
-                        void runPasskeyVerification().catch((e) => setSubmitError((e as Error).message));
+                        void runPasskeyVerification().catch((e) => setPasskeyModalError((e as Error).message));
                       }}
                       className="ui-btn ui-btn-secondary ui-btn-sm"
                     >
                       <Fingerprint size={14} />
                       {passkeyBusy
                         ? (vi ? "Đang chờ xác thực..." : "Warte auf Gerät...")
-                        : (vi ? "Quét Face ID / Vân tay ngay" : "Jetzt mit Face ID / Touch ID prüfen")}
+                        : preparingAssert
+                          ? (vi ? "Đang chuẩn bị Face ID..." : "Bereite Face ID vor...")
+                          : (vi ? "Quét Face ID / Vân tay ngay" : "Jetzt mit Face ID / Touch ID prüfen")}
                     </button>
                   </>
                 )}
@@ -664,53 +801,82 @@ export function PwaFaceGpsModal({
 
           {profileLoaded &&
             !canUsePasskeyMode &&
+            isIpHost && <IpWebAuthnAlert host={currentHost} vi={vi} />}
+
+          {profileLoaded &&
+            !canUsePasskeyMode &&
             domainCompatible &&
-            platformBioAvailable &&
             !inlineOptInDismissed && (
-              <div
-                className="rounded-lg border p-2.5 text-xs flex flex-wrap items-center justify-between gap-2"
-                style={{ borderColor: "var(--line)", background: "var(--surface-soft)" }}
-              >
-                <div className="flex items-start gap-2 min-w-0 flex-1">
-                  <Fingerprint size={15} className="shrink-0 mt-0.5" style={{ color: "var(--ops-accent)" }} />
-                  <div>
-                    <div className="font-semibold text-[var(--ink)]">
-                      {passkeyStatus?.optInConsentGranted
-                        ? (vi ? "Đăng ký Face ID / Vân tay cho thiết bị này?" : "Passkey auf diesem Gerät registrieren?")
-                        : (vi ? "Dùng Face ID / Vân tay cho lần chấm công nhanh hơn?" : "Face ID / Touch ID für schnelles Stempeln aktivieren?")}
-                    </div>
-                    <div style={{ color: "var(--muted)" }}>
-                      {passkeyStatus?.optInConsentGranted
-                        ? (vi
-                            ? "Bạn đã bật tùy chọn này nhưng chưa gắn khóa trên thiết bị/tên miền hiện tại."
-                            : "Option ist aktiv, aber für diese URL ist noch kein Gerät registriert.")
-                        : (vi
-                            ? "Hoàn toàn tùy chọn — chỉ bật nếu bạn đồng ý. Dữ liệu sinh trắc giữ nguyên trong máy."
-                            : "Vollständig optional — biometrische Daten bleiben lokal im Gerät.")}
+              <div className="space-y-2">
+                <ModalAlert tone="danger" message={passkeyModalError} onDismiss={() => setPasskeyModalError("")} />
+                {inAppBrowser && (
+                  <div className="ui-alert ui-alert-warn text-xs">
+                    <AlertTriangle size={15} className="shrink-0" />
+                    <span>
+                      {vi
+                        ? `Bạn đang mở trong trình duyệt nội bộ của ${inAppBrowser}. Vui lòng chọn "Mở bằng Safari" hoặc "Mở bằng Chrome" để sử dụng Face ID / Vân tay.`
+                        : `In-App-Browser (${inAppBrowser}) erkannt. Bitte in Safari oder Chrome öffnen.`}
+                    </span>
+                  </div>
+                )}
+                <div
+                  className="rounded-lg border p-2.5 text-xs flex flex-wrap items-center justify-between gap-2"
+                  style={{ borderColor: "var(--line)", background: "var(--surface-soft)" }}
+                >
+                  <div className="flex items-start gap-2 min-w-0 flex-1">
+                    <Fingerprint size={15} className="shrink-0 mt-0.5" style={{ color: "var(--ops-accent)" }} />
+                    <div>
+                      <div className="font-semibold text-[var(--ink)]">
+                        {passkeyStatus?.optInConsentGranted
+                          ? (vi ? "Đăng ký Face ID / Vân tay cho thiết bị này?" : "Passkey auf diesem Gerät registrieren?")
+                          : (vi ? "Dùng Face ID / Vân tay cho lần chấm công nhanh hơn?" : "Face ID / Touch ID für schnelles Stempeln aktivieren?")}
+                      </div>
+                      <div style={{ color: "var(--muted)" }}>
+                        {passkeyStatus?.optInConsentGranted
+                          ? (vi
+                              ? "Đã bật tùy chọn. Chạm 'Đăng ký ngay' để mở hộp thoại Face ID / Vân tay trên liên kết này."
+                              : "Option aktiv. Auf 'Registrieren' tippen, um das Gerät zu verknüpfen.")
+                          : (vi
+                              ? "Hoàn toàn tùy chọn — chỉ bật nếu bạn đồng ý. Dữ liệu sinh trắc giữ nguyên trong máy."
+                              : "Vollständig optional — biometrische Daten bleiben lokal im Gerät.")}
+                      </div>
                     </div>
                   </div>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    disabled={busy || passkeyBusy}
-                    onClick={() => void handleEnableAndEnrollPasskey()}
-                    className="ui-btn ui-btn-secondary ui-btn-sm"
-                  >
-                    {passkeyBusy
-                      ? (vi ? "Đang bật..." : "Aktiviert...")
-                      : passkeyStatus?.optInConsentGranted
-                        ? (vi ? "Đăng ký ngay" : "Registrieren")
-                        : (vi ? "Đồng ý & bật" : "Zustimmen")}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy || passkeyBusy}
-                    onClick={() => setInlineOptInDismissed(true)}
-                    className="ui-btn ui-btn-secondary ui-btn-sm"
-                  >
-                    {vi ? "Không" : "Später"}
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {!passkeyStatus?.optInConsentGranted ? (
+                      <button
+                        type="button"
+                        disabled={busy || passkeyBusy}
+                        onClick={() => void handleConsentPasskeyInModal()}
+                        className="ui-btn ui-btn-secondary ui-btn-sm"
+                      >
+                        {passkeyBusy
+                          ? (vi ? "Đang bật..." : "Aktiviert...")
+                          : (vi ? "Đồng ý & bật" : "Zustimmen")}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busy || passkeyBusy || preparingReg}
+                        onClick={() => void handleEnrollModalPasskey()}
+                        className="ui-btn ui-btn-primary ui-btn-sm"
+                      >
+                        {passkeyBusy
+                          ? (vi ? "Đang xử lý..." : "Verarbeite...")
+                          : preparingReg
+                            ? (vi ? "Đang chuẩn bị..." : "Bereite vor...")
+                            : (vi ? "Đăng ký ngay" : "Registrieren")}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={busy || passkeyBusy}
+                      onClick={() => setInlineOptInDismissed(true)}
+                      className="ui-btn ui-btn-secondary ui-btn-sm"
+                    >
+                      {vi ? "Không" : "Später"}
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
@@ -727,6 +893,7 @@ export function PwaFaceGpsModal({
             busy ||
             passkeyBusy ||
             isStrictBlocked ||
+            (verifyMode === "PASSKEY" && !passkeyAssertion && preparingAssert) ||
             (verifyMode === "CAMERA" && canUseCameraMode && !livenessOk)
           }
           onClick={() => void handleConfirm()}
@@ -762,19 +929,14 @@ export function BiometricConsentAndEnrollCard() {
   const [passkeyBusy, setPasskeyBusy] = useState(false);
   const [passkeyAgree, setPasskeyAgree] = useState(false);
   const [confirmErasePasskeys, setConfirmErasePasskeys] = useState(false);
-  const preloadedRegOptsRef = useRef<{ options: PasskeyCreationOptions; fetchedAt: number } | null>(null);
+  const [platformBioAvailable, setPlatformBioAvailable] = useState(true);
+  const [platformChecked, setPlatformChecked] = useState(false);
 
-  const prefetchRegistrationOptions = useCallback((pk: PasskeyStatus | null) => {
-    if (!pk?.optInConsentGranted || !isWebAuthnDomainCompatible() || typeof getPasskeyRegistrationOptions !== "function") {
-      preloadedRegOptsRef.current = null;
-      return;
-    }
-    Promise.resolve(getPasskeyRegistrationOptions())
-      .then((opts) => {
-        preloadedRegOptsRef.current = { options: opts, fetchedAt: Date.now() };
-      })
-      .catch(() => {});
-  }, []);
+  const {
+    preparingReg,
+    prefetchFor: prefetchRegistrationOptions,
+    takeCachedRegOptions,
+  } = usePasskeyPrefetch(true, passkeyStatus, false);
 
   const stopCam = useCallback(() => {
     if (streamRef.current) {
@@ -785,12 +947,18 @@ export function BiometricConsentAndEnrollCard() {
 
   useEffect(() => {
     let active = true;
-    Promise.all([getMyBiometricProfile().catch(() => null), safeGetPasskeyStatus()])
-      .then(([p, pk]) => {
+    Promise.all([
+      getMyBiometricProfile().catch(() => null),
+      safeGetPasskeyStatus(),
+      checkPlatformAuthenticatorAvailable(),
+    ])
+      .then(([p, pk, platformOk]) => {
         if (active) {
           setProfile(p);
           setPasskeyStatus(pk);
-          prefetchRegistrationOptions(pk);
+          setPlatformBioAvailable(platformOk);
+          setPlatformChecked(true);
+          prefetchRegistrationOptions(pk, true);
         }
       })
       .finally(() => {
@@ -899,7 +1067,7 @@ export function BiometricConsentAndEnrollCard() {
       const updated = await updatePasskeyConsent(granted);
       setPasskeyStatus(updated);
       setPasskeyAgree(granted);
-      prefetchRegistrationOptions(updated);
+      prefetchRegistrationOptions(updated, true);
       notify(
         granted
           ? (vi ? "Đã bật tùy chọn Face ID / Vân tay trên thiết bị." : "Gerätebiometrie-Option aktiviert.")
@@ -916,20 +1084,17 @@ export function BiometricConsentAndEnrollCard() {
     setPasskeyBusy(true);
     setPasskeyError("");
     try {
-      const cached = preloadedRegOptsRef.current;
-      preloadedRegOptsRef.current = null;
-      const options =
-        cached && Date.now() - cached.fetchedAt < 210_000
-          ? cached.options
-          : await getPasskeyRegistrationOptions();
-      const payload = await createPlatformPasskey(options, vi);
+      const cached = takeCachedRegOptions();
+      const payload = cached
+        ? await createPlatformPasskey(cached, vi, undefined, !platformBioAvailable)
+        : await createPlatformPasskey(await getPasskeyRegistrationOptions(), vi, undefined, !platformBioAvailable);
       const updated = await verifyPasskeyRegistration(payload);
       setPasskeyStatus(updated);
-      prefetchRegistrationOptions(updated);
+      prefetchRegistrationOptions(updated, true);
       notify(vi ? "Đã đăng ký khóa Face ID / Vân tay cho thiết bị này." : "Passkey erfolgreich registriert.");
     } catch (e) {
       setPasskeyError((e as Error).message);
-      prefetchRegistrationOptions(passkeyStatus);
+      prefetchRegistrationOptions(passkeyStatus, true);
     } finally {
       setPasskeyBusy(false);
     }
@@ -941,7 +1106,7 @@ export function BiometricConsentAndEnrollCard() {
     try {
       const updated = await deleteMyPasskey(id);
       setPasskeyStatus(updated);
-      prefetchRegistrationOptions(updated);
+      prefetchRegistrationOptions(updated, true);
       notify(vi ? "Đã xóa khóa khỏi thiết bị." : "Passkey entfernt.");
     } catch (e) {
       setPasskeyError((e as Error).message);
@@ -970,6 +1135,7 @@ export function BiometricConsentAndEnrollCard() {
   const domainCompatible = isWebAuthnDomainCompatible();
   const currentHost = typeof window !== "undefined" ? window.location.hostname : "";
   const isIpHost = isIpHostname(currentHost);
+  const inAppBrowser = detectInAppBrowser();
 
   if (loading) {
     return (
@@ -1110,29 +1276,25 @@ export function BiometricConsentAndEnrollCard() {
                 : "Dieser Browser unterstützt WebAuthn Passkeys nicht."}
             </span>
           </div>
+        ) : inAppBrowser ? (
+          <div className="ui-alert ui-alert-warn text-xs">
+            <AlertTriangle size={15} className="shrink-0" />
+            <span>
+              {vi
+                ? `Bạn đang mở trang trong trình duyệt nội bộ của ${inAppBrowser}. Hãy bấm nút menu (⋯) và chọn "Mở bằng Safari" (trên iPhone) hoặc "Mở bằng Chrome" (trên Android) để hệ thống xin được Face ID / Vân tay.`
+                : `In-App-Browser (${inAppBrowser}) erkannt. Bitte in Safari oder Chrome öffnen.`}
+            </span>
+          </div>
         ) : isIpHost ? (
-          <div className="ui-alert ui-alert-warn text-xs flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <AlertTriangle size={15} className="shrink-0" />
-              <span>
-                {vi
-                  ? `Đang truy cập qua IP (${currentHost}). Face ID / Vân tay yêu cầu mở qua tên miền localhost hoặc liên kết HTTPS.`
-                  : `Aufruf über IP (${currentHost}). WebAuthn erfordert localhost oder HTTPS.`}
-              </span>
-            </div>
-            {currentHost === "127.0.0.1" && typeof window !== "undefined" && (
-              <button
-                type="button"
-                onClick={() => {
-                  const next = new URL(window.location.href);
-                  next.hostname = "localhost";
-                  window.location.href = next.toString();
-                }}
-                className="ui-btn ui-btn-secondary ui-btn-sm"
-              >
-                {vi ? "Chuyển sang localhost" : "Auf localhost wechseln"}
-              </button>
-            )}
+          <IpWebAuthnAlert host={currentHost} vi={vi} />
+        ) : domainCompatible && platformChecked && !platformBioAvailable ? (
+          <div className="ui-alert ui-alert-info text-xs">
+            <AlertTriangle size={15} className="shrink-0" />
+            <span>
+              {vi
+                ? "Trình duyệt này chưa phát hiện cảm biến Face ID / Vân tay tích hợp sẵn (hoặc chưa bật Windows Hello / Chuỗi khóa iCloud). Bạn vẫn có thể bấm đăng ký để dùng Passkey qua điện thoại (quét QR) nếu trình duyệt hỗ trợ."
+                : "Kein integrierter Biometrie-Sensor erkannt (z. B. Windows Hello / iCloud-Schlüsselbund aus). Sie können trotzdem geräteübergreifende Passkeys nutzen."}
+            </span>
           </div>
         ) : null}
 
@@ -1166,14 +1328,16 @@ export function BiometricConsentAndEnrollCard() {
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                disabled={passkeyBusy || !domainCompatible}
+                disabled={passkeyBusy || preparingReg || !domainCompatible}
                 onClick={() => void handleEnrollPasskey()}
                 className="ui-btn ui-btn-primary ui-btn-sm"
               >
                 <KeyRound size={14} />
                 {passkeyBusy
                   ? (vi ? "Đang xử lý..." : "Verarbeite...")
-                  : (vi ? "Đăng ký Face ID / Vân tay cho thiết bị này" : "Dieses Gerät jetzt registrieren")}
+                  : preparingReg
+                    ? (vi ? "Đang chuẩn bị khóa..." : "Bereite vor...")
+                    : (vi ? "Đăng ký Face ID / Vân tay cho thiết bị này" : "Dieses Gerät jetzt registrieren")}
               </button>
 
               {!confirmErasePasskeys ? (

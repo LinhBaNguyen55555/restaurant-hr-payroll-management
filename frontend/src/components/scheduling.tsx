@@ -18,6 +18,8 @@ import {
   History,
   Pencil,
   MapPin,
+  CalendarOff,
+  AlertTriangle,
 } from "lucide-react";
 import {
   api,
@@ -28,12 +30,15 @@ import {
   updateShiftTemplate,
   deleteShiftTemplate,
   deleteShiftWithReason,
+  listBranchBusySchedules,
   listClaimRequests,
+  listMyBusySchedules,
   listOpenShifts,
   listShiftRevisions,
   rejectClaimRequest,
   updateShift,
   type Branch,
+  type EmployeeBusySchedule,
   type EmployeeDto,
   type Shift,
   type ShiftClaimRequest,
@@ -61,8 +66,15 @@ import {
   FilterToolbar,
   ModalAlert,
   PageHeroBar,
+  SegmentedTabs,
   StatusBadge,
 } from "./ui/ops-primitives";
+import {
+  AvailabilityAdvisorPanel,
+  MyBusyPanel,
+  TeamBusyPanel,
+} from "./scheduling-busy";
+import { busyAppliesOnDate, findBusyOverlapForWindow } from "../lib/busy-schedule-utils";
 
 const SWAP_STATUS: Record<string, { vi: string; de: string; tone: "warn" | "success" | "danger" | "neutral" }> = {
   PENDING: { vi: "Chờ quản lý duyệt", de: "Ausstehend", tone: "warn" },
@@ -75,6 +87,7 @@ export function SchedulingView({
   branches,
   locations = [],
   canManage,
+  canSignOffHardBusy = false,
   selfEmployeeId,
   selfPostings = [],
   selectedBranchId: externalBranchId,
@@ -84,6 +97,7 @@ export function SchedulingView({
   branches: Branch[];
   locations?: WorkLocation[];
   canManage: boolean;
+  canSignOffHardBusy?: boolean;
   selfEmployeeId?: number | null;
   selfPostings?: { branchId: string; branchName: string; positionCode: string | null }[];
   selectedBranchId?: string;
@@ -101,10 +115,13 @@ export function SchedulingView({
 
   const canManageBranch = canManage && branches.some((b) => b.id === selectedBranchId);
 
+  const [activeTab, setActiveTab] = useState<"schedule" | "teamBusy" | "myBusy">("schedule");
   const [currentMonday, setCurrentMonday] = useState<string>(() => getBerlinMonday(initialDay || berlinDate()));
   const [shifts, setShifts] = useState<Shift[]>([]);
   const [templates, setTemplates] = useState<ShiftTemplate[]>([]);
   const [employees, setEmployees] = useState<EmployeeDto[]>([]);
+  const [teamBusySchedules, setTeamBusySchedules] = useState<EmployeeBusySchedule[]>([]);
+  const [myBusySchedules, setMyBusySchedules] = useState<EmployeeBusySchedule[]>([]);
   const [loading, setLoading] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
 
@@ -142,12 +159,22 @@ export function SchedulingView({
       ),
       canManageBranch ? api<ShiftTemplate[]>(`/scheduling/templates?branchId=${encodeURIComponent(selectedBranchId)}`) : Promise.resolve([]),
       canManageBranch ? api<EmployeeDto[]>(`/workforce/employees?branchId=${encodeURIComponent(selectedBranchId)}&status=ACTIVE`) : Promise.resolve([]),
+      canManageBranch
+        ? listBranchBusySchedules({
+            branchId: selectedBranchId,
+            from: currentMonday,
+            to: addCalendarDays(currentMonday, 6),
+          }).catch(() => [])
+        : Promise.resolve([]),
+      selfEmployeeId != null ? listMyBusySchedules().catch(() => []) : Promise.resolve([]),
     ])
-      .then(([sData, tData, eData]) => {
+      .then(([sData, tData, eData, tbData, mbData]) => {
         if (!active) return;
         setShifts(sData);
         setTemplates(tData);
         setEmployees(eData);
+        setTeamBusySchedules(Array.isArray(tbData) ? tbData : []);
+        setMyBusySchedules(Array.isArray(mbData) ? mbData : []);
       })
       .catch((e) => {
         if (active) notify((e as Error).message);
@@ -226,6 +253,33 @@ export function SchedulingView({
   const days = Array.from({ length: 7 }, (_, i) => addCalendarDays(currentMonday, i));
   const weekToday = berlinDate();
   const draftCount = shifts.filter((s) => s.status === "DRAFT").length;
+
+  const pendingTeamBusyCount = teamBusySchedules.filter((b) => b.reviewStatus === "PENDING_REVIEW").length;
+  const navTabs: Array<{ id: "schedule" | "teamBusy" | "myBusy"; label: string; badge?: number }> = [
+    {
+      id: "schedule",
+      label: canManageBranch ? (vi ? "Lịch trực tuần" : "Wochendienstplan") : (vi ? "Lịch trực của tôi" : "Mein Dienstplan"),
+    },
+    ...(canManageBranch
+      ? [
+          {
+            id: "teamBusy" as const,
+            label: vi ? "Lịch bận nhân viên" : "Sperrzeiten Team",
+            badge: pendingTeamBusyCount,
+          },
+        ]
+      : []),
+    ...(selfEmployeeId != null
+      ? [
+          {
+            id: "myBusy" as const,
+            label: vi ? "Lịch bận cá nhân" : "Meine Sperrzeiten",
+            badge: myBusySchedules.length,
+          },
+        ]
+      : []),
+  ];
+  const currentViewTab = navTabs.some((tabItem) => tabItem.id === activeTab) ? activeTab : "schedule";
 
   return (
     <div className="ui-page scheduling-page">
@@ -358,7 +412,35 @@ export function SchedulingView({
         }
       />
 
-      {!canManageBranch ? (
+      {navTabs.length > 1 && (
+        <SegmentedTabs
+          tabs={navTabs}
+          value={currentViewTab}
+          onChange={setActiveTab}
+          ariaLabel={vi ? "Phân mục lịch ca và lịch bận" : "Dienstplan- und Sperrzeitenansicht"}
+        />
+      )}
+
+      {currentViewTab === "myBusy" && selfEmployeeId != null ? (
+        <MyBusyPanel
+          items={myBusySchedules}
+          loading={loading}
+          selfEmployeeId={selfEmployeeId}
+          onChanged={reloadAll}
+        />
+      ) : currentViewTab === "teamBusy" && canManageBranch ? (
+        <TeamBusyPanel
+          items={teamBusySchedules}
+          loading={loading}
+          selfEmployeeId={selfEmployeeId}
+          canSignOffHardBusy={canSignOffHardBusy}
+          onChanged={reloadAll}
+          onJumpToAddShift={() => {
+            setActiveTab("schedule");
+            setShowAddModal(true);
+          }}
+        />
+      ) : !canManageBranch ? (
         <div className="ui-card space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="font-bold text-sm">{vi ? "Lịch trực trong tuần của tôi" : "Mein Wochendienstplan"}</h3>
@@ -389,6 +471,7 @@ export function SchedulingView({
                   timeZone: "UTC",
                 }).format(dateObj);
                 const dayShifts = shifts.filter((s) => berlinDate(s.plannedStartUtc) === dayIso);
+                const dayBusy = teamBusySchedules.filter((b) => busyAppliesOnDate(b, dayIso));
 
                 return (
                   <div
@@ -400,11 +483,30 @@ export function SchedulingView({
                         {dayName}
                       </div>
                       <div className="text-sm font-bold font-mono mt-0.5">{dayIso.slice(5)}</div>
+                      {dayBusy.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab("teamBusy")}
+                          className="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded"
+                          style={{ background: "rgba(217, 119, 6, 0.12)", color: "var(--ops-warn)" }}
+                          title={dayBusy.map((b) => `${b.employeeName}: ${b.reason}`).join(" | ")}
+                        >
+                          <CalendarOff size={10} />
+                          {vi ? `${dayBusy.length} bận` : `${dayBusy.length} gesp.`}
+                        </button>
+                      )}
                     </div>
                     <div className="sched-day-slots">
                       {dayShifts.map((s) => {
                         const overnight = berlinDate(s.plannedStartUtc) !== berlinDate(s.plannedEndUtc);
                         const isOpen = s.status === "OPEN";
+                        const busyHits = findBusyOverlapForWindow(
+                          teamBusySchedules,
+                          s.employeeId,
+                          s.plannedStartUtc,
+                          s.plannedEndUtc,
+                        );
+                        const hasHardBusyHit = busyHits.some((h) => h.priorityLevel === "HARD");
                         return (
                           <div key={s.shiftId} className="sched-slot">
                             <div className={`sched-shift-card ${s.status === "DRAFT" || isOpen ? "is-draft" : "is-published"}`}>
@@ -449,6 +551,16 @@ export function SchedulingView({
                                 {s.workLocationName && (
                                   <div className="text-[10px] inline-flex items-center justify-center gap-0.5 mt-0.5" style={{ color: "var(--muted)" }}>
                                     <MapPin size={10} /> {s.workLocationName}
+                                  </div>
+                                )}
+                                {busyHits.length > 0 && (
+                                  <div className="mt-1">
+                                    <StatusBadge tone={hasHardBusyHit ? "danger" : "warn"}>
+                                      <AlertTriangle size={10} />
+                                      {hasHardBusyHit
+                                        ? (vi ? "Trùng lịch bận" : "Sperrzeit")
+                                        : (vi ? "Ưu tiên tránh" : "Präferenz")}
+                                    </StatusBadge>
                                   </div>
                                 )}
                               </div>
@@ -572,6 +684,7 @@ export function SchedulingView({
           branchId={selectedBranchId}
           shifts={shifts.filter((shift) => shift.employeeId === selfEmployeeId && shift.status === "PUBLISHED")}
           selfEmployeeId={selfEmployeeId}
+          myBusySchedules={myBusySchedules}
           canReview={canManageBranch}
           onClose={() => setShowSwapModal(false)}
           onSuccess={() => {
@@ -1030,6 +1143,12 @@ function AddShiftModal({
     isEmployeeMinorOnDate(selectedEmp?.dateOfBirth, shiftDate),
     vi,
   );
+  const candidateStartIso =
+    shiftDate && startTime && !pastDateViolation ? berlinInstant(shiftDate, startTime) : null;
+  const candidateEndIso =
+    candidateStartIso && endTime
+      ? berlinInstant(endTime < startTime ? addCalendarDays(shiftDate, 1) : shiftDate, endTime)
+      : null;
 
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -1114,6 +1233,14 @@ function AddShiftModal({
               ))}
             </select>
           </div>
+
+          <AvailabilityAdvisorPanel
+            branchId={branchId}
+            startIso={candidateStartIso}
+            endIso={candidateEndIso}
+            selectedEmployeeId={employeeId > 0 ? employeeId : null}
+            onPickEmployee={(empId) => setEmployeeId(empId)}
+          />
 
           {locations.length > 0 && (
             <div>
@@ -1271,6 +1398,7 @@ function ShiftSwapCenterModal({
   branchId,
   shifts,
   selfEmployeeId,
+  myBusySchedules = [],
   canReview,
   onClose,
   onSuccess,
@@ -1278,6 +1406,7 @@ function ShiftSwapCenterModal({
   branchId: string;
   shifts: Shift[];
   selfEmployeeId?: number | null;
+  myBusySchedules?: EmployeeBusySchedule[];
   canReview: boolean;
   onClose: () => void;
   onSuccess: () => void;
@@ -1461,19 +1590,37 @@ function ShiftSwapCenterModal({
                 {openShifts.length === 0 ? (
                   <EmptyPanel icon={Clock} title={vi ? "Hiện không có ca trống nào" : "Aktuell keine offenen Schichten"} />
                 ) : (
-                  openShifts.map((os) => (
+                  openShifts.map((os) => {
+                    const selfBusyHits = findBusyOverlapForWindow(
+                      myBusySchedules,
+                      selfEmployeeId ?? null,
+                      os.plannedStartUtc,
+                      os.plannedEndUtc,
+                    );
+                    const hasHardSelfBusy = selfBusyHits.some((h) => h.priorityLevel === "HARD");
+                    return (
                     <div key={os.shiftId} className="ui-card flex flex-wrap items-center justify-between gap-2">
-                      <div className="text-xs space-y-0.5">
+                      <div className="text-xs space-y-1">
                         <div className="font-bold">
                           {berlinDate(os.plannedStartUtc)} · {berlinTime(os.plannedStartUtc)}–{berlinTime(os.plannedEndUtc)}
                         </div>
                         <div style={{ color: "var(--muted)" }}>
                           {os.branchId} {os.workLocationName ? `· ${os.workLocationName}` : ""} · {os.plannedBreakMinutes}m
                         </div>
+                        {selfBusyHits.length > 0 && (
+                          <div>
+                            <StatusBadge tone={hasHardSelfBusy ? "danger" : "warn"}>
+                              <AlertTriangle size={11} />
+                              {hasHardSelfBusy
+                                ? (vi ? "Trùng lịch bận bắt buộc của bạn" : "Konflikt mit verbindlicher Sperrzeit")
+                                : (vi ? "Trùng khung ưu tiên tránh của bạn" : "Konflikt mit Wunschfrei-Zeit")}
+                            </StatusBadge>
+                          </div>
+                        )}
                       </div>
                       <button
                         type="button"
-                        disabled={busy}
+                        disabled={busy || hasHardSelfBusy}
                         onClick={async () => {
                           setBusy(true);
                           setError("");
@@ -1501,7 +1648,8 @@ function ShiftSwapCenterModal({
                           : (vi ? "Đăng ký nhận ca" : "Schicht übernehmen")}
                       </button>
                     </div>
-                  ))
+                  );
+                  })
                 )}
               </div>
             )}
@@ -1946,11 +2094,26 @@ function EditShiftModal({
     }
   };
 
+  const editStartIso =
+    workDate && startTime && !pastDateViolation ? berlinInstant(workDate, startTime) : null;
+  const editEndIso =
+    editStartIso && endTime
+      ? berlinInstant(endTime < startTime ? addCalendarDays(workDate, 1) : workDate, endTime)
+      : null;
+
   return (
     <Modal open wide busy={busy} title={`${vi ? "Chỉnh sửa ca" : "Schicht bearbeiten"} #${shift.shiftId}`} onClose={onClose}>
       <form onSubmit={handleSave} noValidate>
         <div className="modal-body space-y-4">
           <ModalAlert tone="danger" message={error} onDismiss={() => setError("")} />
+          <AvailabilityAdvisorPanel
+            branchId={shift.branchId}
+            startIso={editStartIso}
+            endIso={editEndIso}
+            selectedEmployeeId={shift.employeeId}
+            excludeShiftId={shift.shiftId}
+            allowPick={false}
+          />
           {isPublished && (
             <div className="ui-alert ui-alert-warn text-xs">
               {vi

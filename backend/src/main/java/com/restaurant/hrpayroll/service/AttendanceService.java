@@ -1040,12 +1040,13 @@ public class AttendanceService {
         Domain.WorkLocation.class
       ).setParameter("b", branchId).setMaxResults(1).getResultList().stream().findFirst().orElse(null);
     }
-    Double lat = (loc != null && loc.latitude != null) ? loc.latitude : (branch != null ? branch.latitude : null);
-    Double lng = (loc != null && loc.longitude != null) ? loc.longitude : (branch != null ? branch.longitude : null);
+    boolean useLocCoords = loc != null && loc.latitude != null && loc.longitude != null;
+    Double lat = useLocCoords ? loc.latitude : (branch != null ? branch.latitude : null);
+    Double lng = useLocCoords ? loc.longitude : (branch != null ? branch.longitude : null);
     int radius = loc != null ? loc.geofenceRadiusMeters : (branch != null ? branch.geofenceRadiusMeters : 150);
-    String mode = ((loc != null && "STRICT".equalsIgnoreCase(loc.geofenceMode)) || (branch != null && "STRICT".equalsIgnoreCase(branch.geofenceMode)))
-      ? "STRICT"
-      : (loc != null && loc.geofenceMode != null ? loc.geofenceMode : (branch != null && branch.geofenceMode != null ? branch.geofenceMode : "WARN_ONLY"));
+    String mode = (loc != null && loc.geofenceMode != null && !loc.geofenceMode.isBlank())
+      ? loc.geofenceMode
+      : (branch != null && branch.geofenceMode != null && !branch.geofenceMode.isBlank() ? branch.geofenceMode : "WARN_ONLY");
     return new GeofenceTargetDto(
       branchId,
       branch != null ? branch.name : branchId,

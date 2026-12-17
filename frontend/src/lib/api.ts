@@ -389,6 +389,7 @@ export function translateErrorMessage(message: string): string {
     ["Zugehöriges Abrechnungsergebnis nicht gefunden", "Không tìm thấy dữ liệu kết quả tính lương gốc."],
     ["Mindestlohn für Einstellungsdatum nicht konfiguriert", "Chưa cấu hình mức lương tối thiểu cho ngày tuyển dụng đã chọn."],
     ["Minijob-Grenze für Einstellungsdatum nicht konfiguriert", "Chưa cấu hình trần thu nhập Minijob cho ngày tuyển dụng đã chọn."],
+    ["Mitarbeiter ist für sich überschneidende Schichten eingeteilt", "Nhân viên bị phân công 2 ca trùng giờ làm việc."],
   ];
   for (const [deSnippet, viText] of deToVi) {
     if (m.includes(deSnippet)) return viText;
@@ -745,6 +746,56 @@ export type ShiftSwapRequest = {
   status: "PENDING" | "APPROVED" | "REJECTED" | "CANCELLED";
   reviewedByUserId: string | null;
   createdAtUtc: string;
+};
+
+export type EmployeeBusySchedule = {
+  busyId: number;
+  employeeId: number;
+  employeeCode: string;
+  employeeName: string;
+  branchNames: string;
+  scheduleKind: "ONE_TIME" | "RECURRING_WEEKDAY";
+  startDate: string;
+  endDate: string | null;
+  dayOfWeek: number | null;
+  isAllDay: boolean;
+  localStartTime: string | null;
+  localEndTime: string | null;
+  priorityLevel: "HARD" | "PREFERRED";
+  reason: string;
+  status: "ACTIVE" | "CANCELLED";
+  reviewStatus: "PENDING_REVIEW" | "ACKNOWLEDGED" | "DECLINED";
+  reviewedByUserId: string | null;
+  reviewNote: string | null;
+  reviewedAtUtc: string | null;
+  createdAtUtc: string;
+  updatedAtUtc: string;
+};
+
+export type BusyConflictDetail = {
+  busyId: number;
+  priorityLevel: "HARD" | "PREFERRED";
+  scheduleKind: "ONE_TIME" | "RECURRING_WEEKDAY";
+  reviewStatus: "PENDING_REVIEW" | "ACKNOWLEDGED" | "DECLINED";
+  conflictDate: string;
+  busyStartTime: string | null;
+  busyEndTime: string | null;
+  isAllDay: boolean;
+  reason: string;
+};
+
+export type EmployeeAvailabilityItem = {
+  employeeId: number;
+  employeeCode: string;
+  employeeName: string;
+  positionName: string;
+  availabilityStatus: "AVAILABLE" | "BUSY_PREFERRED" | "BUSY_HARD" | "SHIFT_CONFLICT" | "LEAVE_OR_SICK";
+  scheduledMinutesInWeek: number;
+  busyConflicts: BusyConflictDetail[];
+  lawIssuesVi: string[];
+  lawIssuesDe: string[];
+  summaryVi: string;
+  summaryDe: string;
 };
 
 export type ImportError = {
@@ -1377,6 +1428,94 @@ export const approveClaimRequest = (claimId: number, reason?: string) =>
 
 export const rejectClaimRequest = (claimId: number, reason?: string) =>
   api<ShiftClaimRequest>(`/scheduling/claim-requests/${claimId}/reject`, "POST", { reason });
+
+// Busy Schedule / Unavailability Registration & Shift Planning Optimization
+export const listMyBusySchedules = (params?: {
+  employeeId?: number;
+  from?: string;
+  to?: string;
+  includeCancelled?: boolean;
+}) => {
+  const p = new URLSearchParams();
+  if (params?.employeeId != null) p.set("employeeId", String(params.employeeId));
+  if (params?.from) p.set("from", params.from);
+  if (params?.to) p.set("to", params.to);
+  if (params?.includeCancelled) p.set("includeCancelled", "true");
+  const qs = p.toString();
+  return api<EmployeeBusySchedule[]>(`/scheduling/busy-schedules/my${qs ? `?${qs}` : ""}`);
+};
+
+export const createBusySchedule = (body: {
+  employeeId?: number | null;
+  scheduleKind: "ONE_TIME" | "RECURRING_WEEKDAY";
+  startDate: string;
+  endDate?: string | null;
+  dayOfWeek?: number | null;
+  isAllDay: boolean;
+  localStartTime?: string | null;
+  localEndTime?: string | null;
+  priorityLevel: "HARD" | "PREFERRED";
+  reason: string;
+}) => api<EmployeeBusySchedule>("/scheduling/busy-schedules", "POST", body);
+
+export const updateBusySchedule = (
+  busyId: number,
+  body: {
+    employeeId?: number | null;
+    scheduleKind: "ONE_TIME" | "RECURRING_WEEKDAY";
+    startDate: string;
+    endDate?: string | null;
+    dayOfWeek?: number | null;
+    isAllDay: boolean;
+    localStartTime?: string | null;
+    localEndTime?: string | null;
+    priorityLevel: "HARD" | "PREFERRED";
+    reason: string;
+  },
+) => api<EmployeeBusySchedule>(`/scheduling/busy-schedules/${busyId}`, "PUT", body);
+
+export const cancelBusySchedule = (busyId: number) =>
+  api<void>(`/scheduling/busy-schedules/${busyId}`, "DELETE");
+
+export const listBranchBusySchedules = (params: {
+  branchId: string;
+  from?: string;
+  to?: string;
+  employeeId?: number | null;
+  priorityLevel?: string;
+  reviewStatus?: string;
+  includeCancelled?: boolean;
+}) => {
+  const p = new URLSearchParams({ branchId: params.branchId });
+  if (params.from) p.set("from", params.from);
+  if (params.to) p.set("to", params.to);
+  if (params.employeeId != null) p.set("employeeId", String(params.employeeId));
+  if (params.priorityLevel) p.set("priorityLevel", params.priorityLevel);
+  if (params.reviewStatus) p.set("reviewStatus", params.reviewStatus);
+  if (params.includeCancelled) p.set("includeCancelled", "true");
+  return api<EmployeeBusySchedule[]>(`/scheduling/busy-schedules/branch?${p.toString()}`);
+};
+
+export const reviewBusySchedule = (
+  busyId: number,
+  decision: "ACKNOWLEDGED" | "DECLINED",
+  reviewNote?: string,
+) =>
+  api<EmployeeBusySchedule>(`/scheduling/busy-schedules/${busyId}/review`, "POST", {
+    decision,
+    reviewNote: reviewNote?.trim() || null,
+  });
+
+export const checkEmployeeAvailability = (
+  branchId: string,
+  start: string,
+  end: string,
+  excludeShiftId?: number | null,
+) => {
+  const p = new URLSearchParams({ branchId, start, end });
+  if (excludeShiftId != null) p.set("excludeShiftId", String(excludeShiftId));
+  return api<EmployeeAvailabilityItem[]>(`/scheduling/busy-schedules/availability?${p.toString()}`);
+};
 
 // F04 Gap: Missing Check-out Scan
 export const scanMissingCheckouts = (branchId: string) =>

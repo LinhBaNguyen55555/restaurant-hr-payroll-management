@@ -24,6 +24,7 @@ public class WorkforceSchedulingController {
   private final EmployeeService employeeService;
   private final ImportService importService;
   private final SchedulingService schedulingService;
+  private final BusyScheduleService busyScheduleService;
   private final LaborLawChecker lawChecker;
   private final AuthService auth;
   private final Access access;
@@ -32,6 +33,7 @@ public class WorkforceSchedulingController {
     EmployeeService employeeService,
     ImportService importService,
     SchedulingService schedulingService,
+    BusyScheduleService busyScheduleService,
     LaborLawChecker lawChecker,
     AuthService auth,
     Access access
@@ -39,6 +41,7 @@ public class WorkforceSchedulingController {
     this.employeeService = employeeService;
     this.importService = importService;
     this.schedulingService = schedulingService;
+    this.busyScheduleService = busyScheduleService;
     this.lawChecker = lawChecker;
     this.auth = auth;
     this.access = access;
@@ -528,6 +531,83 @@ public class WorkforceSchedulingController {
       AuthService.forbidden();
     }
     return schedulingService.requestSwap(in.sourceShiftId(), in.targetEmployeeId(), empId, in.reason());
+  }
+
+  // --- BUSY SCHEDULES & AVAILABILITY OPTIMIZATION ---
+
+  @GetMapping("/scheduling/busy-schedules/my")
+  public List<BusyScheduleService.BusyScheduleDto> listMyBusySchedules(
+    @RequestParam(required = false) Long employeeId,
+    @RequestParam(required = false) String from,
+    @RequestParam(required = false) String to,
+    @RequestParam(required = false, defaultValue = "false") boolean includeCancelled
+  ) {
+    return busyScheduleService.listMyBusySchedules(employeeId, parseOptionalDate(from), parseOptionalDate(to), includeCancelled);
+  }
+
+  @PostMapping("/scheduling/busy-schedules")
+  public BusyScheduleService.BusyScheduleDto createBusySchedule(@RequestBody BusyScheduleService.BusyScheduleInput in) {
+    return busyScheduleService.createBusySchedule(in);
+  }
+
+  @PutMapping("/scheduling/busy-schedules/{busyId}")
+  public BusyScheduleService.BusyScheduleDto updateBusySchedule(
+    @PathVariable Long busyId,
+    @RequestBody BusyScheduleService.BusyScheduleInput in
+  ) {
+    return busyScheduleService.updateBusySchedule(busyId, in);
+  }
+
+  @DeleteMapping("/scheduling/busy-schedules/{busyId}")
+  public void cancelBusySchedule(@PathVariable Long busyId) {
+    busyScheduleService.cancelBusySchedule(busyId);
+  }
+
+  @GetMapping("/scheduling/busy-schedules/branch")
+  public List<BusyScheduleService.BusyScheduleDto> listBranchBusySchedules(
+    @RequestParam String branchId,
+    @RequestParam(required = false) String from,
+    @RequestParam(required = false) String to,
+    @RequestParam(required = false) Long employeeId,
+    @RequestParam(required = false) String priorityLevel,
+    @RequestParam(required = false) String reviewStatus,
+    @RequestParam(required = false, defaultValue = "false") boolean includeCancelled
+  ) {
+    return busyScheduleService.listBranchBusySchedules(
+      branchId, parseOptionalDate(from), parseOptionalDate(to), employeeId, priorityLevel, reviewStatus, includeCancelled
+    );
+  }
+
+  public record ReviewBusyInput(String decision, String reviewNote) {}
+
+  @PostMapping("/scheduling/busy-schedules/{busyId}/review")
+  public BusyScheduleService.BusyScheduleDto reviewBusySchedule(
+    @PathVariable Long busyId,
+    @RequestBody ReviewBusyInput in
+  ) {
+    if (in == null) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Vui lòng chọn kết quả xem xét lịch bận.");
+    }
+    return busyScheduleService.reviewBusySchedule(busyId, in.decision(), in.reviewNote());
+  }
+
+  @GetMapping("/scheduling/busy-schedules/availability")
+  public List<BusyScheduleService.EmployeeAvailabilityDto> checkEmployeeAvailability(
+    @RequestParam String branchId,
+    @RequestParam String start,
+    @RequestParam String end,
+    @RequestParam(required = false) Long excludeShiftId
+  ) {
+    return busyScheduleService.checkEmployeeAvailabilityForBranch(branchId, parseInstant(start), parseInstant(end), excludeShiftId);
+  }
+
+  private LocalDate parseOptionalDate(String value) {
+    if (value == null || value.isBlank()) return null;
+    try {
+      return LocalDate.parse(value.trim());
+    } catch (java.time.format.DateTimeParseException ex) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Định dạng ngày không hợp lệ: " + value);
+    }
   }
 
   private Instant parseInstant(String value) {

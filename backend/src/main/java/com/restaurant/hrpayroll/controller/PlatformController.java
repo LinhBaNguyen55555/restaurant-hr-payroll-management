@@ -96,7 +96,8 @@ public class PlatformController {
     Double latitude,
     Double longitude,
     Integer geofenceRadiusMeters,
-    String geofenceMode
+    String geofenceMode,
+    Boolean syncLocationsGeofence
   ) {}
 
   record LocationInput(
@@ -110,7 +111,8 @@ public class PlatformController {
     Double latitude,
     Double longitude,
     Integer geofenceRadiusMeters,
-    String geofenceMode
+    String geofenceMode,
+    Boolean syncLocationsGeofence
   ) {}
 
   record ManagerInput(
@@ -745,7 +747,30 @@ public class PlatformController {
     if (!b.legalEntityId.equals(in.legalEntityId)) AuthService.bad(
       "Die Rechtseinheit einer bestehenden Niederlassung kann nicht geändert werden."
     );
+    Double oldLat = b.latitude;
+    Double oldLng = b.longitude;
+    int oldRadius = b.geofenceRadiusMeters;
+    String oldMode = b.geofenceMode;
     setBranch(b, in);
+    if (!Boolean.FALSE.equals(in.syncLocationsGeofence)) {
+      boolean forceSyncAll = Boolean.TRUE.equals(in.syncLocationsGeofence);
+      List<WorkLocation> branchLocs = em
+        .createQuery("SELECT l FROM WorkLocation l WHERE l.branchId = :bid", WorkLocation.class)
+        .setParameter("bid", id)
+        .getResultList();
+      for (WorkLocation l : branchLocs) {
+        if (forceSyncAll || (Objects.equals(l.latitude, oldLat) && Objects.equals(l.longitude, oldLng))) {
+          l.latitude = b.latitude;
+          l.longitude = b.longitude;
+        }
+        if (forceSyncAll || l.geofenceRadiusMeters == oldRadius) {
+          l.geofenceRadiusMeters = b.geofenceRadiusMeters;
+        }
+        if (forceSyncAll || Objects.equals(l.geofenceMode, oldMode)) {
+          l.geofenceMode = b.geofenceMode;
+        }
+      }
+    }
     audit("BRANCH_UPDATED", id, id, b.code + " · Status " + b.active);
     db.flush();
     return b;

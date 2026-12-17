@@ -1,7 +1,6 @@
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 import {
   ArrowRight,
-  ArrowUpRight,
   Copy,
   Fingerprint,
   Globe2,
@@ -64,7 +63,6 @@ export function Login({
   const reset = new URLSearchParams(location.search).get("reset");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const passwordInput = useRef<HTMLInputElement>(null);
   const passwordId = useId();
   const confirmId = useId();
   const [confirm, setConfirm] = useState("");
@@ -160,7 +158,6 @@ export function Login({
                 <PasswordInput
                   id={passwordId}
                   name="password"
-                  ref={passwordInput}
                   leadingIcon={<LockKeyhole size={17} />}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -214,35 +211,6 @@ export function Login({
                       : "Ihre Administration kann einen einmaligen Wiederherstellungslink bereitstellen. Aus Sicherheitsgründen geben wir keine Auskunft über bestehende E-Mail-Adressen."}
                   </p>
                 </details>
-              )}
-              {import.meta.env.DEV && !reset && (
-                <div className="demo-access">
-                  <span>{lang === "vi" ? "Chọn tên đăng nhập MySQL" : "MySQL-Benutzernamen auswählen"}</span>
-                  <div>
-                    {[
-                      ["tobias.hoffmann", "Tobias Hoffmann"],
-                      ["lukas.schneider", "Lukas Schneider"],
-                      ["admin", "admin"],
-                      ["anna.mueller", "Anna Müller"],
-                    ].map(([account, label]) => (
-                      <button type="button" key={account} onClick={() => {
-                        const address = account + "@restaurant.example";
-                        const previous = email.trim().toLowerCase();
-                        if (previous && previous !== account && previous !== address) setPassword("");
-                        setEmail(address);
-                        setError("");
-                        passwordInput.current?.focus();
-                      }}>
-                        {label}<ArrowUpRight size={12} />
-                      </button>
-                    ))}
-                  </div>
-                  <small>
-                    {lang === "vi"
-                      ? "Chọn tài khoản, nhập mật khẩu của tài khoản đó rồi bấm “Vào làm việc”."
-                      : "Konto auswählen, das zugehörige Passwort eingeben und „Zum Arbeitsbereich“ wählen."}
-                  </small>
-                </div>
               )}
             </form>
           )}

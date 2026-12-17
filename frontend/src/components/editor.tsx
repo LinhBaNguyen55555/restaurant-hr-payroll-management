@@ -73,6 +73,7 @@ export function EditorModal({
   const initialValues = useRef("");
 
   const [active, setActive] = useState(row && "active" in row ? row.active : true);
+  const [syncLocationsGeofence, setSyncLocationsGeofence] = useState(true);
   const [restEx, setRestEx] = useState(
     editor.kind === "entity" && editor.row ? Boolean(editor.row.restaurantRestExceptionEnabled) : false,
   );
@@ -181,6 +182,7 @@ export function EditorModal({
         longitude: parseCoord(val("longitude")),
         geofenceRadiusMeters: val("geofenceRadiusMeters") ? Number(val("geofenceRadiusMeters")) : 150,
         geofenceMode: val("geofenceMode") || "WARN_ONLY",
+        ...(row ? { syncLocationsGeofence } : {}),
       };
     }
     if (editor.kind === "entity") {
@@ -419,6 +421,22 @@ export function EditorModal({
                 editor.row?.longitude,
                 editor.row?.geofenceRadiusMeters ?? 150,
                 editor.row?.geofenceMode ?? "WARN_ONLY",
+              )}
+              {editor.row && (
+                <label className="check-row">
+                  <input
+                    type="checkbox"
+                    name="syncLocationsGeofence"
+                    value="true"
+                    checked={syncLocationsGeofence}
+                    onChange={(e) => setSyncLocationsGeofence(e.target.checked)}
+                  />
+                  <span>
+                    {vi
+                      ? "Áp dụng tọa độ & cấu hình Geofence này cho toàn bộ địa điểm làm việc thuộc chi nhánh"
+                      : "GPS-Koordinaten und Geofence auf alle Arbeitsorte dieser Niederlassung übertragen"}
+                  </span>
+                </label>
               )}
               <div className="note">
                 <Clock3 size={16} />

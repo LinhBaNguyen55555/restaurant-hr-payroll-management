@@ -667,3 +667,29 @@ create table employee_face_profiles (
     updated_at_utc datetime(6) not null,
     primary key (profile_id)
 ) engine=InnoDB;
+
+create table employee_busy_schedules (
+    busy_id bigint not null auto_increment,
+    employee_id bigint not null,
+    schedule_kind varchar(30) not null default 'ONE_TIME',
+    start_date date not null,
+    end_date date,
+    day_of_week integer,
+    is_all_day tinyint(1) not null default 0,
+    local_start_time time,
+    local_end_time time,
+    priority_level varchar(20) not null default 'PREFERRED',
+    reason varchar(400) not null,
+    status varchar(20) not null default 'ACTIVE',
+    review_status varchar(30) not null default 'PENDING_REVIEW',
+    reviewed_by_user_id varchar(255),
+    review_note varchar(500),
+    reviewed_at_utc datetime(6),
+    created_by_user_id varchar(255) not null,
+    created_at_utc datetime(6) not null default current_timestamp(6),
+    updated_at_utc datetime(6) not null default current_timestamp(6),
+    primary key (busy_id),
+    index idx_busy_emp_status_dates (employee_id, status, start_date, end_date),
+    index idx_busy_kind_day (schedule_kind, day_of_week)
+) engine=InnoDB;
+

@@ -24,11 +24,18 @@ public class SchedulingService {
   private final LaborLawChecker lawChecker;
   private final Access access;
   private final ComplianceService complianceService;
+  private final BusyScheduleService busyScheduleService;
 
-  public SchedulingService(LaborLawChecker lawChecker, Access access, ComplianceService complianceService) {
+  public SchedulingService(
+    LaborLawChecker lawChecker,
+    Access access,
+    ComplianceService complianceService,
+    BusyScheduleService busyScheduleService
+  ) {
     this.lawChecker = lawChecker;
     this.access = access;
     this.complianceService = complianceService;
+    this.busyScheduleService = busyScheduleService;
   }
 
   public record ShiftDto(
@@ -669,6 +676,9 @@ public class SchedulingService {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Nhân viên nhận ca không thuộc chi nhánh trong thời gian ca này.");
     }
     ensureAvailable(targetEmployeeId, shift.plannedStartUtc, shift.plannedEndUtc);
+    if (busyScheduleService.hasHardBusyConflict(targetEmployeeId, shift.plannedStartUtc, shift.plannedEndUtc)) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "Đồng nghiệp được chọn đã đăng ký lịch bận bắt buộc trong khung giờ này.");
+    }
 
     long pendingCount = em.createQuery(
       "SELECT COUNT(r) FROM ShiftSwapRequestEntity r WHERE r.sourceShiftId = :s AND r.status = 'PENDING'",
@@ -915,6 +925,9 @@ public class SchedulingService {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Bạn không được phân công tại chi nhánh của ca trống này.");
     }
     ensureAvailable(employeeId, shift.plannedStartUtc, shift.plannedEndUtc);
+    if (busyScheduleService.hasHardBusyConflict(employeeId, shift.plannedStartUtc, shift.plannedEndUtc)) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "Khung giờ ca trống này trùng với lịch bận bắt buộc bạn đã đăng ký.");
+    }
 
     if (offeredShiftId != null) {
       if (offeredShiftId.equals(shiftId)) {

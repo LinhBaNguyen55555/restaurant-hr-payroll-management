@@ -13,6 +13,18 @@ export function isIpHostname(hostname: string): boolean {
   return IPV4_REGEX.test(hostname);
 }
 
+export function detectInAppBrowser(): string | null {
+  if (typeof navigator === "undefined") return null;
+  const ua = navigator.userAgent || "";
+  if (/Zalo/i.test(ua)) return "Zalo";
+  if (/FBAN|FBAV|FBIOS|Messenger/i.test(ua)) return "Facebook / Messenger";
+  if (/Instagram/i.test(ua)) return "Instagram";
+  if (/TikTok|BytedanceWebview/i.test(ua)) return "TikTok";
+  if (/MicroMessenger/i.test(ua)) return "WeChat";
+  if (/Line\//i.test(ua)) return "LINE";
+  return null;
+}
+
 export function isPlatformPasskeySupported(): boolean {
   if (typeof window === "undefined" || typeof navigator === "undefined") return false;
   return (
@@ -76,9 +88,24 @@ export function detectDeviceLabel(vi: boolean): string {
   return vi ? "Thiết bị cá nhân" : "Persönliches Gerät";
 }
 
-function mapWebAuthnError(err: unknown, vi: boolean): Error {
+function mapWebAuthnError(err: unknown, vi: boolean, elapsedMs?: number): Error {
   const domErr = err as { name?: string; message?: string };
   if (domErr?.name === "NotAllowedError") {
+    const inApp = detectInAppBrowser();
+    if (inApp) {
+      return new Error(
+        vi
+          ? `Trình duyệt bên trong ứng dụng ${inApp} chặn Face ID / Vân tay. Vui lòng bấm menu (⋯) chọn "Mở bằng Safari" hoặc "Mở bằng Chrome".`
+          : `Der In-App-Browser (${inApp}) blockiert Passkeys. Bitte in Safari oder Chrome öffnen.`,
+      );
+    }
+    if (elapsedMs != null && elapsedMs < 250) {
+      return new Error(
+        vi
+          ? "Thiết bị/trình duyệt từ chối mở hộp thoại Face ID / Vân tay ngay lập tức. Hãy kiểm tra: mở bằng Safari (iPhone) hoặc Chrome (Android/Windows), đã bật khóa màn hình / Face ID / Chuỗi khóa iCloud (hoặc Windows Hello), và không dùng tab Ẩn danh."
+          : "Der Browser hat die Passkey-Abfrage sofort blockiert. Bitte in Safari/Chrome außerhalb des Inkognito-Modus öffnen und Gerätesperre / Face ID / iCloud-Schlüsselbund bzw. Windows Hello aktivieren.",
+      );
+    }
     return new Error(
       vi
         ? "Bạn đã hủy hoặc quá thời gian xác thực Face ID / Vân tay trên thiết bị."
@@ -90,6 +117,20 @@ function mapWebAuthnError(err: unknown, vi: boolean): Error {
       vi
         ? "Thiết bị này đã được đăng ký khóa Face ID / Vân tay trước đó."
         : "Dieses Gerät ist bereits mit einem Passkey registriert.",
+    );
+  }
+  if (domErr?.name === "AbortError") {
+    return new Error(
+      vi
+        ? "Yêu cầu Face ID / Vân tay bị gián đoạn trước khi hoàn tất. Vui lòng thử lại."
+        : "Passkey-Vorgang wurde unterbrochen. Bitte erneut versuchen.",
+    );
+  }
+  if (domErr?.name === "ConstraintError") {
+    return new Error(
+      vi
+        ? "Thiết bị chưa bật khóa bảo mật sinh trắc học / mã PIN màn hình theo yêu cầu."
+        : "Das Gerät erfüllt die Sicherheitsanforderung (Bildschirmsperre / Biometrie) nicht.",
     );
   }
   if (domErr?.name === "SecurityError") {
@@ -115,6 +156,7 @@ export async function createPlatformPasskey(
   options: PasskeyCreationOptions,
   vi: boolean,
   customLabel?: string,
+  allowCrossDevice = false,
 ): Promise<PasskeyRegisterVerifyPayload> {
   if (!isWebAuthnDomainCompatible()) {
     throw new Error(
@@ -123,7 +165,14 @@ export async function createPlatformPasskey(
         : "Face ID / Fingerabdruck funktioniert nur über HTTPS oder http://localhost.",
     );
   }
+  const startedAt = Date.now();
   try {
+    const authenticatorSelection: AuthenticatorSelectionCriteria = {
+      userVerification: "required",
+      residentKey: "preferred",
+      requireResidentKey: false,
+      ...(allowCrossDevice ? {} : { authenticatorAttachment: "platform" }),
+    };
     const cred = (await navigator.credentials.create({
       publicKey: {
         challenge: base64UrlToUint8Array(options.challenge),
@@ -140,12 +189,7 @@ export async function createPlatformPasskey(
           { type: "public-key", alg: -7 },
           { type: "public-key", alg: -257 },
         ],
-        authenticatorSelection: {
-          authenticatorAttachment: "platform",
-          userVerification: "required",
-          residentKey: "preferred",
-          requireResidentKey: false,
-        },
+        authenticatorSelection,
         excludeCredentials: (options.excludeCredentials || []).map((c) => ({
           id: base64UrlToUint8Array(c.id),
           type: "public-key" as const,
@@ -179,7 +223,7 @@ export async function createPlatformPasskey(
       transports,
     };
   } catch (err) {
-    throw mapWebAuthnError(err, vi);
+    throw mapWebAuthnError(err, vi, Date.now() - startedAt);
   }
 }
 
@@ -194,6 +238,7 @@ export async function assertPlatformPasskey(
         : "Face ID / Fingerabdruck erfordert HTTPS oder http://localhost.",
     );
   }
+  const startedAt = Date.now();
   try {
     const assertion = (await navigator.credentials.get({
       publicKey: {
@@ -221,6 +266,6 @@ export async function assertPlatformPasskey(
       signature: arrayBufferToBase64Url(resp.signature),
     };
   } catch (err) {
-    throw mapWebAuthnError(err, vi);
+    throw mapWebAuthnError(err, vi, Date.now() - startedAt);
   }
 }

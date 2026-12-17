@@ -210,21 +210,11 @@ describe("F01 forms", () => {
   });
 });
 describe("F00 authentication", () => {
-  it("selects the MySQL email, focuses its password and only clears it when switching accounts", async () => {
-    const u = userEvent.setup();
+  it("does not render quick-pick MySQL demo accounts on the login screen", () => {
     render(<Login onLogin={vi.fn()} />);
-    const anna = screen.getByRole("button", { name: "Anna Müller" });
-    const email = screen.getByLabelText<HTMLInputElement>("E-Mail oder Benutzername");
-    const password = screen.getByLabelText<HTMLInputElement>("Passwort");
-    await u.click(anna);
-    expect(email.value).toBe("anna.mueller@restaurant.example");
-    expect(document.activeElement).toBe(password);
-    await u.type(password, "example-for-test");
-    await u.click(anna);
-    expect(password.value).toBe("example-for-test");
-    await u.click(screen.getByRole("button", { name: "admin" }));
-    expect(email.value).toBe("admin@restaurant.example");
-    expect(password.value).toBe("");
+    expect(screen.queryByText(/MySQL-Benutzernamen|Chọn tên đăng nhập/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Anna Müller/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Tobias Hoffmann/ })).toBeNull();
   });
 
   it("submits credentials and passes the pending MFA state to the application", async () => {

@@ -649,4 +649,71 @@ describe("Employee PWA Face Recognition & GPS Geofencing", () => {
     );
     expect(deleteMyPasskey).not.toHaveBeenCalled();
   });
+
+  it("handles cross-device passkey enrollment when no built-in platform authenticator is reported and surfaces instant NotAllowedError diagnostics", async () => {
+    const createMock = vi.fn().mockRejectedValueOnce(new DOMException("Blocked in WebView", "NotAllowedError"));
+    Object.defineProperty(window, "PublicKeyCredential", {
+      configurable: true,
+      value: { isUserVerifyingPlatformAuthenticatorAvailable: vi.fn().mockResolvedValue(false) },
+    });
+    Object.defineProperty(navigator, "credentials", {
+      configurable: true,
+      value: { create: createMock, get: vi.fn() },
+    });
+
+    vi.mocked(getMyBiometricProfile).mockResolvedValue({
+      employeeId: 10,
+      employeeName: "Emma Schneider",
+      employeeCode: "AT-001",
+      branchId: "branch-1",
+      branchName: "Atelier Stuttgart",
+      status: "NOT_ENROLLED",
+      consentGranted: false,
+      consentVersion: null,
+      consentGrantedAtUtc: null,
+      consentRevokedAtUtc: null,
+      sampleCount: 0,
+      enrolledAtUtc: null,
+      reviewedByUserId: null,
+      reviewedAtUtc: null,
+      reviewNotes: null,
+    });
+    vi.mocked(getMyPasskeyStatus).mockResolvedValue({
+      employeeId: 10,
+      optInConsentGranted: true,
+      consentVersion: "WEBAUTHN_DEVICE_OPTIN_2026_V1",
+      consentGrantedAtUtc: "2026-12-16T10:00:00Z",
+      consentRevokedAtUtc: null,
+      credentialCount: 0,
+      currentDomainCredentialCount: 0,
+      currentRpId: "localhost",
+      rpIdCompatible: true,
+      activeCredentials: [],
+    });
+    vi.mocked(getPasskeyRegistrationOptions).mockResolvedValue({
+      challengeId: "reg-ch-cross",
+      challenge: "AQIDBA",
+      rpId: "localhost",
+      rpName: "Atelier HR & Payroll",
+      origin: "http://localhost:3000",
+      user: { id: "ZW1wOjEw", name: "employee@atelier.local", displayName: "Emma Schneider" },
+      excludeCredentials: [],
+      timeoutMs: 60000,
+    });
+
+    const u = userEvent.setup();
+    render(<BiometricConsentAndEnrollCard />);
+
+    const registerBtn = await screen.findByRole("button", { name: /Đăng ký Face ID \/ Vân tay cho thiết bị|Dieses Gerät jetzt registrieren/i });
+    const callsBeforeClick = vi.mocked(getPasskeyRegistrationOptions).mock.calls.length;
+    await u.click(registerBtn);
+
+    await waitFor(() => expect(createMock).toHaveBeenCalledTimes(1));
+    // Must use prefetched registration options synchronously without fetching again before navigator.credentials.create
+    expect(callsBeforeClick).toBeGreaterThanOrEqual(1);
+    const passedSelection = createMock.mock.calls[0][0].publicKey.authenticatorSelection;
+    expect(passedSelection.authenticatorAttachment).toBeUndefined();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/sofort blockiert|từ chối mở hộp thoại Face ID/i);
+  });
 });

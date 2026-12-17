@@ -4,7 +4,6 @@ const CONTAINER_SELECTOR = [
   "table:not(.ui-table) td",
   "table:not(.ui-table) tbody th",
   ".shift-agenda li",
-  ".sched-shift-card",
 ].join(", ");
 
 const CONTROL_OR_BADGE_SELECTOR = [

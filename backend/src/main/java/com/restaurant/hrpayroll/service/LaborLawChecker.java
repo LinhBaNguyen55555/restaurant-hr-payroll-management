@@ -580,6 +580,45 @@ public class LaborLawChecker {
         }
       }
     }
+
+    if (shift.employeeId != null) {
+      checkEmployeeBusySchedules(shift, violations);
+    }
+  }
+
+  private void checkEmployeeBusySchedules(ShiftScheduleEntity shift, List<Violation> violations) {
+    List<EmployeeBusyScheduleEntity> activeBusy = em.createQuery(
+      "SELECT b FROM EmployeeBusyScheduleEntity b WHERE b.employeeId = :e AND b.status = 'ACTIVE' AND b.reviewStatus <> 'DECLINED'",
+      EmployeeBusyScheduleEntity.class
+    ).setParameter("e", shift.employeeId).getResultList();
+    List<BusyScheduleService.BusyConflictDetail> conflicts = BusyScheduleService.matchBusyConflicts(
+      activeBusy, shift.plannedStartUtc, shift.plannedEndUtc
+    );
+    for (BusyScheduleService.BusyConflictDetail c : conflicts) {
+      String windowVi = BusyScheduleService.formatWindowVi(c);
+      String windowDe = BusyScheduleService.formatWindowDe(c);
+      if ("HARD".equalsIgnoreCase(c.priorityLevel())) {
+        violations.add(new Violation(
+          "BUSY_SCHEDULE_CONFLICT",
+          "BLOCKER",
+          "Nhân viên đã đăng ký lịch bận bắt buộc (" + windowVi + ": " + c.reason() + "). Hãy chọn nhân viên khác hoặc điều chỉnh giờ ca.",
+          "Verbindliche Nichtverfügbarkeit gemeldet (" + windowDe + ": " + c.reason() + ").",
+          "Lịch bận bắt buộc",
+          shift.employeeId,
+          shift.shiftId
+        ));
+      } else {
+        violations.add(new Violation(
+          "BUSY_SCHEDULE_PREFERENCE",
+          "WARNING",
+          "Nhân viên có lịch bận ưu tiên tránh (" + windowVi + ": " + c.reason() + "). Cân nhắc điều phối nếu có nhân sự thay thế.",
+          "Präferenz gemeldet (" + windowDe + ": " + c.reason() + ").",
+          "Lịch bận ưu tiên tránh",
+          shift.employeeId,
+          shift.shiftId
+        ));
+      }
+    }
   }
 
   /**

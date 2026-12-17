@@ -793,7 +793,8 @@ function Application() {
                 <WorkforceView branches={data.branches} canEdit={has("workforce.write")} onChanged={load} />
               )}
               {page === "scheduling" && (
-                <SchedulingView branches={data.branches} locations={data.locations} canManage={has("schedule.write")} selfEmployeeId={data.selfEmployeeId}
+                <SchedulingView branches={data.branches} locations={data.locations} canManage={has("schedule.write")}
+                  canSignOffHardBusy={has("compliance.signoff")} selfEmployeeId={data.selfEmployeeId}
                   selfPostings={data.selfPostings} selectedBranchId={activeBranch} setSelectedBranchId={setDutyBranch}
                   initialDay={scheduleDay} />
               )}
